@@ -306,7 +306,7 @@ func (s *Spawner) runShellJob(ctx context.Context, env *ShellJobEnv, caller stri
 				if _, ok := finish(true, "stopped", "message", "(stopped before the user approved it; it never ran)"); !ok {
 					return ""
 				}
-				return fmt.Sprintf("%s was stopped by %s before the user approved it. The command never ran.", head, tr.stopper(caller, id))
+				return fmt.Sprintf("%s was stopped by %s before the user approved it. The command never ran.\nCommand: %s", head, tr.stopper(caller, id), command)
 			}
 			spawnLog.Infof("shell job=%s not approved: %s", id, answer)
 			if _, ok := finish(false, "denied", "error", "not approved: "+answer); !ok {
@@ -321,7 +321,7 @@ func (s *Spawner) runShellJob(ctx context.Context, env *ShellJobEnv, caller stri
 		if _, ok := finish(true, "stopped", "message", "(stopped before it started)"); !ok {
 			return ""
 		}
-		return fmt.Sprintf("%s was stopped by %s before it started. The command never ran.", head, tr.stopper(caller, id))
+		return fmt.Sprintf("%s was stopped by %s before it started. The command never ran.\nCommand: %s", head, tr.stopper(caller, id), command)
 	}
 
 	start := time.Now()
@@ -337,7 +337,7 @@ func (s *Spawner) runShellJob(ctx context.Context, env *ShellJobEnv, caller stri
 		return ""
 	}
 	if end.stopped {
-		return fmt.Sprintf("%s was stopped by %s after %s.%s", head, tr.stopper(caller, id), took, shellJobOutput(res))
+		return fmt.Sprintf("%s was stopped by %s after %s.\nCommand: %s%s", head, tr.stopper(caller, id), took, command, shellJobOutput(res))
 	}
 	var what string
 	switch res.State {

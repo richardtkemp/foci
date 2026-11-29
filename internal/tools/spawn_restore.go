@@ -172,7 +172,7 @@ func (s *Spawner) adoptSpawns() *spawnRestorePlan {
 					s.deliver(rec.Parent, rec.ID, rec.Result)
 				}
 				s.deliver(rec.Parent, rec.ID, keptMessagesHead(rec.ID, tr.takeKept(rec.Parent, rec.ID))+fmt.Sprintf(
-					"%s was stopped by %s.", spawnResultHead(recInfo(rec).Label(), rec.BranchKey, rec.ID), tr.stopper(rec.Parent, rec.ID)))
+					"%s was stopped by %s.%s", spawnResultHead(recInfo(rec).Label(), rec.BranchKey, rec.ID), tr.stopper(rec.Parent, rec.ID), shellJobCommandLine(rec)))
 			})
 			continue
 		}
@@ -211,8 +211,8 @@ func (s *Spawner) adoptSpawns() *spawnRestorePlan {
 				// The messages it kept for its spawner head the report, as
 				// they would have headed its result (#2677).
 				s.deliver(rec.Parent, rec.ID, keptMessagesHead(rec.ID, tr.takeKept(rec.Parent, rec.ID))+fmt.Sprintf(
-					"%s was lost in a foci restart and could not be resumed: %s. Its task was:\n\n%s",
-					spawnResultHead(recInfo(rec).Label(), rec.BranchKey, rec.ID), reason, rec.Prompt))
+					"%s was lost in a foci restart and could not be resumed: %s. %s:\n\n%s",
+					spawnResultHead(recInfo(rec).Label(), rec.BranchKey, rec.ID), reason, lostTaskLabel(rec), rec.Prompt))
 			})
 			report(rec.Parent).lost = append(report(rec.Parent).lost, label+": "+reason)
 			continue
@@ -255,6 +255,24 @@ func (s *Spawner) startResumes(resumes []pendingResume) {
 			s.resumeAfterRestart(r.host, r.agent, r.rec, r.base, r.stop, r.notice)
 		}
 	}()
+}
+
+// shellJobCommandLine is the command line a shell job's stopped result
+// carries, so its reader knows what it was (#3300); "" for a spawn.
+func shellJobCommandLine(rec spawnRecord) string {
+	if !rec.Shell {
+		return ""
+	}
+	return "\nCommand: " + rec.Prompt
+}
+
+// lostTaskLabel heads what a lost spawn was doing: a shell job's prompt is
+// its command (#3300).
+func lostTaskLabel(rec spawnRecord) string {
+	if rec.Shell {
+		return "Its command was"
+	}
+	return "Its task was"
 }
 
 // shellJobLostReason is why a shell job running at a restart is reported

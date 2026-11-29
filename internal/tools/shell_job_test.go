@@ -284,7 +284,7 @@ func TestShellJob_StopWhileAwaitingApproval(t *testing.T) {
 		t.Fatalf("spawn_stop: %v", err)
 	}
 	d := h.sp.nextDelivery(t)
-	if !strings.Contains(d.msg, "stopped") || !strings.Contains(d.msg, "never ran") {
+	if !strings.Contains(d.msg, "stopped") || !strings.Contains(d.msg, "never ran") || !strings.Contains(d.msg, "Command: rm -rf build") {
 		t.Fatalf("result = %q", d.msg)
 	}
 	d.done(true)
@@ -305,7 +305,7 @@ func TestShellJob_StopWhileRunning(t *testing.T) {
 		t.Fatalf("spawn_stop: %v", err)
 	}
 	d := h.sp.nextDelivery(t)
-	if !strings.Contains(d.msg, "was stopped by its parent agent") {
+	if !strings.Contains(d.msg, "was stopped by its parent agent") || !strings.Contains(d.msg, "Command: gh run watch") {
 		t.Fatalf("result = %q", d.msg)
 	}
 	d.done(true)
@@ -437,7 +437,7 @@ func TestShellJob_ReportedLeafResultPassesUp(t *testing.T) {
 	if d.session != depthRoot {
 		t.Fatalf("delivered to %s, want the root", d.session)
 	}
-	for _, want := range []string{"[REPARENTED SPAWN]", kids[0], "Shell job ci", "CI failed"} {
+	for _, want := range []string{"[REPARENTED SPAWN]", kids[0], "Shell job ci", "CI failed", "Command: gh run watch", "spawn_stop"} {
 		if !strings.Contains(d.msg, want) {
 			t.Errorf("result lacks %q:\n%s", want, d.msg)
 		}
@@ -464,7 +464,7 @@ func TestShellJob_LostAfterRestart(t *testing.T) {
 	if d.session != leaf {
 		t.Fatalf("lost report went to %s, want %s", d.session, leaf)
 	}
-	for _, want := range []string{id, "lost in a foci restart", "shell job", "gh run watch && gh pr merge"} {
+	for _, want := range []string{id, "lost in a foci restart", "shell job", "Its command was:", "gh run watch && gh pr merge"} {
 		if !strings.Contains(d.msg, want) {
 			t.Errorf("lost report lacks %q:\n%s", want, d.msg)
 		}

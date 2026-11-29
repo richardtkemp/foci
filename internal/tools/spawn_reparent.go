@@ -98,7 +98,7 @@ func normRoute(parent string, r SpawnRoute) SpawnRoute {
 // the spawn.
 func reparentedNote(via string) string {
 	return fmt.Sprintf("[REPARENTED SPAWN] This spawn was started by %s, which has since reported; its results now come to you. "+
-		"You can check on it and message it with spawn_status / spawn_send, as with your own spawns.", via)
+		"Check on it with spawn_status and stop it with spawn_stop, as with your own spawns; spawn_send messages a spawn that runs a model.", via)
 }
 
 // inject hands msg (parent's spawn id's recorded result) to r's owner; the
