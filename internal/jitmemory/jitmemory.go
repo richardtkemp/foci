@@ -621,9 +621,11 @@ const noneAnswer = "NONE"
 // recording only the state of work is not useful unless the message asks
 // about that state. The cap is not in the prompt: told "at most 2", Llama
 // 3.1 8B named notes for every message (bench round 3); MaxInjectedNotes
-// applies it in code.
+// applies it in code. The bench used memory-file notes only; the
+// conversation-excerpt clause (Dick 2026-11-30 19:45: conversation hits
+// reach the judge too) is the pre-#3304 wording, untested in the bench.
 const judgeSystemPrompt = "You decide which memory notes to show an AI assistant alongside the CURRENT message. " +
-	"Each note is a section of the assistant's own memory files. " +
+	"Each note is a section of the assistant's own memory files, or an excerpt of an earlier conversation (each line: speaker, time, text; the matching line marked »). " +
 	"A note is USEFUL only if seeing it now would change or materially inform what the assistant says or does next about this message's subject: " +
 	"a relevant lesson, a ruling by the user, a fact or gotcha it needs. " +
 	"A note is NOT useful if it merely shares words or topic, if it repeats what the message already says, " +

@@ -537,3 +537,14 @@ func TestRun_ConversationHitIsJudged(t *testing.T) {
 		t.Fatalf("judge prompt:\n%s", j)
 	}
 }
+
+// The judge is told how a conversation hit is shown (speaker, time, the
+// matching line marked »): conversation excerpts reach the judge as well as
+// memory-file sections (Dick 2026-11-30 19:45, after #3304 dropped it).
+func TestJudgePrompt_ExplainsConversationExcerpts(t *testing.T) {
+	for _, want := range []string{"memory files", "excerpt of an earlier conversation", "»"} {
+		if !strings.Contains(judgeSystemPrompt, want) {
+			t.Errorf("judge prompt lacks %q: %q", want, judgeSystemPrompt)
+		}
+	}
+}
