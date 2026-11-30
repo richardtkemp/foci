@@ -55,6 +55,8 @@ func (a *Agent) jitSettings() (jitmemory.Settings, bool) {
 		Enabled: r.Enabled, SkipChars: r.SkipChars, ContextChars: r.ContextChars, ContextMessages: r.ContextMessages,
 		TopN: r.TopN, Wait: r.Wait, DedupeCompactions: r.DedupeCompactions, InjectMaxChars: r.InjectMaxChars,
 		SectionMaxChars: r.SectionMaxChars, QueryStrategy: r.QueryStrategy, QueryModel: r.QueryModel, JudgeModel: r.JudgeModel,
+		JudgeReasoningEffort: r.JudgeReasoningEffort, JudgeMaxTokens: r.JudgeMaxTokens, JudgeProvider: r.JudgeProvider,
+		JudgeNoFallbacks: !r.JudgeAllowFallbacks,
 	}
 	return s, s.Enabled
 }

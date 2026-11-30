@@ -1,8 +1,10 @@
 package jitmemory
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"foci/internal/log"
 	"foci/internal/memory"
 	"foci/internal/memsearch"
 )
@@ -31,28 +34,36 @@ func TestParseQueries_DropsLongAndLabelLines(t *testing.T) {
 	}
 }
 
+// TestParseVerdict (#3304): only "none" or a bare comma-separated list is a
+// verdict; the picks keep the judge's order; prose is not a verdict, even
+// when it holds numbers.
 func TestParseVerdict(t *testing.T) {
 	cases := []struct {
 		answer string
 		n      int
 		want   []int
+		ok     bool
 	}{
-		{"none", 3, nil},
-		{"None.", 3, nil},
-		{"2, 3", 3, []int{1, 2}},
-		{"[1] and 7", 3, []int{0}},
-		{"Relevant: 1", 2, []int{0}},
+		{"none", 3, nil, true},
+		{"None.", 3, nil, true},
+		{" NONE \n", 3, nil, true},
+		{"2, 3", 3, []int{1, 2}, true},
+		{"3, 1", 3, []int{2, 0}, true},
+		{"3,1,3", 3, []int{2, 0}, true},
+		{"1, 7", 3, []int{0}, true},
+		{"5", 3, nil, true},
+		{"2, 5.", 5, []int{1, 4}, true},
+		{"[1] and 7", 3, nil, false},
+		{"Relevant: 1", 2, nil, false},
+		{"Note 4 has a directly relevant gotcha. Note 5 is about apt upgrades. Note 8 is unrelated.", 9, nil, false},
+		{"none of them", 3, nil, false},
+		{"1 2", 3, nil, false},
+		{"", 3, nil, false},
 	}
 	for _, c := range cases {
-		got := ParseVerdict(c.answer, c.n)
-		if len(got) != len(c.want) {
-			t.Errorf("ParseVerdict(%q) = %v, want %v", c.answer, got, c.want)
-			continue
-		}
-		for _, i := range c.want {
-			if !got[i] {
-				t.Errorf("ParseVerdict(%q) = %v, want %v", c.answer, got, c.want)
-			}
+		got, ok := ParseVerdict(c.answer, c.n)
+		if ok != c.ok || fmt.Sprint(got) != fmt.Sprint(c.want) {
+			t.Errorf("ParseVerdict(%q) = %v, %v; want %v, %v", c.answer, got, ok, c.want, c.ok)
 		}
 	}
 }
@@ -93,16 +104,18 @@ type fakeModel struct {
 	judgeErr error
 	judged   []string // the judge prompts
 	calls    []string
+	judge    []ModelCall // the judge calls
 }
 
-func (f *fakeModel) call(_ context.Context, what, model, system, user string, _ int) (string, CallReport, error) {
+func (f *fakeModel) call(_ context.Context, c ModelCall) (string, CallReport, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, what+"|"+model)
-	if strings.Contains(what, "queries") {
+	f.calls = append(f.calls, c.What+"|"+c.Model)
+	if strings.Contains(c.What, "queries") {
 		return f.queries, CallReport{Model: "m"}, f.queryErr
 	}
-	f.judged = append(f.judged, user)
+	f.judged = append(f.judged, c.User)
+	f.judge = append(f.judge, c)
 	return f.verdict, CallReport{Model: "m", CostUSD: 0.001}, f.judgeErr
 }
 
@@ -333,6 +346,94 @@ func TestRun_ModelsArePassedThrough(t *testing.T) {
 	f.engine.Run(context.Background(), Request{SessionKey: "clutch/c1", Role: RoleUser, Text: "Anna's archive link please", Settings: s})
 	if strings.Join(f.model.calls, ",") != "jit memory queries|q-model,jit memory judge|j-model" {
 		t.Fatalf("calls = %v", f.model.calls)
+	}
+}
+
+// threeHits writes three notes and returns their search hits, in the order
+// the judge sees them ([1] a.md, [2] b.md, [3] c.md).
+func threeHits(t *testing.T, f *fixture) []memory.Result {
+	t.Helper()
+	writeNote(t, f.dir, "b.md", "## Bravo\n\nbravo note about the archive mirror\n")
+	writeNote(t, f.dir, "c.md", "## Charlie\n\ncharlie note about the archive mirror\n")
+	return []memory.Result{annaHit(),
+		{Path: "b.md", Source: "clutch", Snippet: ">bravo< note"},
+		{Path: "c.md", Source: "clutch", Snippet: ">charlie< note"}}
+}
+
+// TestRun_CapsAtTwoNotesInJudgeOrder (#3304, Dick Q6 "Cap at 2 notes
+// (code)"): the judge names three; the first two it named are injected, in
+// its order, and the third is logged as capped.
+func TestRun_CapsAtTwoNotesInJudgeOrder(t *testing.T) {
+	f := newFixture(t)
+	f.results["*"] = threeHits(t, f)
+	f.model.verdict = "3, 1, 2"
+	s := settings()
+	s.QueryStrategy = QueryRaw
+	o := f.engine.Run(context.Background(), Request{SessionKey: "clutch/c1", Role: RoleUser, Text: "Anna's archive mirror please", Settings: s})
+	if o.Err != nil {
+		t.Fatalf("outcome = %+v", o)
+	}
+	if !strings.Contains(f.model.judged[0], "[3] c.md") {
+		t.Fatalf("judge did not see three notes:\n%s", f.model.judged[0])
+	}
+	ci, ai := strings.Index(o.Injection, "--- c.md"), strings.Index(o.Injection, "--- a.md")
+	if ci < 0 || ai < 0 || ci > ai || strings.Contains(o.Injection, "b.md") {
+		t.Fatalf("injection should carry c.md then a.md and not b.md:\n%s", o.Injection)
+	}
+	var hits string
+	if err := f.store.db.QueryRow(`SELECT hits FROM runs WHERE id = ?`, o.RunID).Scan(&hits); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Count(hits, `"verdict":"judged_relevant"`) != 2 || !strings.Contains(hits, `"path":"b.md"`) ||
+		strings.Count(hits, `"verdict":"judged_relevant_capped"`) != 1 {
+		t.Fatalf("logged verdicts: %s", hits)
+	}
+}
+
+// TestRun_ProseVerdictInjectsNothing (#3304): a judge answer in prose names
+// notes it rejects as well as ones it picks; it injects nothing, logs one
+// WARN and records the run's error.
+func TestRun_ProseVerdictInjectsNothing(t *testing.T) {
+	var buf bytes.Buffer
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+	f := newFixture(t)
+	f.results["*"] = threeHits(t, f)
+	f.model.verdict = "Note 1 is about the archive domain. Note 2 is unrelated, and so is note 3."
+	o := f.engine.Run(context.Background(), Request{SessionKey: "clutch/c1", Role: RoleUser, Text: "Anna's archive mirror please", Settings: settings()})
+	if o.Injection != "" || o.Err == nil {
+		t.Fatalf("outcome = %+v, want no injection and an error", o)
+	}
+	if n := strings.Count(buf.String(), "judge answer is not a number list"); n != 1 || !strings.Contains(buf.String(), "WARN") {
+		t.Fatalf("want one WARN line, log:\n%s", buf.String())
+	}
+	var hits, errText string
+	if err := f.store.db.QueryRow(`SELECT hits, error FROM runs WHERE id = ?`, o.RunID).Scan(&hits, &errText); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(hits, "judged_relevant") || !strings.Contains(hits, `"verdict":"unparsed"`) || errText == "" {
+		t.Fatalf("logged run: hits %s error %q", hits, errText)
+	}
+}
+
+// TestRun_JudgeCallSettings (#3304): the judge call carries the Settings'
+// model, reasoning effort, token cap and provider routing; with none set it
+// is the call it was before (40 tokens, no effort or provider override).
+func TestRun_JudgeCallSettings(t *testing.T) {
+	f := newFixture(t)
+	f.results["*"] = []memory.Result{annaHit()}
+	f.engine.Run(context.Background(), Request{SessionKey: "clutch/c1", Role: RoleUser, Text: "Anna's archive link please", Settings: settings()})
+	want := ModelCall{What: "jit memory judge", System: judgeSystemPrompt, User: f.model.judged[0], MaxTokens: 40}
+	if got := f.model.judge[0]; got != want {
+		t.Fatalf("unset judge call = %+v, want %+v", got, want)
+	}
+	s := settings()
+	s.JudgeModel, s.JudgeReasoningEffort, s.JudgeMaxTokens, s.JudgeProvider, s.JudgeNoFallbacks = "~openai/gpt-luna-latest", "low", 2000, "any", true
+	f.engine.Run(context.Background(), Request{SessionKey: "clutch/c2", Role: RoleUser, Text: "Anna's archive link please", Settings: s})
+	want = ModelCall{What: "jit memory judge", Model: "~openai/gpt-luna-latest", System: judgeSystemPrompt, User: f.model.judged[1],
+		MaxTokens: 2000, Reasoning: "low", Provider: "any", NoFallbacks: true}
+	if got := f.model.judge[1]; got != want {
+		t.Fatalf("set judge call = %+v, want %+v", got, want)
 	}
 }
 

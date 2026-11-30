@@ -1,6 +1,9 @@
 package config
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Resolved* types are concrete (non-pointer) versions of the pointer-based
 // config sub-types. Produced by Resolve() with all defaults baked in.
@@ -542,7 +545,17 @@ type ResolvedJITMemory struct {
 	QueryStrategy     string
 	QueryModel        string
 	JudgeModel        string
+	// The judge call's settings (#3304). JudgeReasoningEffort "" and
+	// JudgeProvider "" = the fast summary call's own (see JITMemoryConfig).
+	JudgeReasoningEffort string
+	JudgeMaxTokens       int
+	JudgeProvider        string
+	JudgeAllowFallbacks  bool
 }
+
+// DefaultJITJudgeMaxTokens is [jit_memory] judge_max_tokens' default: the
+// answer cap the judge call had before the key existed.
+const DefaultJITJudgeMaxTokens = 40
 
 // DefaultJITMemoryWait is [jit_memory] wait's default.
 const DefaultJITMemoryWait = 3 * time.Second
@@ -565,6 +578,11 @@ func resolveJITMemory(m JITMemoryConfig) ResolvedJITMemory {
 		QueryStrategy:     jitQueryStrategy(DerefStr(m.QueryStrategy)),
 		QueryModel:        DerefStr(m.QueryModel),
 		JudgeModel:        DerefStr(m.JudgeModel),
+
+		JudgeReasoningEffort: strings.ToLower(strings.TrimSpace(DerefStr(m.JudgeReasoningEffort))),
+		JudgeMaxTokens:       positiveOr(m.JudgeMaxTokens, DefaultJITJudgeMaxTokens),
+		JudgeProvider:        strings.TrimSpace(DerefStr(m.JudgeProvider)),
+		JudgeAllowFallbacks:  m.JudgeAllowFallbacks == nil || *m.JudgeAllowFallbacks,
 	}
 }
 

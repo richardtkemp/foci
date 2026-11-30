@@ -102,7 +102,7 @@ func newJITHarness(t *testing.T, steers bool, wait time.Duration) *jitHarness {
 			})},
 			SourceDirs: func() map[string]string { return map[string]string{"s": dir} },
 		}).Search,
-		Model: func(ctx context.Context, what, model, system, user string, _ int) (string, jitmemory.CallReport, error) {
+		Model: func(ctx context.Context, c jitmemory.ModelCall) (string, jitmemory.CallReport, error) {
 			select {
 			case <-h.release:
 			case <-ctx.Done():
@@ -317,4 +317,23 @@ type jitTestBackend func() []memory.Result
 
 func (f jitTestBackend) Search(string, string, *memory.SearchOptions) ([]memory.Result, error) {
 	return f(), nil
+}
+
+// TestJITSettings_JudgeCall (#3304): the live [jit_memory] judge-call keys
+// reach the engine's Settings; allow_fallbacks true (the default) is no pin.
+func TestJITSettings_JudgeCall(t *testing.T) {
+	a := newTestAgent(t)
+	a.JIT = jitmemory.New(jitmemory.Deps{AgentID: "test"})
+	rc := &config.ResolvedAgentConfig{JITMemory: config.ResolvedJITMemory{Enabled: true, JudgeModel: "~openai/gpt-luna-latest",
+		JudgeReasoningEffort: "low", JudgeMaxTokens: 2000, JudgeProvider: "any", JudgeAllowFallbacks: true}}
+	a.LiveConfigFn = func() *config.ResolvedAgentConfig { return rc }
+	s, on := a.jitSettings()
+	if !on || s.JudgeModel != "~openai/gpt-luna-latest" || s.JudgeReasoningEffort != "low" || s.JudgeMaxTokens != 2000 ||
+		s.JudgeProvider != "any" || s.JudgeNoFallbacks {
+		t.Fatalf("settings = %+v", s)
+	}
+	rc = &config.ResolvedAgentConfig{JITMemory: config.ResolvedJITMemory{Enabled: true, JudgeProvider: "groq", JudgeAllowFallbacks: false}}
+	if s, _ := a.jitSettings(); !s.JudgeNoFallbacks || s.JudgeProvider != "groq" {
+		t.Fatalf("pinned settings = %+v", s)
+	}
 }

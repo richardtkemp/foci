@@ -1492,6 +1492,14 @@ type JITMemoryConfig struct {
 	QueryStrategy     *string `toml:"query_strategy"     default:"both"  hot:"turn" choices:"raw,model,both" desc:"What is searched: raw (the message itself), model (1 to 3 keyword queries the query model writes) or both, hits merged (default both)"`
 	QueryModel        *string `toml:"query_model"                        hot:"turn" desc:"Model that writes the search queries, on platforms.app.pin_summary_endpoint (default: pin_summary_model)"`
 	JudgeModel        *string `toml:"judge_model"                        hot:"turn" desc:"Model that judges which hits are relevant, on platforms.app.pin_summary_endpoint (default: pin_summary_model)"`
+	// The judge call's own settings (#3304): a reasoning model as judge
+	// needs reasoning control and a larger answer cap. Unset = the call
+	// the fast summary model gets (reasoning_effort none, 40 tokens,
+	// pin_summary_provider with fallbacks).
+	JudgeReasoningEffort *string `toml:"judge_reasoning_effort"            hot:"turn" choices:"off,none,minimal,low,medium,high,xhigh,max" desc:"Reasoning effort of the judge call. On OpenRouter it is sent as reasoning.effort (off sends reasoning.enabled = false); on another endpoint as reasoning_effort (off sends none). Unset: reasoning_effort none, as for every fast summary call"`
+	JudgeMaxTokens       *int    `toml:"judge_max_tokens"   default:"40"   hot:"turn" min:"1" desc:"The judge's answer cap in tokens, reasoning included (default 40; a reasoning judge needs far more, e.g. 2000)"`
+	JudgeProvider        *string `toml:"judge_provider"                     hot:"turn" desc:"OpenRouter provider(s) the judge call is sent to, comma-separated, or any to let OpenRouter choose (default: platforms.app.pin_summary_provider). Sent only when the endpoint is OpenRouter"`
+	JudgeAllowFallbacks  *bool   `toml:"judge_allow_fallbacks" default:"true" hot:"turn" desc:"Let OpenRouter send the judge call to other providers when judge_provider's fail (default true; false pins the call to them)"`
 }
 
 type ToolsConfig struct {

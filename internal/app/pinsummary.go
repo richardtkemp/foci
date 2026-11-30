@@ -198,14 +198,7 @@ func (s *pinSummariser) configure(app *config.AppSpecific, endpoints map[string]
 		nameModel, nameEP = strings.TrimSpace(app.AutoNameModel), strings.TrimSpace(app.AutoNameEndpoint)
 		secModel, secEP = strings.TrimSpace(app.ChatSectionsModel), strings.TrimSpace(app.ChatSectionsEndpoint)
 	}
-	var providers []string
-	if !strings.EqualFold(prov, pinSummaryAnyProvider) {
-		for _, p := range strings.Split(prov, ",") {
-			if p = strings.TrimSpace(p); p != "" {
-				providers = append(providers, p)
-			}
-		}
-	}
+	providers := parseProviderOrder(prov)
 	or := func(v, def string) string {
 		if v != "" {
 			return v
@@ -221,6 +214,21 @@ func (s *pinSummariser) configure(app *config.AppSpecific, endpoints map[string]
 	s.targets = targets
 	s.noEffort = nil
 	s.mu.Unlock()
+}
+
+// parseProviderOrder reads a pin_summary_provider-style value: providers,
+// comma-separated, or "any" (nil: OpenRouter picks).
+func parseProviderOrder(prov string) []string {
+	if strings.EqualFold(strings.TrimSpace(prov), pinSummaryAnyProvider) {
+		return nil
+	}
+	var providers []string
+	for _, p := range strings.Split(prov, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			providers = append(providers, p)
+		}
+	}
+	return providers
 }
 
 // resolveSummaryTarget finds where model on endpoint is called. An endpoint
@@ -383,7 +391,21 @@ type openRouterChatRequest struct {
 	// ReasoningEffort asks a thinking model not to reason
 	// (summaryReasoningEffort); "" = not sent.
 	ReasoningEffort string `json:"reasoning_effort,omitempty"`
+	// Reasoning is OpenRouter's reasoning object, sent only for a call that
+	// sets its own effort (summaryAsk.reasoning, #3304); nil = not sent.
+	Reasoning *openRouterReasoning `json:"reasoning,omitempty"`
 }
+
+// openRouterReasoning is OpenRouter's unified reasoning setting: an effort
+// (none disables reasoning), or enabled false.
+type openRouterReasoning struct {
+	Effort  string `json:"effort,omitempty"`
+	Enabled *bool  `json:"enabled,omitempty"`
+}
+
+// reasoningOff is the summaryAsk.reasoning value that turns reasoning off
+// with OpenRouter's enabled=false (Claude refuses effort "none").
+const reasoningOff = "off"
 
 type openRouterChatMsg struct {
 	Role    string `json:"role"`
@@ -461,6 +483,18 @@ type summaryAsk struct {
 	// report, when set, receives the served model, endpoint, token counts
 	// and duration of a successful call (#3175's evaluation log).
 	report *FastCallReport
+	// reasoning, when set, is the call's own reasoning effort (#3304, the
+	// JIT judge): sent as OpenRouter's reasoning object (reasoningOff =
+	// enabled false) or, on another endpoint, as reasoning_effort (off =
+	// none), with no retry when the endpoint refuses it. "" = the
+	// fast-summary default (summaryReasoningEffort, dropped on refusal).
+	reasoning string
+	// provider, when set, replaces the target's OpenRouter provider order
+	// for this call (pin_summary_provider grammar: a comma list, or any).
+	provider string
+	// noFallbacks sends allow_fallbacks false with the provider order: the
+	// call goes only to the named providers.
+	noFallbacks bool
 }
 
 // dispatchTier is the priority of a's calls on a local endpoint (#3019): the
@@ -581,6 +615,10 @@ func (s *pinSummariser) ask(ctx context.Context, a summaryAsk, text, session, ag
 	if client == nil {
 		client = http.DefaultClient
 	}
+	providers := t.providers
+	if a.provider != "" {
+		providers = parseProviderOrder(a.provider)
+	}
 	call := func(effort string) (openRouterChatResponse, error) {
 		body := openRouterChatRequest{
 			Model: t.model,
@@ -592,8 +630,22 @@ func (s *pinSummariser) ask(ctx context.Context, a summaryAsk, text, session, ag
 			Temperature:     0,
 			ReasoningEffort: effort,
 		}
-		if t.openRouter && len(t.providers) > 0 {
-			body.Provider = &openRouterProviderPref{Order: t.providers, AllowFallbacks: true}
+		if a.reasoning != "" {
+			body.ReasoningEffort = ""
+			switch {
+			case !t.openRouter && a.reasoning == reasoningOff:
+				body.ReasoningEffort = "none"
+			case !t.openRouter:
+				body.ReasoningEffort = a.reasoning
+			case a.reasoning == reasoningOff:
+				off := false
+				body.Reasoning = &openRouterReasoning{Enabled: &off}
+			default:
+				body.Reasoning = &openRouterReasoning{Effort: a.reasoning}
+			}
+		}
+		if t.openRouter && len(providers) > 0 {
+			body.Provider = &openRouterProviderPref{Order: providers, AllowFallbacks: !a.noFallbacks}
 		}
 		raw, err := json.Marshal(body)
 		if err != nil {
@@ -614,7 +666,11 @@ func (s *pinSummariser) ask(ctx context.Context, a summaryAsk, text, session, ag
 	start := time.Now()
 	var out openRouterChatResponse
 	var err error
-	if s.sendsEffort(t) {
+	if a.reasoning != "" {
+		// The call's own setting: a refusal is the configuration's fault,
+		// reported, not worked around.
+		out, err = call("")
+	} else if s.sendsEffort(t) {
 		out, err = call(summaryReasoningEffort)
 		if reasoningFieldRefused(err) {
 			// The endpoint does not take the field (or its model must

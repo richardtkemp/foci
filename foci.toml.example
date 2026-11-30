@@ -785,6 +785,12 @@ bind = "127.0.0.1"
 # query_strategy = "both"                # raw | model | both
 # query_model = ""                       # default pin_summary_model
 # judge_model = ""                       # default pin_summary_model
+# The judge call's own settings (#3304); unset = the fast summary call's.
+# A reasoning judge needs an effort and a larger cap, e.g. low and 2000.
+# judge_reasoning_effort = "low"         # off | none | minimal | low | medium | high | xhigh | max
+# judge_max_tokens = 40                  # answer cap, reasoning included
+# judge_provider = ""                    # default pin_summary_provider; "any" = OpenRouter picks
+# judge_allow_fallbacks = true           # false pins the call to judge_provider
 
 # ─── Resources ────────────────────────────────────────────────────────
 # [resources]

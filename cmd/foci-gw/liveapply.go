@@ -352,6 +352,10 @@ var (
 		"jit_memory.query_strategy", "agent.jit_memory.query_strategy",
 		"jit_memory.query_model", "agent.jit_memory.query_model",
 		"jit_memory.judge_model", "agent.jit_memory.judge_model",
+		"jit_memory.judge_reasoning_effort", "agent.jit_memory.judge_reasoning_effort",
+		"jit_memory.judge_max_tokens", "agent.jit_memory.judge_max_tokens",
+		"jit_memory.judge_provider", "agent.jit_memory.judge_provider",
+		"jit_memory.judge_allow_fallbacks", "agent.jit_memory.judge_allow_fallbacks",
 	}
 
 	liveApplyWarningAddrs = []string{

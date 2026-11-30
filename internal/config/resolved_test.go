@@ -461,3 +461,24 @@ func TestResolve_JITMemory(t *testing.T) {
 		t.Fatalf("bogus strategy resolved to %q", s)
 	}
 }
+
+// #3304: the judge call's settings. Unset = the fast summary call's own
+// (no effort override, 40 tokens, no provider override, fallbacks on); a
+// global value is overridden per agent.
+func TestResolve_JITMemoryJudgeCall(t *testing.T) {
+	r := resolveJITMemory(JITMemoryConfig{})
+	if r.JudgeReasoningEffort != "" || r.JudgeMaxTokens != 40 || r.JudgeProvider != "" || !r.JudgeAllowFallbacks {
+		t.Fatalf("defaults = %+v", r)
+	}
+	cfg := &Config{JITMemory: JITMemoryConfig{JudgeReasoningEffort: Ptr(" Low "), JudgeMaxTokens: Ptr(2000),
+		JudgeProvider: Ptr("groq"), JudgeAllowFallbacks: Ptr(false)}}
+	got := Resolve(cfg, AgentConfig{}).JITMemory
+	if got.JudgeReasoningEffort != "low" || got.JudgeMaxTokens != 2000 || got.JudgeProvider != "groq" || got.JudgeAllowFallbacks {
+		t.Fatalf("global = %+v", got)
+	}
+	acfg := AgentConfig{JITMemory: JITMemoryConfig{JudgeReasoningEffort: Ptr("off"), JudgeProvider: Ptr("any"), JudgeAllowFallbacks: Ptr(true)}}
+	got = Resolve(cfg, acfg).JITMemory
+	if got.JudgeReasoningEffort != "off" || got.JudgeMaxTokens != 2000 || got.JudgeProvider != "any" || !got.JudgeAllowFallbacks {
+		t.Fatalf("agent override = %+v", got)
+	}
+}

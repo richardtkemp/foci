@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"strings"
 	"time"
 
 	"foci/internal/modelinfo"
@@ -36,6 +37,18 @@ type FastAsk struct {
 	Timeout   time.Duration // 0 = 15 s
 	Session   string        // the session the call is booked on
 	AgentID   string
+	// Reasoning, when set, is the call's reasoning effort (#3304): one of
+	// off, none, minimal, low, medium, high, xhigh, max. On OpenRouter it
+	// is sent as reasoning.effort (off: reasoning.enabled false); on
+	// another endpoint as reasoning_effort (off: none). "" = the
+	// fast-summary default (reasoning_effort none).
+	Reasoning string
+	// Provider, when set, replaces pin_summary_provider for this call: a
+	// comma-separated OpenRouter provider order, or any.
+	Provider string
+	// NoFallbacks pins the call to the provider order (allow_fallbacks
+	// false). Only sent with a provider order, on OpenRouter.
+	NoFallbacks bool
 }
 
 // fastAskDefaultMaxInput and fastAskDefaultTimeout are FastAsk's defaults.
@@ -55,18 +68,8 @@ func AskFastModel(ctx context.Context, a FastAsk) (string, FastCallReport, error
 	if h == nil || h.pinSum == nil {
 		return "", FastCallReport{}, fmt.Errorf("the fast summary model is not available (the app provider is not running)")
 	}
-	maxInput := a.MaxInput
-	if maxInput <= 0 {
-		maxInput = fastAskDefaultMaxInput
-	}
-	timeout := a.Timeout
-	if timeout <= 0 {
-		timeout = fastAskDefaultTimeout
-	}
 	var rep FastCallReport
-	ask := summaryAsk{what: a.What, use: useShared, system: a.System, maxInputRunes: maxInput,
-		maxTokens: a.MaxTokens, timeout: timeout, raw: true, model: a.Model, report: &rep}
-	answer, err := h.pinSum.ask(ctx, ask, a.User, a.Session, a.AgentID)
+	answer, err := h.pinSum.ask(ctx, a.summaryAsk(&rep), a.User, a.Session, a.AgentID)
 	if err != nil {
 		return "", FastCallReport{}, err
 	}
@@ -76,4 +79,19 @@ func AskFastModel(ctx context.Context, a FastAsk) (string, FastCallReport, error
 	usage := provider.Usage{InputTokens: rep.InputTokens, OutputTokens: rep.OutputTokens}
 	rep.CostUSD, _ = modelinfo.CostOnEndpoint(rep.Endpoint, rep.Model, time.Now(), usage.Tokens())
 	return answer, rep, nil
+}
+
+// summaryAsk is the fast-summary call a describes, its report written to rep.
+func (a FastAsk) summaryAsk(rep *FastCallReport) summaryAsk {
+	maxInput := a.MaxInput
+	if maxInput <= 0 {
+		maxInput = fastAskDefaultMaxInput
+	}
+	timeout := a.Timeout
+	if timeout <= 0 {
+		timeout = fastAskDefaultTimeout
+	}
+	return summaryAsk{what: a.What, use: useShared, system: a.System, maxInputRunes: maxInput,
+		maxTokens: a.MaxTokens, timeout: timeout, raw: true, model: a.Model, report: rep,
+		reasoning: strings.ToLower(strings.TrimSpace(a.Reasoning)), provider: strings.TrimSpace(a.Provider), noFallbacks: a.NoFallbacks}
 }

@@ -80,6 +80,12 @@ type Settings struct {
 	QueryStrategy     string        // raw | model | both
 	QueryModel        string        // "" = the fast summary model
 	JudgeModel        string        // "" = the fast summary model
+	// The judge call's settings (#3304); zero values = the fast summary
+	// call's own (JudgeMaxTokens 0 = judgeDefaultMaxTokens).
+	JudgeReasoningEffort string // "" = the fast summary default
+	JudgeMaxTokens       int
+	JudgeProvider        string // "" = pin_summary_provider
+	JudgeNoFallbacks     bool   // pin the call to JudgeProvider
 }
 
 // CallReport describes one model call.
@@ -91,9 +97,22 @@ type CallReport struct {
 	CostUSD      float64
 }
 
-// ModelFunc calls the fast model: what names the call, model "" means the
-// fast summary model. It must not retry.
-type ModelFunc func(ctx context.Context, what, model, system, user string, maxTokens int) (string, CallReport, error)
+// ModelCall is one fast-model call. Model "" means the fast summary model;
+// Reasoning, Provider and NoFallbacks zero = the fast summary call's own
+// (app.FastAsk).
+type ModelCall struct {
+	What        string // names the call
+	Model       string
+	System      string
+	User        string
+	MaxTokens   int
+	Reasoning   string
+	Provider    string
+	NoFallbacks bool
+}
+
+// ModelFunc makes one fast-model call. It must not retry.
+type ModelFunc func(ctx context.Context, c ModelCall) (string, CallReport, error)
 
 // Deps is what an Engine needs from its agent. Every func is called fresh per
 // run, so a reindex or a reloaded system prompt is seen.
@@ -246,9 +265,11 @@ type Hit struct {
 	Query   int    `json:"query"`         // index of the first query that found it
 	Rank    int    `json:"rank"`          // its position among that query's kept results (0 = dropped)
 	ModTime int64  `json:"mtime"`         // the file's mtime, or the row's time (unix)
-	// Verdict: judged_relevant, judged_irrelevant, seen (deduped), excluded
-	// (system prompt file), unreadable, or a memsearch drop reason
-	// (own_conversation, own_note, non_delivered; #3185).
+	// Verdict: judged_relevant (injected), judged_relevant_capped (named
+	// past MaxInjectedNotes, #3304), judged_irrelevant, unjudged (the judge
+	// call failed), unparsed (the judge answered prose, #3304), seen
+	// (deduped), excluded (system prompt file), unreadable, or a memsearch
+	// drop reason (own_conversation, own_note, non_delivered; #3185).
 	Verdict string `json:"verdict"`
 	// Detail says why a dropped hit was dropped (the window, the matches).
 	Detail string `json:"detail,omitempty"`
@@ -306,7 +327,8 @@ func (e *Engine) Run(ctx context.Context, req Request) Outcome {
 		queries = append(queries, headRunes(text, rawQueryMaxRunes))
 	}
 	if strategy != QueryRaw {
-		answer, rep, err := e.deps.Model(ctx, "jit memory queries", s.QueryModel, querySystemPrompt, prompt, 80)
+		answer, rep, err := e.deps.Model(ctx, ModelCall{What: "jit memory queries", Model: s.QueryModel,
+			System: querySystemPrompt, User: prompt, MaxTokens: 80})
 		rec.addCall("query", rep, err)
 		if err != nil {
 			jitLog.Warnf("session=%s query model failed (no retry): %v", req.SessionKey, err)
@@ -348,7 +370,7 @@ func (e *Engine) Run(ctx context.Context, req Request) Outcome {
 	e.markSeen(req.SessionKey, cands)
 
 	// Judge.
-	answer, rep, err := e.deps.Model(ctx, "jit memory judge", s.JudgeModel, judgeSystemPrompt, judgePrompt(prompt, cands), 40)
+	answer, rep, err := e.deps.Model(ctx, judgeCall(s, judgePrompt(prompt, cands)))
 	rec.addCall("judge", rep, err)
 	if err != nil {
 		jitLog.Warnf("session=%s judge model failed (no retry): %v", req.SessionKey, err)
@@ -358,14 +380,29 @@ func (e *Engine) Run(ctx context.Context, req Request) Outcome {
 		return finish(Outcome{Err: fmt.Errorf("judge: %w", err)})
 	}
 	rec.JudgeAnswer = headRunes(answer, 300)
-	picked := ParseVerdict(answer, len(cands))
+	picked, ok := ParseVerdict(answer, len(cands))
+	if !ok {
+		// Prose: every number in it is not a verdict (#3304: Haiku named
+		// notes it rejected). Nothing is injected.
+		jitLog.Warnf("session=%s judge answer is not a number list or none; no notes injected: %q", req.SessionKey, headRunes(answer, 200))
+		for _, c := range cands {
+			c.Verdict = "unparsed"
+		}
+		return finish(Outcome{Err: fmt.Errorf("judge: answer is not a number list or none")})
+	}
+	// The judge names the most useful first; the first MaxInjectedNotes
+	// are injected in that order (Dick 2026-11-30 Q6: "Cap at 2 notes
+	// (code)"), the rest are logged as capped.
+	for _, c := range cands {
+		c.Verdict = "judged_irrelevant"
+	}
 	var relevant []*Hit
-	for i, c := range cands {
-		if picked[i] {
-			c.Verdict = "judged_relevant"
-			relevant = append(relevant, c)
+	for _, i := range picked {
+		if len(relevant) < MaxInjectedNotes {
+			cands[i].Verdict = "judged_relevant"
+			relevant = append(relevant, cands[i])
 		} else {
-			c.Verdict = "judged_irrelevant"
+			cands[i].Verdict = "judged_relevant_capped"
 		}
 	}
 	if len(relevant) == 0 {
@@ -578,14 +615,38 @@ const querySystemPrompt = "You write search queries for an AI assistant's memory
 // noneAnswer is the query model's "don't search" reply.
 const noneAnswer = "NONE"
 
-// judgeSystemPrompt asks for the numbers of the useful notes.
-const judgeSystemPrompt = "You decide which memory notes would be useful extra context for an AI assistant handling a chat message. " +
-	"A note is a section of the assistant's memory files, or an excerpt of an earlier conversation (each line: speaker, time, text; the matching line marked »). " +
-	"A note is useful only if it is specifically about the subject of the message and would help the assistant answer or act. " +
-	"A note that merely shares common words is not useful. " +
-	"Judge against the CURRENT message only: earlier messages are background, and a note about an earlier topic the current message is not about is not useful. " +
+// judgeSystemPrompt asks for the numbers of the useful notes, most useful
+// first. It is the "I1" text of the 2026-11-30 judge bench (#3304; Dick
+// 17:31 "Do it"): the grader's own standard, with Q7's rule that a note
+// recording only the state of work is not useful unless the message asks
+// about that state. The cap is not in the prompt: told "at most 2", Llama
+// 3.1 8B named notes for every message (bench round 3); MaxInjectedNotes
+// applies it in code.
+const judgeSystemPrompt = "You decide which memory notes to show an AI assistant alongside the CURRENT message. " +
+	"Each note is a section of the assistant's own memory files. " +
+	"A note is USEFUL only if seeing it now would change or materially inform what the assistant says or does next about this message's subject: " +
+	"a relevant lesson, a ruling by the user, a fact or gotcha it needs. " +
+	"A note is NOT useful if it merely shares words or topic, if it repeats what the message already says, " +
+	"or if it only records the state of work at some past time (what landed, what is deployed, versions, ticket status) unless the message asks about that state. " +
 	"Most messages need no notes. " +
-	"Reply with the numbers of the useful notes, comma-separated (for example: 2, 5), or the word none. Nothing else."
+	"Reply with the numbers of the useful notes, most useful first, comma-separated (for example: 2, 5), or the word none. Nothing else."
+
+// MaxInjectedNotes is the most notes one injection carries (Dick
+// 2026-11-30 Q6, #3304).
+const MaxInjectedNotes = 2
+
+// judgeDefaultMaxTokens is the judge's answer cap when Settings sets none.
+const judgeDefaultMaxTokens = 40
+
+// judgeCall is the judge's model call under s.
+func judgeCall(s Settings, user string) ModelCall {
+	maxTokens := s.JudgeMaxTokens
+	if maxTokens <= 0 {
+		maxTokens = judgeDefaultMaxTokens
+	}
+	return ModelCall{What: "jit memory judge", Model: s.JudgeModel, System: judgeSystemPrompt, User: user,
+		MaxTokens: maxTokens, Reasoning: s.JudgeReasoningEffort, Provider: s.JudgeProvider, NoFallbacks: s.JudgeNoFallbacks}
+}
 
 // messageBlock renders the message and its context for the models.
 func messageBlock(role Role, text string, ctxMsgs []Msg) string {
@@ -658,22 +719,32 @@ func ParseQueries(answer string) []string {
 	return out
 }
 
-var verdictNumber = regexp.MustCompile(`\d+`)
+// verdictList is a bare answer: "none", or note numbers separated by
+// commas, with an optional full stop.
+var verdictList = regexp.MustCompile(`(?i)^(?:none|\d+(?:\s*,\s*\d+)*)\.?$`)
 
-// ParseVerdict reads the judge's answer: the note numbers it names (1-based,
-// within 1..n). "none" or no number picks nothing.
-func ParseVerdict(answer string, n int) map[int]bool {
-	picked := map[int]bool{}
-	if strings.Contains(strings.ToLower(answer), "none") && !verdictNumber.MatchString(answer) {
-		return picked
+// ParseVerdict reads the judge's answer strictly (#3304): only "none" or a
+// bare comma-separated list of note numbers is a verdict. It returns the
+// picked notes as 0-based indexes in the order the judge named them
+// (duplicates and numbers outside 1..n dropped) and ok true. Anything else
+// (prose, which names notes it rejects as well as ones it picks) is ok
+// false.
+func ParseVerdict(answer string, n int) ([]int, bool) {
+	a := strings.TrimSpace(answer)
+	if !verdictList.MatchString(a) {
+		return nil, false
 	}
-	for _, m := range verdictNumber.FindAllString(answer, -1) {
-		v, err := strconv.Atoi(m)
-		if err == nil && v >= 1 && v <= n {
-			picked[v-1] = true
+	var picked []int
+	seen := map[int]bool{}
+	for _, f := range strings.Split(strings.TrimSuffix(a, "."), ",") {
+		v, err := strconv.Atoi(strings.TrimSpace(f))
+		if err != nil || v < 1 || v > n || seen[v] {
+			continue
 		}
+		seen[v] = true
+		picked = append(picked, v-1)
 	}
-	return picked
+	return picked, true
 }
 
 // InjectionHeader opens every injection: the agent can tell it from the
