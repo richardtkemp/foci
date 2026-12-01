@@ -451,9 +451,8 @@ type ResolvedReflection struct {
 	SessionEndPrompt      string
 	CompactionEnabled     bool // default true
 	CompactionPrompt      string
-	BackendQuietPeriod    string // default "5m"
-	NotifyOnSkillCreation bool   // default true
-	ForceInSession        bool   // force interval reflection in-session (no backend fork) even on a fork-capable backend
+	NotifyOnSkillCreation bool // default true
+	ForceInSession        bool // force interval reflection in-session (no backend fork) even on a fork-capable backend
 }
 
 func resolveReflection(m ReflectionConfig) ResolvedReflection {
@@ -465,7 +464,6 @@ func resolveReflection(m ReflectionConfig) ResolvedReflection {
 		SessionEndPrompt:      DerefStr(m.SessionEndPrompt),
 		CompactionEnabled:     DerefBool(m.CompactionEnabled),
 		CompactionPrompt:      DerefStr(m.CompactionPrompt),
-		BackendQuietPeriod:    DerefStr(m.BackendQuietPeriod),
 		NotifyOnSkillCreation: DerefBool(m.NotifyOnSkillCreation),
 		ForceInSession:        DerefBool(m.ForceInSession),
 	}

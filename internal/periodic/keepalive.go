@@ -398,19 +398,28 @@ func keepaliveWarmWindow(touchAge, interval, ttl time.Duration) bool {
 // transient: it lasts until the session's own next call, and a session that
 // makes none goes cold, so pre-cold compaction may take it.
 func (r *Runner) keepaliveWillRewarm(sk string, now time.Time) bool {
+	_, ok := r.keepaliveNextWarm(sk, now)
+	return ok
+}
+
+// keepaliveNextWarm is the moment keepalive, as configured now, will next
+// warm sk's cache, and whether it will before the cache expires at all
+// (keepaliveWillRewarm). The periodic reflection fires just before it
+// (#3315), so the fork reads the cache warm.
+func (r *Runner) keepaliveNextWarm(sk string, now time.Time) (time.Time, bool) {
 	if !r.kaCfg.Enabled || !r.cachingAvailable() || r.sessionIndex == nil {
-		return false
+		return time.Time{}, false
 	}
 	if !slices.Contains(r.keepaliveCandidates(), sk) || r.keepaliveOff(sk) || r.keepaliveStopped(sk) {
-		return false
+		return time.Time{}, false
 	}
 	interval, err := time.ParseDuration(r.kaCfg.Interval)
 	if err != nil {
-		return false // keepalive cannot parse it either, and never fires
+		return time.Time{}, false // keepalive cannot parse it either, and never fires
 	}
 	touchAge, ok := r.lastCacheTouchAge(sk, now)
 	if !ok {
-		return false
+		return time.Time{}, false
 	}
 	wait := time.Duration(0)
 	if touchAge < interval {
@@ -418,9 +427,12 @@ func (r *Runner) keepaliveWillRewarm(sk string, now time.Time) bool {
 	}
 	wait = max(wait, r.warmAttemptWait(sk, interval, now))
 	if !keepaliveWarmWindow(touchAge+wait, interval, r.ttlFor(sk)) {
-		return false // the warm window is empty or already over
+		return time.Time{}, false // the warm window is empty or already over
 	}
-	return r.keepaliveUserIdleAllows(sk, now.Add(wait), r.keepaliveMaxUserIdle())
+	if !r.keepaliveUserIdleAllows(sk, now.Add(wait), r.keepaliveMaxUserIdle()) {
+		return time.Time{}, false
+	}
+	return now.Add(wait), true
 }
 
 // lastCacheTouchAge returns how long ago the session's prompt cache was last

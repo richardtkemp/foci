@@ -402,7 +402,6 @@ func TestMaybeReflection_Disabled(t *testing.T) {
 			IntervalEnabled: false,
 		},
 		lastInteraction: time.Now().Add(-1 * time.Hour),
-		lastReflection:  time.Now().Add(-2 * time.Hour),
 		agent: &fakeBackgroundAgent{
 			branchFn: func(branchType, parentKey, promptText string, noCompact bool) bool {
 				calls++
@@ -430,7 +429,6 @@ func TestMaybeReflection_BadInterval(t *testing.T) {
 			Interval:        "invalid",
 		},
 		lastInteraction: time.Now().Add(-1 * time.Hour),
-		lastReflection:  time.Now().Add(-2 * time.Hour),
 		agent: &fakeBackgroundAgent{
 			branchFn: func(branchType, parentKey, promptText string, noCompact bool) bool {
 				calls++
@@ -479,7 +477,6 @@ func TestMaybeReflection_Fires(t *testing.T) {
 		},
 		sessionIndex:    idx,
 		lastInteraction: now.Add(-30 * time.Minute),
-		lastReflection:  now.Add(-2 * time.Hour),
 		agent: &fakeBackgroundAgent{
 			branchFn: func(branchType, parentKey, promptText string, noCompact bool) bool {
 				if branchType != "reflection" {
@@ -659,8 +656,9 @@ func TestMaybeConsolidation_UsesRunBatch(t *testing.T) {
 }
 
 func TestMaybeReflection_NoActivity(t *testing.T) {
-	// Verifies that maybeReflection requires recent interaction activity; if the last
-	// interaction is also older than the interval, formation is skipped.
+	// Verifies that maybeReflection fires nothing without a session index to
+	// find sessions with unreflected activity in. (Human idleness no longer
+	// gates it, #3315: see TestMaybeReflection_CapFromOldestUnreflectedActivity.)
 	var calls int
 	r := &Runner{
 		log:     log.NewComponentLogger("keepalive:test"),
@@ -670,7 +668,6 @@ func TestMaybeReflection_NoActivity(t *testing.T) {
 			Interval:        "1h",
 		},
 		lastInteraction: time.Now().Add(-2 * time.Hour),
-		lastReflection:  time.Now().Add(-2 * time.Hour),
 		agent: &fakeBackgroundAgent{
 			branchFn: func(branchType, parentKey, promptText string, noCompact bool) bool {
 				calls++
@@ -698,7 +695,6 @@ func TestMaybeReflection_AlreadyRunning(t *testing.T) {
 			Interval:        "1h",
 		},
 		lastInteraction:   time.Now().Add(-30 * time.Minute),
-		lastReflection:    time.Now().Add(-2 * time.Hour),
 		reflectionRunning: true,
 		agent: &fakeBackgroundAgent{
 			branchFn: func(branchType, parentKey, promptText string, noCompact bool) bool {
@@ -736,7 +732,6 @@ func TestMaybeReflection_SkipsWhenMemoryTaskRunning(t *testing.T) {
 					Interval:        "1h",
 				},
 				lastInteraction:      time.Now().Add(-30 * time.Minute),
-				lastReflection:       time.Now().Add(-2 * time.Hour),
 				consolidationRunning: tc.consolidationRunning,
 				resetRunning:         tc.resetRunning,
 				agent: &fakeBackgroundAgent{

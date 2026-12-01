@@ -167,7 +167,6 @@ func TestMaybeReflection_FiltersInFlightSessions(t *testing.T) {
 		},
 		sessionIndex:    idx,
 		lastInteraction: now.Add(-30 * time.Minute),
-		lastReflection:  now.Add(-2 * time.Hour),
 		// c1 and c3 are busy; c2 is free.
 		agent: &fakeBackgroundAgent{
 			isTurnInFlightFn: inFlightFn(t, "test/c1", "test/c3"),
@@ -226,7 +225,6 @@ func TestMaybeReflection_SkipsWhenAllSessionsBusy(t *testing.T) {
 		},
 		sessionIndex:    idx,
 		lastInteraction: now.Add(-30 * time.Minute),
-		lastReflection:  now.Add(-2 * time.Hour),
 		agent: &fakeBackgroundAgent{
 			isTurnInFlightFn: inFlightFn(t, "test/c1"),
 			branchFn: func(branchType, parentKey, promptText string, noCompact bool) bool {

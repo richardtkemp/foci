@@ -89,7 +89,6 @@ func TestReflection_SkillNotifyGoesToReflectedSession(t *testing.T) {
 		sessionIndex:    idx,
 		skillDirs:       skills.NewLiveDirs(skills.Dirs{Agent: skillRoot}),
 		lastInteraction: now.Add(-30 * time.Minute),
-		lastReflection:  now.Add(-2 * time.Hour),
 		agent: &fakeBackgroundAgent{
 			branchFn: func(_, parentKey, _ string, _ bool) bool {
 				order = append(order, parentKey)
@@ -190,7 +189,6 @@ func TestReflection_SkillNotify_NonGitRepo_UsesTextPath(t *testing.T) {
 		sessionIndex:    idx,
 		skillDirs:       skills.NewLiveDirs(skills.Dirs{Agent: skillRoot}),
 		lastInteraction: now.Add(-30 * time.Minute),
-		lastReflection:  now.Add(-2 * time.Hour),
 		agent: &fakeBackgroundAgent{
 			branchFn: func(_, _, _ string, _ bool) bool {
 				editTime := time.Now()
@@ -276,7 +274,6 @@ func TestReflection_SkillNotify_GitRepoNoCommit_NoNotification(t *testing.T) {
 		sessionIndex:    idx,
 		skillDirs:       skills.NewLiveDirs(skills.Dirs{Agent: skillRoot}),
 		lastInteraction: now.Add(-30 * time.Minute),
-		lastReflection:  now.Add(-2 * time.Hour),
 		agent: &fakeBackgroundAgent{
 			branchFn: func(_, _, _ string, _ bool) bool {
 				editTime := time.Now()

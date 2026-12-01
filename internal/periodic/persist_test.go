@@ -101,14 +101,12 @@ func TestPersistedTimers_RoundTripAcrossRestart(t *testing.T) {
 	idx := persistFixture(t)
 	// Make every schedule due in the first process.
 	long := time.Now().Add(-48 * time.Hour)
-	for _, k := range []string{timerReflection, timerConsolidation, timerReset} {
+	for _, k := range []string{timerConsolidation, timerReset} {
 		seedTimer(t, idx, k, long)
 	}
 	var c1 persistCounts
 	r1 := bootRunner(idx, &c1)
 	ctx := context.Background()
-	r1.maybeReflection()
-	waitIdle(t, r1)
 	r1.maybeConsolidation()
 	waitIdle(t, r1)
 	r1.maybeReset(ctx)
@@ -117,10 +115,10 @@ func TestPersistedTimers_RoundTripAcrossRestart(t *testing.T) {
 	waitIdle(t, r1)
 	r1.maybeEphemeralCleanup(ctx)
 	waitIdle(t, r1)
-	if c1.branch("reflection") != 1 || c1.branch("consolidation") != 1 || c1.resets.Load() != 1 ||
+	if c1.branch("consolidation") != 1 || c1.resets.Load() != 1 ||
 		c1.branch("background") != 1 || c1.cleanups.Load() != 1 {
-		t.Fatalf("premise: every scheduler must fire once in process 1 (refl=%d cons=%d reset=%d bg=%d cleanup=%d)",
-			c1.branch("reflection"), c1.branch("consolidation"), c1.resets.Load(), c1.branch("background"), c1.cleanups.Load())
+		t.Fatalf("premise: every scheduler must fire once in process 1 (cons=%d reset=%d bg=%d cleanup=%d)",
+			c1.branch("consolidation"), c1.resets.Load(), c1.branch("background"), c1.cleanups.Load())
 	}
 
 	var c2 persistCounts
@@ -129,7 +127,6 @@ func TestPersistedTimers_RoundTripAcrossRestart(t *testing.T) {
 		name     string
 		got, run time.Time
 	}{
-		{"lastReflection", r2.lastReflection, r1.lastReflection},
 		{"lastConsolidation", r2.lastConsolidation, r1.lastConsolidation},
 		{"lastReset", r2.lastReset, r1.lastReset},
 		{"lastBackgroundEnded", r2.lastBackgroundEnded, r1.lastBackgroundEnded},
@@ -152,45 +149,34 @@ func TestPersistedTimers_RoundTripAcrossRestart(t *testing.T) {
 //
 // The timer save must be the run's only database write, or the held lock
 // stalls the goroutine at that earlier write instead and the save-after-clear
-// order goes unseen (#2543). Reflection stamps each session it reflected
-// (StampReflection) before its deferred save, so in that case the fake branch
-// reports "not run": nothing is stamped, and the save is the only write left.
+// order goes unseen (#2543). (The periodic reflection keeps no persisted timer
+// since #3315: its schedule is the session index itself.)
 func TestPersistedTimers_SavedBeforeIdle(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		key      string
-		fire     func(*Runner)
-		mem      func(*Runner) time.Time
-		branchNo bool // fake Branch reports "not run", so no StampReflection write precedes the save
+		name string
+		key  string
+		fire func(*Runner)
+		mem  func(*Runner) time.Time
 	}{
-		{"reflection", timerReflection, func(r *Runner) { r.maybeReflection() },
-			func(r *Runner) time.Time { return r.lastReflection }, true},
 		{"consolidation", timerConsolidation, func(r *Runner) { r.maybeConsolidation() },
-			func(r *Runner) time.Time { return r.lastConsolidation }, false},
+			func(r *Runner) time.Time { return r.lastConsolidation }},
 		{"reset", timerReset, func(r *Runner) { r.maybeReset(context.Background()) },
-			func(r *Runner) time.Time { return r.lastReset }, false},
+			func(r *Runner) time.Time { return r.lastReset }},
 		{"background", timerBackgroundEnded, func(r *Runner) { r.maybeBackgroundWork(context.Background()) },
-			func(r *Runner) time.Time { return r.lastBackgroundEnded }, false},
+			func(r *Runner) time.Time { return r.lastBackgroundEnded }},
 		{"ephemeralCleanup", timerEphemeralCleanup, func(r *Runner) { r.maybeEphemeralCleanup(context.Background()) },
-			func(r *Runner) time.Time { return r.lastEphemeralCleanup }, false},
+			func(r *Runner) time.Time { return r.lastEphemeralCleanup }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Each case owns its state.db, Runner and lock, so the five
 			// stall windows overlap instead of adding up (#2540).
 			t.Parallel()
 			idx, path := persistFixtureWithPath(t)
-			for _, k := range []string{timerReflection, timerConsolidation, timerReset} {
+			for _, k := range []string{timerConsolidation, timerReset} {
 				seedTimer(t, idx, k, time.Now().Add(-48*time.Hour))
 			}
 			var c persistCounts
 			r := bootRunner(idx, &c)
-			var branched atomic.Int32
-			if tc.branchNo {
-				r.agent.(*fakeBackgroundAgent).branchFn = func(string, string, string, bool) bool {
-					branched.Add(1)
-					return false
-				}
-			}
 
 			locker, err := sqlite.Open(path)
 			if err != nil {
@@ -220,9 +206,6 @@ func TestPersistedTimers_SavedBeforeIdle(t *testing.T) {
 				t.Fatal(err)
 			}
 			waitIdle(t, r)
-			if tc.branchNo && branched.Load() == 0 {
-				t.Fatalf("premise: %s never reached Branch, so its run goroutine never started", tc.name)
-			}
 			got, ok := idx.PersistedTime("ag", tc.key).Load()
 			r.mu.Lock()
 			want := tc.mem(r)
@@ -231,34 +214,6 @@ func TestPersistedTimers_SavedBeforeIdle(t *testing.T) {
 				t.Errorf("%s persisted = %v (ok=%v) once idle, want the in-memory value %v", tc.key, got, ok, want)
 			}
 		})
-	}
-}
-
-// Reflection last ran 2h ago (1h interval) in the previous process: it is due
-// NOW. Before #2026 New() re-anchored lastReflection to boot, delaying it a
-// full interval after every restart.
-func TestPersistedTimers_ReflectionNotDelayedByRestart(t *testing.T) {
-	idx := persistFixture(t)
-	seedTimer(t, idx, timerReflection, time.Now().Add(-2*time.Hour))
-	var c persistCounts
-	r := bootRunner(idx, &c)
-	r.maybeReflection()
-	waitIdle(t, r)
-	if n := c.branch("reflection"); n != 1 {
-		t.Errorf("reflection fired %d time(s) right after restart, want 1 (last ran 2h ago, interval 1h)", n)
-	}
-}
-
-// Control: a reflection 10m before the restart is not re-run early.
-func TestPersistedTimers_ReflectionNotRepeatedByRestart(t *testing.T) {
-	idx := persistFixture(t)
-	seedTimer(t, idx, timerReflection, time.Now().Add(-10*time.Minute))
-	var c persistCounts
-	r := bootRunner(idx, &c)
-	r.maybeReflection()
-	waitIdle(t, r)
-	if n := c.branch("reflection"); n != 0 {
-		t.Errorf("reflection fired %d time(s), want 0 (ran 10m ago, interval 1h)", n)
 	}
 }
 

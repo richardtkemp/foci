@@ -88,6 +88,11 @@ type BackgroundAgent interface {
 	DrainRateLimitQueue(ctx context.Context)
 	// IsTurnInFlight reports whether a turn is executing on the given session base.
 	IsTurnInFlight(parentBase string) bool
+	// BranchForksBackend reports whether a Branch of branchType is a real
+	// backend fork, which may be taken while the parent's turn runs (the
+	// periodic reflection past its cap does, #3315). False for an API agent
+	// (its branch reads only the saved history) and for an in-place turn.
+	BranchForksBackend(branchType string) bool
 	// SessionKey returns the session key background operations run against ("" if none).
 	SessionKey() string
 	// CanFire reports whether a background operation may fire now (rate limit +
@@ -197,7 +202,7 @@ type Runner struct {
 	warningDispatcher     *warnings.Dispatcher
 	chatWarningDispatcher *warnings.Dispatcher
 
-	isDelegatedAgent          bool // reflection needs quiet period in delegated mode; consolidation uses RunBatch
+	isDelegatedAgent          bool // consolidation uses RunBatch
 	characterSystemPromptFunc func() string
 
 	// skillDirs are the skill directories to scan for creation/update detection
@@ -237,11 +242,15 @@ type Runner struct {
 	backgroundRunning   bool
 	lastBackgroundEnded time.Time // when the last background session finished (persisted, #2026)
 
-	// Reflection state. The last* timers are persisted (persist.go, #2026).
-	lastReflection       time.Time
-	lastConsolidation    time.Time
-	lastReset            time.Time
-	reflectionRunning    bool
+	// Memory-pass state. The last* timers are persisted (persist.go, #2026).
+	// The periodic reflection is scheduled per session from the session
+	// index (#3315) and keeps no agent-wide timer.
+	lastConsolidation time.Time
+	lastReset         time.Time
+	reflectionRunning bool
+	// reflectionFailedAt is, per session, when its last periodic reflection
+	// branch failed; it waits reflectionRetryDelay from then. Under mu.
+	reflectionFailedAt   map[string]time.Time
 	consolidationRunning bool
 	resetRunning         bool
 
@@ -482,9 +491,7 @@ func New(cfg RunnerConfig) *Runner {
 		// Boot anchors below apply only to a FRESH agent: restoreTimers
 		// replaces each with its persisted value when one exists, so a restart
 		// neither delays (re-anchoring to boot) nor skips (zero) a schedule.
-		// A fresh agent waits a full interval before its first reflection.
-		lastReflection: now,
-		// Like lastReflection, anchor to boot so a FRESH agent waits a full
+		// Anchor consolidation to boot so a FRESH agent waits a full
 		// interval before its first consolidation rather than firing one
 		// immediately on init (the zero value's Truncate(interval).Add(interval)
 		// lands in the distant past).

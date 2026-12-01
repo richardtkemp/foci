@@ -12,38 +12,65 @@ import (
 	"foci/internal/session"
 )
 
-// TestMaybeReflection_IntervalRunsFromSessionsLastReflection is #3088
-// requirement 2: a reflection that ran outside the interval pass (the
-// pre-compaction one, stamped on the session) counts as that session's
-// reflection, so the interval pass does not reflect it again until one
-// interval after it. On 13 Nov the interval pass forked a chat ten minutes
-// after its compaction (#3086). Other sessions are unaffected: one last
-// reflected two hours ago, and one never reflected (only the seed its row
-// gets at birth), are both still due.
-func TestMaybeReflection_IntervalRunsFromSessionsLastReflection(t *testing.T) {
-	now := time.Now()
+// Per-session reflection scheduling (#3315). Each session with unreflected
+// activity is reflected no later than reflection.interval (the cap) after its
+// oldest unreflected activity, and earlier, just before keepalive would warm
+// its cache. A turn in flight defers it to the turn's end, except past the
+// cap on a backend that forks. No idle wait, no minimum activity.
+
+// reflIndex is a state.db for agent "test".
+func reflIndex(t *testing.T) *session.SessionIndex {
+	t.Helper()
 	idx, err := session.NewSessionIndex(filepath.Join(t.TempDir(), "state.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer idx.Close()
+	t.Cleanup(func() { idx.Close() })
+	return idx
+}
 
-	add := func(key string, born time.Time) {
-		idx.Upsert(session.SessionIndexEntry{
-			SessionKey: key, FilePath: "/tmp/" + key, CreatedAt: born, LastActivityAt: born,
-			SessionType: session.SessionTypeChat, Status: session.SessionStatusActive,
-		})
-		idx.UpdateActivity(key, now.Add(-time.Minute)) // activity since any stamp
+// addReflSession adds an active chat born a day ago (its birth seed counts as
+// reflected) with activity at each of acts, in order.
+func addReflSession(idx *session.SessionIndex, key string, now time.Time, acts ...time.Time) {
+	born := now.Add(-24 * time.Hour)
+	idx.Upsert(session.SessionIndexEntry{
+		SessionKey: key, FilePath: "/tmp/" + key, CreatedAt: born, LastActivityAt: born,
+		SessionType: session.SessionTypeChat, Status: session.SessionStatusActive,
+	})
+	for _, a := range acts {
+		idx.UpdateActivity(key, a)
 	}
-	add("test/c1", now.Add(-24*time.Hour))
-	idx.StampReflection("test/c1", now.Add(-10*time.Minute)) // the pre-compaction pass
-	add("test/c2", now.Add(-24*time.Hour))
-	idx.StampReflection("test/c2", now.Add(-2*time.Hour))
-	add("test/c3", now.Add(-20*time.Minute)) // new: only the birth seed
+}
 
-	var mu sync.Mutex
-	var reflected []string
-	r := &Runner{
+// reflRecorder is a fake agent recording the sessions reflected.
+type reflRecorder struct {
+	mu        sync.Mutex
+	reflected []string
+}
+
+func (rec *reflRecorder) agent(ok bool) *fakeBackgroundAgent {
+	return &fakeBackgroundAgent{
+		branchFn: func(branchType, parentKey, _ string, _ bool) bool {
+			if branchType == "reflection" {
+				rec.mu.Lock()
+				rec.reflected = append(rec.reflected, parentKey)
+				rec.mu.Unlock()
+			}
+			return ok
+		},
+	}
+}
+
+func (rec *reflRecorder) got() []string {
+	rec.mu.Lock()
+	defer rec.mu.Unlock()
+	out := append([]string(nil), rec.reflected...)
+	sort.Strings(out)
+	return out
+}
+
+func reflRunner(idx *session.SessionIndex, ag *fakeBackgroundAgent) *Runner {
+	return &Runner{
 		log:     log.NewComponentLogger("keepalive:test"),
 		agentID: "test",
 		reflectCfg: config.ResolvedReflection{
@@ -51,27 +78,172 @@ func TestMaybeReflection_IntervalRunsFromSessionsLastReflection(t *testing.T) {
 			Interval:        "1h",
 			IntervalPrompt:  "reflection.md",
 		},
-		sessionIndex:    idx,
-		lastInteraction: now.Add(-time.Minute),
-		lastReflection:  now.Add(-2 * time.Hour),
-		agent: &fakeBackgroundAgent{
-			branchFn: func(_, parentKey, _ string, _ bool) bool {
-				mu.Lock()
-				reflected = append(reflected, parentKey)
-				mu.Unlock()
-				return true
-			},
-		},
-		done: make(chan struct{}),
+		sessionIndex: idx,
+		agent:        ag,
+		done:         make(chan struct{}),
 	}
+}
+
+func equalKeys(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// The cap counts from each session's OLDEST unreflected activity, not its
+// latest and not an agent-wide timer: a session first touched 61 min ago and
+// busy since is due now; one first touched 30 min ago is not. The human
+// being idle for hours does not hold reflection back (no idle gate).
+func TestMaybeReflection_CapFromOldestUnreflectedActivity(t *testing.T) {
+	now := time.Now()
+	idx := reflIndex(t)
+	addReflSession(idx, "test/c1", now, now.Add(-61*time.Minute), now.Add(-2*time.Minute))
+	addReflSession(idx, "test/c2", now, now.Add(-30*time.Minute))
+	addReflSession(idx, "test/c3", now) // no activity since birth: nothing to reflect
+
+	var rec reflRecorder
+	r := reflRunner(idx, rec.agent(true))
+	r.lastInteraction = now.Add(-3 * time.Hour)
 
 	r.maybeReflection()
 	waitIdle(t, r)
 
-	mu.Lock()
-	defer mu.Unlock()
-	sort.Strings(reflected)
-	if len(reflected) != 2 || reflected[0] != "test/c2" || reflected[1] != "test/c3" {
-		t.Fatalf("reflected %v, want [test/c2 test/c3]: test/c1 was reflected 10 min ago and is not due for another 50", reflected)
+	if got := rec.got(); !equalKeys(got, []string{"test/c1"}) {
+		t.Fatalf("reflected %v, want [test/c1]: c1's oldest unreflected activity is 61m old (cap 1h); c2's is 30m; c3 has none", got)
+	}
+}
+
+// After a reflection (interval, pre-compaction or session-end: all stamp the
+// session), the backlog starts again from the next activity (#3088, #3315).
+func TestMaybeReflection_StampRestartsTheBacklog(t *testing.T) {
+	now := time.Now()
+	idx := reflIndex(t)
+	addReflSession(idx, "test/c1", now, now.Add(-3*time.Hour))
+	idx.StampReflection("test/c1", now.Add(-10*time.Minute)) // e.g. pre-compaction
+	idx.UpdateActivity("test/c1", now.Add(-5*time.Minute))
+	addReflSession(idx, "test/c2", now, now.Add(-3*time.Hour))
+	idx.StampReflection("test/c2", now.Add(-2*time.Hour))
+	idx.UpdateActivity("test/c2", now.Add(-90*time.Minute))
+
+	var rec reflRecorder
+	r := reflRunner(idx, rec.agent(true))
+	r.maybeReflection()
+	waitIdle(t, r)
+
+	if got := rec.got(); !equalKeys(got, []string{"test/c2"}) {
+		t.Fatalf("reflected %v, want [test/c2]: c1's only unreflected activity is 5m old", got)
+	}
+}
+
+// Keepalive alignment: when keepalive would warm the session's cache before
+// the cap, the reflection fires just before that keepalive moment, so the
+// fork reads a warm cache. Control: the same session with keepalive off
+// waits for the cap.
+func TestMaybeReflection_FiresJustBeforeKeepalive(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		keepalive bool
+		want      []string
+	}{
+		{"keepalive will warm it", true, []string{"test/c1"}},
+		{"keepalive off: waits for the cap", false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			idx := reflIndex(t)
+			last := now.Add(-(55*time.Minute - 30*time.Second)) // keepalive due in 30s
+			addReflSession(idx, "test/c1", now, last)
+			idx.TouchCacheTouch("test/c1", last)
+
+			var rec reflRecorder
+			ag := rec.agent(true)
+			ag.sessionKeyFn = func() string { return "test/c1" }
+			r := reflRunner(idx, ag)
+			r.kaCfg = config.ResolvedKeepalive{Enabled: tc.keepalive, Interval: "55m"}
+			r.cacheTTL = time.Hour
+
+			r.maybeReflection()
+			waitIdle(t, r)
+
+			if got := rec.got(); !equalKeys(got, tc.want) {
+				t.Fatalf("reflected %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A turn in flight defers the reflection to the turn boundary, until the
+// cap: past it, a backend that forks is forked mid-turn; a path that cannot
+// run beside a turn still waits.
+func TestMaybeReflection_TurnInFlight(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		since time.Duration // oldest unreflected activity, before now
+		forks bool
+		want  []string
+	}{
+		{"due before the cap: waits for the turn's end", 59*time.Minute + 30*time.Second - 5*time.Minute, true, nil},
+		{"past the cap, backend forks: forks mid-turn", 61 * time.Minute, true, []string{"test/c1"}},
+		{"past the cap, cannot fork: waits", 61 * time.Minute, false, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			idx := reflIndex(t)
+			addReflSession(idx, "test/c1", now, now.Add(-tc.since))
+			// The cache is due for keepalive now, so the session is due
+			// in every case; only the turn rule decides.
+			idx.TouchCacheTouch("test/c1", now.Add(-56*time.Minute))
+
+			var rec reflRecorder
+			ag := rec.agent(true)
+			ag.sessionKeyFn = func() string { return "test/c1" }
+			ag.isTurnInFlightFn = inFlightFn(t, "test/c1")
+			ag.forksBackend = tc.forks
+			r := reflRunner(idx, ag)
+			r.kaCfg = config.ResolvedKeepalive{Enabled: true, Interval: "55m"}
+			r.cacheTTL = time.Hour
+
+			r.maybeReflection()
+			waitIdle(t, r)
+
+			if got := rec.got(); !equalKeys(got, tc.want) {
+				t.Fatalf("reflected %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// A failed reflection branch is not retried on the next tick: the session
+// waits reflectionRetryDelay. A successful one stamps the session, so it is
+// not reflected again for the same activity.
+func TestMaybeReflection_RetryAndStamp(t *testing.T) {
+	now := time.Now()
+	idx := reflIndex(t)
+	addReflSession(idx, "test/c1", now, now.Add(-61*time.Minute))
+
+	var failed reflRecorder
+	r := reflRunner(idx, failed.agent(false))
+	r.maybeReflection()
+	waitIdle(t, r)
+	r.maybeReflection()
+	waitIdle(t, r)
+	if got := failed.got(); len(got) != 1 {
+		t.Fatalf("failed branch tried %d time(s) on two ticks, want 1 (retry waits %s)", len(got), reflectionRetryDelay)
+	}
+
+	var ok reflRecorder
+	r = reflRunner(idx, ok.agent(true))
+	r.maybeReflection()
+	waitIdle(t, r)
+	r.maybeReflection()
+	waitIdle(t, r)
+	if got := ok.got(); len(got) != 1 {
+		t.Fatalf("successful branch ran %d time(s) on two ticks, want 1 (the stamp clears the backlog)", len(got))
 	}
 }

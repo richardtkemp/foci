@@ -1451,21 +1451,21 @@ The periodic reflection pass captures both factual memory (into daily memory fil
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `interval_enabled` | bool | `true` | Enable periodic reflection pass on timer. |
-| `interval` | string | `"1h"` | Time between reflection passes. |
+| `interval` | string | `"1h"` | The longest a session's activity waits for interval reflection: each session is reflected no later than this after its oldest unreflected activity. |
 | `interval_prompt` | string | `""` | Prompt override. `""` = embedded `reflection.md`, `"none"` = disabled, `/path` = custom file. |
 | `session_end_enabled` | bool | `true` | Run reflection on `/reset` and facet reclaim. |
 | `session_end_prompt` | string | `""` | Prompt override. `""` = embedded `reflection.md`, `"none"` = disabled, `/path` = custom file. |
 | `compaction_enabled` | bool | `true` | Run reflection before compaction summarises context. |
 | `compaction_prompt` | string | `""` | Prompt override. `""` = embedded `reflection.md`, `"none"` = disabled, `/path` = custom file. |
-| `backend_quiet_period` | string | `"5m"` | Minimum idle time before reflection fires in backend/delegated mode. Prevents reflection from triggering while the backend agent is still actively working. |
 | `force_in_session` | bool | `false` | Force the periodic (interval-triggered) reflection pass to run in the existing session instead of a real backend fork, even on a backend that can branch. Backends that can't fork already behave this way; this opts a fork-capable backend into the same behaviour for interval reflection only — session-end and pre-compaction reflection are unaffected. Live-appliable. |
 
 All prompt fields use 3-state resolution: `""` or `"default"` → embedded default from `shared/prompts/`, `"none"` → disabled, file path → read file with embedded fallback on error.
 
-**Interval reflection** runs in the keepalive timer loop. Fires when:
-1. `interval` has elapsed since the last reflection
-2. There's been user activity since the last reflection
-3. The user has been active within the interval window
+**Interval reflection** runs in the keepalive timer loop and schedules each session on its own (#3315). A session with any activity since its last reflection is reflected:
+1. no later than `interval` after its oldest unreflected activity, and
+2. earlier, just before keepalive would next warm its cache, when that comes first, so the reflection fork reads a warm cache and keepalive then waits a full keepalive interval from the fork's cache read.
+
+It fires at a turn boundary. When a single turn runs past the `interval` cap, a backend that forks (Claude Code, codex, opencode) is forked mid-turn and the fork sees the turn so far; an API agent or an in-place reflection (`force_in_session`) waits for the turn to end. There is no idle wait and no minimum amount of activity. A failed reflection is retried after 5 minutes. Reflections of one agent run one at a time.
 
 **Session-end** fires asynchronously on `/reset` and facet reclaim. Creates a branch from the expiring session (preserving conversation history) so the caller doesn't block.
 

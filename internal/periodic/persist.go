@@ -8,7 +8,6 @@ import "time"
 // fire is deliberate: a run cut short by the restart itself left no mark, so
 // the new process retries it instead of skipping it.
 const (
-	timerReflection       = "reflection_last"
 	timerConsolidation    = "consolidation_last"
 	timerReset            = "reset_last"
 	timerBackgroundEnded  = "background_last_ended"
@@ -19,7 +18,6 @@ const (
 // when there is one. Called once from New().
 func (r *Runner) restoreTimers() {
 	for key, dst := range map[string]*time.Time{
-		timerReflection:       &r.lastReflection,
 		timerConsolidation:    &r.lastConsolidation,
 		timerReset:            &r.lastReset,
 		timerBackgroundEnded:  &r.lastBackgroundEnded,

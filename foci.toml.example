@@ -841,7 +841,6 @@ bind = "127.0.0.1"
 # compaction_enabled = true
 # compaction_prompt = ""
 # notify_on_skill_creation = true          # notify the user when reflection creates or updates a skill
-# backend_quiet_period = "5m"              # delegated backends: user idle time before reflection is injected
 # force_in_session = false                 # interval pass runs in the existing session instead of a backend fork
 
 # ─── Global Maintenance ──────────────────────────────────────────────

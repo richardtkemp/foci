@@ -187,6 +187,7 @@ func NewSessionIndex(dbPath string) (*SessionIndex, error) {
 			created_at         TEXT NOT NULL,
 			last_activity_at   TEXT,
 			last_reflection    TEXT,
+			first_unreflected_at TEXT,
 			last_cache_touch   TEXT,
 			last_user_activity_at TEXT,
 			parent_session_key TEXT,
@@ -315,21 +316,7 @@ func (idx *SessionIndex) upsertLocked(e SessionIndexEntry) {
 	// CONFLICT (existing row) last_reflection is intentionally NOT touched, so a
 	// real prior reflection timestamp is preserved.
 	_, err := idx.db.Exec(
-		`INSERT INTO session_index (session_key, file_path, created_at, last_activity_at, last_reflection, parent_session_key, session_type, status, agent_id, chat_id, is_root)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(session_key) DO UPDATE SET
-		   file_path = excluded.file_path,
-		   created_at = excluded.created_at,
-		   last_activity_at = CASE
-		     WHEN unixepoch(excluded.last_activity_at) > unixepoch(session_index.last_activity_at) THEN excluded.last_activity_at
-		     ELSE session_index.last_activity_at
-		   END,
-		   parent_session_key = excluded.parent_session_key,
-		   session_type = excluded.session_type,
-		   status = excluded.status,
-		   agent_id = excluded.agent_id,
-		   chat_id = excluded.chat_id,
-		   is_root = excluded.is_root`,
+		upsertIndexSQL, //nolint:gosec // G202: the concatenated fragments are fixed internal SQL (firstUnreflectedOnActivity, reflectableTypesSQL), never input
 		e.SessionKey,
 		e.FilePath,
 		createdStr,
@@ -376,23 +363,10 @@ func (idx *SessionIndex) RecordTurnReceipt(e SessionIndexEntry, bumpActivity, bu
 		userInsert = nowStr
 	}
 	_, err := idx.db.Exec(
-		`INSERT INTO session_index
-		   (session_key, file_path, created_at, last_activity_at, last_user_activity_at, last_reflection, parent_session_key, session_type, status, agent_id, chat_id, is_root)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		 ON CONFLICT(session_key) DO UPDATE SET
-		   file_path = excluded.file_path,
-		   status = excluded.status,
-		   last_activity_at = CASE
-		     WHEN ? AND unixepoch(excluded.last_activity_at) > unixepoch(session_index.last_activity_at) THEN excluded.last_activity_at
-		     ELSE session_index.last_activity_at
-		   END,
-		   last_user_activity_at = CASE
-		     WHEN ? THEN excluded.last_user_activity_at
-		     ELSE session_index.last_user_activity_at
-		   END`,
+		recordTurnReceiptSQL, //nolint:gosec // G202: the concatenated fragments are fixed internal SQL (firstUnreflectedOnActivity, reflectableTypesSQL), never input
 		e.SessionKey, e.FilePath, nowStr, nowStr, userInsert, nowStr,
 		nullableString(e.ParentSessionKey), e.SessionType, e.Status, agentID, chatID, isRoot,
-		bumpActivity, bumpUser,
+		bumpActivity, bumpActivity, bumpUser,
 	)
 	if err != nil {
 		sessionLog(e.SessionKey).Errorf("record turn activity %q: %v", e.SessionKey, err)
@@ -406,7 +380,7 @@ func (idx *SessionIndex) UpdateActivity(sessionKey string, activityAt time.Time)
 
 	activityStr := timeutil.Format(activityAt)
 	_, err := idx.db.Exec(
-		`UPDATE session_index SET last_activity_at = ? WHERE session_key = ?`,
+		updateActivitySQL, //nolint:gosec // G202: the concatenated fragments are fixed internal SQL (firstUnreflectedOnActivity, reflectableTypesSQL), never input
 		activityStr,
 		sessionKey,
 	)
@@ -532,14 +506,19 @@ func (idx *SessionIndex) LastUserActivityForAgent(agentID string) (time.Time, bo
 	return time.Unix(epoch.Int64, 0), true
 }
 
-// StampReflection records when the reflection pass was dispatched for a session.
+// StampReflection records when the reflection pass was dispatched for a
+// session: the reflection covered everything up to at. Activity recorded
+// after at (the session kept working while its reflection ran, #3315) is
+// still unreflected, and its backlog counts from at.
 func (idx *SessionIndex) StampReflection(sessionKey string, at time.Time) {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 
 	stamp := timeutil.Format(at)
 	_, err := idx.db.Exec(
-		`UPDATE session_index SET last_reflection = ? WHERE session_key = ?`,
+		`UPDATE session_index SET last_reflection = ?1,
+		   first_unreflected_at = CASE WHEN unixepoch(last_activity_at) > unixepoch(?1) THEN ?1 ELSE NULL END
+		 WHERE session_key = ?2`,
 		stamp,
 		sessionKey,
 	)
@@ -606,15 +585,131 @@ func (idx *SessionIndex) ReflectionRedundant(sessionKey string) bool {
 // never run). Reflect-eligible = the conversational types (chat/facet/
 // independent); see reflectableTypes.
 func (idx *SessionIndex) SessionsNeedingReflection(agentID string) ([]string, error) {
+	pending, err := idx.SessionsAwaitingReflection(agentID)
+	if err != nil {
+		return nil, err
+	}
+	keys := make([]string, len(pending))
+	for i, p := range pending {
+		keys[i] = p.Key
+	}
+	return keys, nil
+}
+
+// UnreflectedSession is a session with activity since its last reflection.
+type UnreflectedSession struct {
+	Key string
+	// Since is when its oldest unreflected activity happened, or a moment
+	// no later than that: the periodic reflection must reach the session
+	// within reflection.interval of it (#3315).
+	Since time.Time
+}
+
+// SessionsAwaitingReflection is SessionsNeedingReflection with, for each
+// session, when its unreflected activity began (UnreflectedSession.Since).
+// That is first_unreflected_at while it postdates the last reflection; when
+// it does not (a row no activity write has maintained since), the last
+// reflection (or the row's creation), which is no later than any activity
+// after it.
+func (idx *SessionIndex) SessionsAwaitingReflection(agentID string) ([]UnreflectedSession, error) {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 
-	return idx.querySessionKeysLocked(
-		`SELECT session_key FROM session_index
-		 WHERE agent_id = ? AND session_type IN (`+reflectableTypesSQL()+`) AND status = 'active'
-		   AND (last_reflection IS NULL OR unixepoch(last_activity_at) > unixepoch(last_reflection))`,
+	rows, err := idx.db.Query(
+		sessionsAwaitingReflectionSQL, //nolint:gosec // G202: the concatenated fragments are fixed internal SQL (firstUnreflectedOnActivity, reflectableTypesSQL), never input
 		agentID,
 	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close() // nolint:errcheck
+
+	var out []UnreflectedSession
+	for rows.Next() {
+		var key string
+		var since sql.NullInt64
+		if err := rows.Scan(&key, &since); err != nil {
+			return nil, err
+		}
+		u := UnreflectedSession{Key: key}
+		if since.Valid {
+			u.Since = time.Unix(since.Int64, 0)
+		}
+		out = append(out, u)
+	}
+	return out, rows.Err()
+}
+
+// SQL built once from fixed fragments (#3315: firstUnreflectedOnActivity,
+// reflectableTypesSQL). No input is ever concatenated into them.
+var (
+	//nolint:gosec // G202: only fixed internal fragments are concatenated, never input (#3315)
+	upsertIndexSQL = `INSERT INTO session_index (session_key, file_path, created_at, last_activity_at, last_reflection, parent_session_key, session_type, status, agent_id, chat_id, is_root)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(session_key) DO UPDATE SET
+		   file_path = excluded.file_path,
+		   created_at = excluded.created_at,
+		   last_activity_at = CASE
+		     WHEN unixepoch(excluded.last_activity_at) > unixepoch(session_index.last_activity_at) THEN excluded.last_activity_at
+		     ELSE session_index.last_activity_at
+		   END,
+		   first_unreflected_at = ` + firstUnreflectedOnActivity("1", "excluded.last_activity_at") + `,
+		   parent_session_key = excluded.parent_session_key,
+		   session_type = excluded.session_type,
+		   status = excluded.status,
+		   agent_id = excluded.agent_id,
+		   chat_id = excluded.chat_id,
+		   is_root = excluded.is_root`
+	//nolint:gosec // G202: only fixed internal fragments are concatenated, never input (#3315)
+	recordTurnReceiptSQL = `INSERT INTO session_index
+		   (session_key, file_path, created_at, last_activity_at, last_user_activity_at, last_reflection, parent_session_key, session_type, status, agent_id, chat_id, is_root)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 ON CONFLICT(session_key) DO UPDATE SET
+		   file_path = excluded.file_path,
+		   status = excluded.status,
+		   last_activity_at = CASE
+		     WHEN ? AND unixepoch(excluded.last_activity_at) > unixepoch(session_index.last_activity_at) THEN excluded.last_activity_at
+		     ELSE session_index.last_activity_at
+		   END,
+		   first_unreflected_at = ` + firstUnreflectedOnActivity("?", "excluded.last_activity_at") + `,
+		   last_user_activity_at = CASE
+		     WHEN ? THEN excluded.last_user_activity_at
+		     ELSE session_index.last_user_activity_at
+		   END`
+	//nolint:gosec // G202: only fixed internal fragments are concatenated, never input (#3315)
+	updateActivitySQL = `UPDATE session_index SET last_activity_at = ?1,
+		   first_unreflected_at = ` + firstUnreflectedOnActivity("1", "?1") + `
+		 WHERE session_key = ?2`
+	//nolint:gosec // G202: only fixed internal fragments are concatenated, never input (#3315)
+	sessionsAwaitingReflectionSQL = `SELECT session_key, unixepoch(CASE
+		     WHEN first_unreflected_at IS NOT NULL
+		      AND (last_reflection IS NULL OR unixepoch(first_unreflected_at) >= unixepoch(last_reflection))
+		     THEN first_unreflected_at
+		     ELSE COALESCE(last_reflection, created_at)
+		   END)
+		 FROM session_index
+		 WHERE agent_id = ? AND session_type IN (` + reflectableTypesSQL() + `) AND status = 'active'
+		   AND (last_reflection IS NULL OR unixepoch(last_activity_at) > unixepoch(last_reflection))`
+)
+
+// firstUnreflectedOnActivity is the SET expression for first_unreflected_at
+// when a write may move last_activity_at to newAct (#3315). bump is the SQL
+// condition under which the write counts as activity ("1" when it always
+// does). The column is kept while it already marks unreflected activity (it
+// is no earlier than last_reflection); otherwise, when newAct postdates the
+// last reflection, newAct starts the backlog. SQLite evaluates every SET
+// expression against the row's old values, so last_reflection and the
+// column here are the pre-write ones.
+func firstUnreflectedOnActivity(bump, newAct string) string {
+	return `CASE
+		     WHEN (` + bump + `)
+		      AND (session_index.last_reflection IS NULL OR unixepoch(` + newAct + `) > unixepoch(session_index.last_reflection))
+		      AND (session_index.first_unreflected_at IS NULL
+		           OR (session_index.last_reflection IS NOT NULL
+		               AND unixepoch(session_index.first_unreflected_at) < unixepoch(session_index.last_reflection)))
+		     THEN ` + newAct + `
+		     ELSE session_index.first_unreflected_at
+		   END`
 }
 
 // EphemeralCleanupTypes are the session_type values the daily GC reclaims:
@@ -951,11 +1046,11 @@ func (idx *SessionIndex) RebuildIndex(storeDir string, entries []SessionIndexEnt
 	// the row's value wins outright: a .gz is never appended to, so the row
 	// already holds its last activity, while the gz mtime is the gzip time
 	// (files gzipped before gzipFile kept the mtime).
-	type preservedStamps struct{ reflection, userActivity, cacheTouch sql.NullString }
+	type preservedStamps struct{ reflection, firstUnreflected, userActivity, cacheTouch sql.NullString }
 	saved := make(map[string]preservedStamps)
 	savedActivity := make(map[string]time.Time)
 	rows, err := idx.db.Query(
-		`SELECT session_key, last_reflection, last_user_activity_at, last_cache_touch, last_activity_at
+		`SELECT session_key, last_reflection, first_unreflected_at, last_user_activity_at, last_cache_touch, last_activity_at
 		   FROM session_index`)
 	if err != nil {
 		// Fail closed: if we can't read the timestamps we're about to clear,
@@ -968,11 +1063,11 @@ func (idx *SessionIndex) RebuildIndex(storeDir string, entries []SessionIndexEnt
 		var key string
 		var p preservedStamps
 		var activity sql.NullString
-		if err := rows.Scan(&key, &p.reflection, &p.userActivity, &p.cacheTouch, &activity); err != nil {
+		if err := rows.Scan(&key, &p.reflection, &p.firstUnreflected, &p.userActivity, &p.cacheTouch, &activity); err != nil {
 			_ = rows.Close()
 			return 0, fmt.Errorf("preserve activity timestamps (scan): %w", err)
 		}
-		if p.reflection.Valid || p.userActivity.Valid || p.cacheTouch.Valid {
+		if p.reflection.Valid || p.firstUnreflected.Valid || p.userActivity.Valid || p.cacheTouch.Valid {
 			saved[key] = p
 		}
 		if activity.Valid {
@@ -1063,13 +1158,14 @@ func (idx *SessionIndex) RebuildIndex(storeDir string, entries []SessionIndexEnt
 		updateStmt, err := tx.Prepare(
 			`UPDATE session_index
 			    SET last_reflection        = COALESCE(?, last_reflection),
+			        first_unreflected_at   = COALESCE(?, first_unreflected_at),
 			        last_user_activity_at  = COALESCE(?, last_user_activity_at),
 			        last_cache_touch       = COALESCE(?, last_cache_touch)
 			  WHERE session_key = ?`)
 		if err == nil {
 			defer func() { _ = updateStmt.Close() }()
 			for key, p := range saved {
-				_, _ = updateStmt.Exec(p.reflection, p.userActivity, p.cacheTouch, key)
+				_, _ = updateStmt.Exec(p.reflection, p.firstUnreflected, p.userActivity, p.cacheTouch, key)
 			}
 		}
 	}

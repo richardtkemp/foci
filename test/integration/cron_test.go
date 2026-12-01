@@ -745,7 +745,7 @@ func TestL2_Cron_ReflectionFiresOnInterval(t *testing.T) {
 		// under the 5s interval, so reflection fires without a warm-up refresh.
 		// Reflection SKIPS when sinceLastInteraction > interval (dormant
 		// sessions).
-		ExtraConfigTOML: "\n[reflection]\ninterval = \"5s\"\nbackend_quiet_period = \"1s\"\n",
+		ExtraConfigTOML: "\n[reflection]\ninterval = \"5s\"\n",
 		ReadyTimeout:    30 * time.Second,
 	})
 
@@ -830,7 +830,7 @@ func TestL2_Cron_ReflectionStampPreventsImmediateRefire(t *testing.T) {
 		// interval=10s: the time-gate opens ~10s after boot and fires once;
 		// re-firing is then blocked until ~10s after that fire. We assert well
 		// inside that window. consolidation_enabled=false isolates reflection.
-		ExtraConfigTOML: "\n[reflection]\ninterval = \"10s\"\nbackend_quiet_period = \"1s\"\n\n[maintenance]\nconsolidation_enabled = false\n",
+		ExtraConfigTOML: "\n[reflection]\ninterval = \"10s\"\n\n[maintenance]\nconsolidation_enabled = false\n",
 		ReadyTimeout:    30 * time.Second,
 	})
 
@@ -911,13 +911,16 @@ func TestL2_Cron_ReflectionStampPreventsImmediateRefire(t *testing.T) {
 	}
 }
 
-// TestL2_Cron_ReflectionDeferredWhenAllSessionsBusy proves the
-// in-flight filter in maybeReflection (TODO #760): when every session
-// flagged as needing reflection has an active turn, the reflection
-// pass logs "all candidate sessions have in-flight turns" and skips.
-// Test holds a turn open via cc-stub and asserts no reflection
-// recorder entry appears for that session until the turn completes.
-func TestL2_Cron_ReflectionDeferredWhenAllSessionsBusy(t *testing.T) {
+// TestL2_Cron_ReflectionForksMidTurnPastCap proves the cap holds through a
+// long turn (#3315, Dick 2026-12-01: "prefer reflection at turn boundaries,
+// but obey the max 1hr wait for long turns"): a session whose turn runs past
+// reflection.interval after its oldest unreflected activity is forked while
+// the turn still runs (Claude Code forks), rather than waiting for the turn
+// boundary. The unit tests (TestMaybeReflection_TurnInFlight) cover the
+// turn-boundary wait before the cap. A real ccstream fork needs a CC
+// transcript, which cc-stub does not write, so this asserts the
+// scheduler's decision and dispatch.
+func TestL2_Cron_ReflectionForksMidTurnPastCap(t *testing.T) {
 	testharness.ParallelWait(t)
 	const testUserID = 5306
 	const hangMarker = "REFL_DEFER_HOLD"
@@ -926,10 +929,10 @@ func TestL2_Cron_ReflectionDeferredWhenAllSessionsBusy(t *testing.T) {
 		Agents: []testharness.AgentSpec{
 			{ID: "alpha", UserID: testUserID},
 		},
-		// interval=1s so the gate doesn't block; the in-flight filter is
-		// the only thing that should stop reflection. Disable
-		// consolidation so its timer doesn't muddy the count.
-		ExtraConfigTOML: "\n[reflection]\ninterval = \"1s\"\nbackend_quiet_period = \"1s\"\n\n[maintenance]\nconsolidation_enabled = false\n",
+		// interval=2s: the held turn passes the cap ~2s after it starts,
+		// well inside the 9s hold. Disable consolidation so its timer
+		// doesn't muddy the count.
+		ExtraConfigTOML: "\n[reflection]\ninterval = \"2s\"\n\n[maintenance]\nconsolidation_enabled = false\n",
 		ReadyTimeout:    30 * time.Second,
 	})
 
@@ -952,10 +955,17 @@ func TestL2_Cron_ReflectionDeferredWhenAllSessionsBusy(t *testing.T) {
 		t.Fatalf("bootstrap never processed; stderr:\n%s", stderrTail(h.Stderr()))
 	}
 
-	// Second turn: hold the session in-flight for ~6s so several scheduler
-	// ticks land while the parent is still processing. Bash sleep is the
-	// canonical hold pattern (see TestL2_Cron_WakeReminderWaitsForActiveTurn).
-	hangBash := fmt.Sprintf(`echo %s; sleep 6`, hangMarker)
+	// The bootstrap reply must be out before the held turn, or the held
+	// message steers the bootstrap turn instead of starting its own.
+	if _, ok := waitForSentMethod(h, token, "sendMessage", 15*time.Second); !ok {
+		t.Fatalf("bootstrap reply never sent (turn did not complete); stderr:\n%s", stderrTail(h.Stderr()))
+	}
+	time.Sleep(2 * time.Second)
+
+	// Second turn: hold the session in flight for 9s (under cc-stub's 10s
+	// Bash cap), past the 2s cap. Bash sleep is the canonical hold pattern
+	// (see TestL2_Cron_WakeReminderWaitsForActiveTurn).
+	hangBash := fmt.Sprintf(`echo %s; sleep 9`, hangMarker)
 	hangBody, err := json.Marshal(map[string]any{
 		"text": "holding",
 		"tool_uses": []map[string]any{
@@ -977,21 +987,23 @@ func TestL2_Cron_ReflectionDeferredWhenAllSessionsBusy(t *testing.T) {
 	})
 
 	// Wait for the hang's user_message to be recorded (proves the turn
-	// started). The hang's bash will run for 35s.
+	// started).
 	if !waitForUserMessage(t, h, "workspaces/alpha", holdText, 15*time.Second) {
 		t.Fatalf("hang turn never started; stderr:\n%s", stderrTail(h.Stderr()))
 	}
+	held := time.Now()
 
-	beforeTick := len(invocationsByWorkdir(readRecorderEntries(t, h.RecorderPath()), "workspaces/alpha"))
-
-	// Observe several ticks that land WHILE the parent turn is still in
-	// flight (the ~6s hold). Reflection is otherwise eligible (interval=1s),
-	// so any growth here would mean the in-flight filter failed to defer.
-	time.Sleep(4 * time.Second)
-	afterTick := len(invocationsByWorkdir(readRecorderEntries(t, h.RecorderPath()), "workspaces/alpha"))
-	if afterTick != beforeTick {
-		t.Errorf("reflection fired while parent session was in-flight: before=%d after=%d; stderr:\n%s",
-			beforeTick, afterTick, stderrTail(h.Stderr()))
+	// The scheduler must decide to fork while the 9s turn still runs.
+	// cc-stub writes no CC transcript, so the fork itself falls back to an
+	// in-place turn (which waits for the turn's end): this asserts the
+	// scheduling decision, not the ccstream fork, which its own tests cover.
+	const decided = "past the 2s cap with a turn in flight: forking it mid-turn"
+	const fired = "firing reflection for agent alpha"
+	for out := h.Stderr(); !strings.Contains(out, decided) || !strings.Contains(out, fired); out = h.Stderr() {
+		if time.Since(held) >= 8*time.Second {
+			t.Fatalf("no mid-turn reflection fired within 8s of a turn held past the 2s cap; stderr:\n%s", stderrTail(out))
+		}
+		time.Sleep(100 * time.Millisecond)
 	}
 }
 
@@ -1013,7 +1025,7 @@ func TestL2_Cron_ReflectionDisabledWhenIntervalEnabledFalse(t *testing.T) {
 		// consolidation_enabled=false suppresses the sibling memory-
 		// consolidation timer that otherwise fires on the first tick
 		// and would create recorder growth unrelated to this assertion.
-		ExtraConfigTOML: "\n[reflection]\ninterval_enabled = false\ninterval = \"1s\"\nbackend_quiet_period = \"1s\"\n\n[maintenance]\nconsolidation_enabled = false\n",
+		ExtraConfigTOML: "\n[reflection]\ninterval_enabled = false\ninterval = \"1s\"\n\n[maintenance]\nconsolidation_enabled = false\n",
 		ReadyTimeout:    30 * time.Second,
 	})
 
@@ -1124,7 +1136,7 @@ func TestL2_Cron_ConsolidationSkippedWhileReflectionRunning(t *testing.T) {
 		// time-gate trivially passes every tick. Each tick runs maybeReflection
 		// before maybeConsolidation — so when reflection is mid-flight,
 		// consolidation sees reflectionRunning=true and must defer.
-		ExtraConfigTOML: "\n[reflection]\ninterval = \"5s\"\nbackend_quiet_period = \"1s\"\n\n[maintenance]\nconsolidation_enabled = true\nconsolidation_time = \"1s\"\n",
+		ExtraConfigTOML: "\n[reflection]\ninterval = \"5s\"\n\n[maintenance]\nconsolidation_enabled = true\nconsolidation_time = \"1s\"\n",
 		ReadyTimeout:    30 * time.Second,
 	})
 
@@ -2184,7 +2196,7 @@ func TestL2_Cron_RateLimitGateBlocksAllSchedulers(t *testing.T) {
 		},
 		// All three schedulers enabled with short intervals. With the
 		// canFire override locked to false, none should dispatch.
-		ExtraConfigTOML: "\n[background]\nenabled = true\ninterval = \"1s\"\n\n[reflection]\ninterval = \"5s\"\nbackend_quiet_period = \"1s\"\n\n[maintenance]\nconsolidation_enabled = true\nconsolidation_time = \"1s\"\n",
+		ExtraConfigTOML: "\n[background]\nenabled = true\ninterval = \"1s\"\n\n[reflection]\ninterval = \"5s\"\n\n[maintenance]\nconsolidation_enabled = true\nconsolidation_time = \"1s\"\n",
 		ReadyTimeout:    30 * time.Second,
 	})
 

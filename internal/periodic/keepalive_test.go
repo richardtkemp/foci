@@ -104,7 +104,6 @@ func TestMaybeReflection_SkipsWhenRateLimited(t *testing.T) {
 				return true
 			},
 		},
-		lastReflection:  now.Add(-2 * time.Hour),
 		lastInteraction: now.Add(-30 * time.Minute),
 		done:            make(chan struct{}),
 	}

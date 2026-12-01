@@ -5,11 +5,50 @@ import (
 	"fmt"
 	"time"
 
+	"foci/internal/session"
 	"foci/internal/skills"
 
 	"foci/shared/prompts"
 )
 
+// reflectionLead is how far ahead of its target moment a session's periodic
+// reflection fires (#3315): ahead of the keepalive that would next warm its
+// cache, so the fork reads that cache warm and its own read pushes the
+// keepalive back, and ahead of the reflection.interval cap, so the tick
+// cadence cannot carry it past the cap. A cap under ten minutes (tests) gets
+// a tenth of itself instead (reflectionLeadFor).
+const reflectionLead = time.Minute
+
+// reflectionLeadFor is the lead for the cap maxWait: reflectionLead, or a
+// tenth of a short cap, so the lead never swallows the cap.
+func reflectionLeadFor(maxWait time.Duration) time.Duration {
+	return min(reflectionLead, maxWait/10)
+}
+
+// reflectionRetryDelay is how long a session whose reflection branch failed
+// waits before the periodic reflection tries it again.
+const reflectionRetryDelay = 5 * time.Minute
+
+// maybeReflection is the periodic reflection, scheduled per session (#3315).
+// Each session with activity since its last reflection is reflected:
+//
+//   - at the latest, reflection.interval (the cap, default 1h) after its
+//     oldest unreflected activity, so the memory files other sessions read
+//     never fall more than that behind;
+//   - earlier, when keepalive would warm its cache before the cap: just
+//     before that keepalive, so the fork reads a warm cache and keepalive's
+//     own timing then defers it (its warm window runs from the cache touch
+//     the fork makes).
+//
+// It fires at a turn boundary: a session whose turn is running waits for the
+// turn to end. Past the cap it does not wait: a backend that forks
+// (BranchForksBackend) forks the running session, and the fork sees the
+// turn so far; the rest of the turn is new activity, reflected within the
+// next cap. A path that cannot run beside a turn (an API agent's branch, an
+// in-place reflection turn) still waits for its end.
+//
+// There is no idle or quiet wait, and no minimum amount of activity.
+// Reflections run one at a time per agent, as they always have.
 func (r *Runner) maybeReflection() {
 	if !r.reflectCfg.IntervalEnabled || r.agent == nil {
 		return
@@ -22,22 +61,19 @@ func (r *Runner) maybeReflection() {
 		}
 	}()
 
-	interval, ok := r.parseDuration("reflection interval", r.reflectCfg.Interval)
+	maxWait, ok := r.parseDuration("reflection interval", r.reflectCfg.Interval)
 	if !ok {
 		return
 	}
 
 	now := time.Now()
 
-	sinceLastInteraction := r.sinceUserActivity()
 	r.mu.Lock()
-	lastReflection := r.lastReflection
 	running := r.reflectionRunning
 	consolidationRunning := r.consolidationRunning
 	resetRunning := r.resetRunning
 	r.mu.Unlock()
 
-	nextFire := lastReflection.Add(interval)
 	if running {
 		skip = "already running"
 		return
@@ -54,82 +90,31 @@ func (r *Runner) maybeReflection() {
 		skip = "reset running"
 		return
 	}
-	if now.Before(nextFire) {
-		skip = fmt.Sprintf("too soon (next at %s)", nextFire.Format("15:04:05"))
-		return
-	}
 
-	if sinceLastInteraction > interval {
-		skip = fmt.Sprintf("idle %s > interval %s", sinceLastInteraction.Round(time.Second), interval)
-		return
-	}
-
-	// Delegated agents fork a real backend branch off each due session when the
-	// backend supports it (BranchForkBackend), falling back to an in-place turn
-	// only when it can't fork. The fork briefly quiesces the parent to clone its
-	// transcript, so still wait for the user to be quiet before firing.
-	if r.isDelegatedAgent {
-		quietPeriod, qOk := r.parseDuration("backend_quiet_period", r.reflectCfg.BackendQuietPeriod)
-		if qOk && sinceLastInteraction < quietPeriod {
-			skip = fmt.Sprintf("backend: user active (idle %s < quiet %s)", sinceLastInteraction.Round(time.Second), quietPeriod)
-			return
-		}
-	}
-
-	// Query DB for sessions with activity since their last reflection.
 	if r.sessionIndex == nil {
 		skip = "no session index"
 		return
 	}
-	keys, err := r.sessionIndex.SessionsNeedingReflection(r.agentID)
+	pending, err := r.sessionIndex.SessionsAwaitingReflection(r.agentID)
 	if err != nil {
 		skip = fmt.Sprintf("query sessions: %v", err)
 		return
 	}
-	if len(keys) == 0 {
+	if len(pending) == 0 {
 		skip = "no sessions need reflection"
 		return
 	}
 
-	// A session reflected less than one interval ago is not due yet, whoever
-	// reflected it: a pre-compaction or session-end pass counts as the
-	// session's reflection, so the interval runs from it (#3088). This pass's
-	// own stamps (winStart <= lastReflection) never hold a session back
-	// beyond the agent-wide interval above.
-	keys = r.dueByInterval(keys, now, interval)
-	if len(keys) == 0 {
-		skip = "no sessions due (reflected within the interval)"
-		return
-	}
-
-	// Filter out sessions with a turn currently in flight. For delegated
-	// agents reflection injects into the main session — firing while the
-	// user's turn is mid-flight queues the reflection prompt as a SourceUser
-	// follow-up, which is the wrong source attribution and the wrong timing.
-	// Defer to the next 30s tick. (TODO #760)
-	filtered := keys[:0]
-	busy, limited := 0, 0
-	for _, k := range keys {
-		if r.agent.IsTurnInFlight(k) {
-			busy++
+	var keys []string
+	for _, p := range pending {
+		if why := r.reflectionHold(p, now, maxWait); why != "" {
+			r.log.Debugf("reflection: %s not yet: %s", p.Key, why)
 			continue
 		}
-		// Shared rate-limit gate, per specific session (no can_run_background).
-		if lim, _ := r.agent.RateLimited(k); lim {
-			limited++
-			continue
-		}
-		filtered = append(filtered, k)
-	}
-	keys = filtered
-	if busy > 0 {
-		r.log.Debugf("reflection: deferred %d session(s) with in-flight turns", busy)
-	}
-	if limited > 0 {
-		r.log.Debugf("reflection: deferred %d rate-limited session(s)", limited)
+		keys = append(keys, p.Key)
 	}
 	if len(keys) == 0 {
-		skip = "no ready sessions (in-flight or rate-limited)"
+		skip = "no session due"
 		return
 	}
 
@@ -142,7 +127,7 @@ func (r *Runner) maybeReflection() {
 	r.reflectionRunning = true
 	r.mu.Unlock()
 
-	r.log.Infof("firing reflection pass for agent %s (%d sessions)", r.agentID, len(keys))
+	r.log.Infof("firing reflection for agent %s (%d session(s))", r.agentID, len(keys))
 
 	// Read the dirs once: before and after must scan the same set, or a live
 	// extra_dirs edit mid-pass would report a whole dir as "created" (#2657).
@@ -151,12 +136,8 @@ func (r *Runner) maybeReflection() {
 
 	go func() {
 		defer func() {
-			ended := time.Now()
-			// Save before clearing the flag: idle must mean persisted (#2143).
-			r.saveTimer(timerReflection, ended)
 			r.mu.Lock()
 			r.reflectionRunning = false
-			r.lastReflection = ended
 			r.mu.Unlock()
 		}()
 		// Snapshot before each reflection branch and diff after it, so a skill
@@ -178,6 +159,9 @@ func (r *Runner) maybeReflection() {
 			ran := r.agent.Branch(context.Background(), "reflection", key, promptText, true)
 			if ran {
 				r.sessionIndex.StampReflection(key, winStart)
+				r.clearReflectionAttempt(key)
+			} else {
+				r.noteReflectionAttempt(key, time.Now())
 			}
 			if notifySkills && ran {
 				winEnd := time.Now()
@@ -200,18 +184,75 @@ func (r *Runner) maybeReflection() {
 	}()
 }
 
-// dueByInterval drops the keys whose last reflection is less than interval
-// before now. It filters keys in place.
-func (r *Runner) dueByInterval(keys []string, now time.Time, interval time.Duration) []string {
-	due := keys[:0]
-	for _, k := range keys {
-		if last, ok := r.sessionIndex.LastReflection(k); ok && now.Sub(last) < interval {
-			r.log.Debugf("reflection: %s not due: reflected at %s (interval %s)", k, last.Format("15:04:05"), interval)
-			continue
-		}
-		due = append(due, k)
+// reflectionHold reports why session p is not reflected on this tick, or ""
+// when it is. maxWait is the cap (reflection.interval).
+func (r *Runner) reflectionHold(p session.UnreflectedSession, now time.Time, maxWait time.Duration) string {
+	due, why := r.reflectionDueAt(p, now, maxWait)
+	if now.Before(due) {
+		return fmt.Sprintf("due at %s (%s)", due.Format("15:04:05"), why)
 	}
-	return due
+	if wait := r.reflectionRetryWait(p.Key, now); wait > 0 {
+		return fmt.Sprintf("last attempt failed; retry in %s", wait.Round(time.Second))
+	}
+	if r.agent.IsTurnInFlight(p.Key) {
+		overdue := !now.Before(p.Since.Add(maxWait - reflectionLeadFor(maxWait)))
+		if !overdue {
+			return "turn in flight (reflects at its end)"
+		}
+		if !r.agent.BranchForksBackend("reflection") {
+			return "turn in flight past the cap; this reflection cannot run beside a turn"
+		}
+		r.log.Infof("reflection: %s past the %s cap with a turn in flight: forking it mid-turn", p.Key, maxWait)
+	}
+	// Shared rate-limit gate, per specific session (no can_run_background).
+	if lim, _ := r.agent.RateLimited(p.Key); lim {
+		return "rate-limited"
+	}
+	return ""
+}
+
+// reflectionDueAt is the moment session p's reflection is due, and which
+// rule set it: the cap (its oldest unreflected activity plus maxWait), or,
+// when keepalive will warm its cache before that, the keepalive moment. Both
+// less reflectionLead.
+func (r *Runner) reflectionDueAt(p session.UnreflectedSession, now time.Time, maxWait time.Duration) (time.Time, string) {
+	due, why := p.Since.Add(maxWait), "cap"
+	if warm, ok := r.keepaliveNextWarm(p.Key, now); ok && warm.Before(due) {
+		due, why = warm, "before keepalive"
+	}
+	return due.Add(-reflectionLeadFor(maxWait)), why
+}
+
+// noteReflectionAttempt records a failed reflection branch of sk at at, so
+// the next try waits reflectionRetryDelay. In memory: a restart retries.
+func (r *Runner) noteReflectionAttempt(sk string, at time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.reflectionFailedAt == nil {
+		r.reflectionFailedAt = map[string]time.Time{}
+	}
+	r.reflectionFailedAt[sk] = at
+}
+
+// clearReflectionAttempt forgets sk's failed attempt after a reflection ran.
+func (r *Runner) clearReflectionAttempt(sk string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.reflectionFailedAt, sk)
+}
+
+// reflectionRetryWait is how long sk must still wait after a failed attempt.
+func (r *Runner) reflectionRetryWait(sk string, now time.Time) time.Duration {
+	r.mu.Lock()
+	at, ok := r.reflectionFailedAt[sk]
+	r.mu.Unlock()
+	if !ok {
+		return 0
+	}
+	if age := now.Sub(at); age < reflectionRetryDelay {
+		return reflectionRetryDelay - age
+	}
+	return 0
 }
 
 // ReflectSessionIfDue fires a single reflection branch for sessionKey iff it is

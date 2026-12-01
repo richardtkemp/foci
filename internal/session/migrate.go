@@ -267,6 +267,15 @@ func migrateLegacyStateDB(db *sql.DB) {
 	} {
 		_, _ = db.Exec(ddl) // "duplicate column" on migrated DBs — ignored
 	}
+	// first_unreflected_at (#3315). Only when the column is new: each session
+	// already awaiting reflection counts its backlog from its latest activity,
+	// so the first per-session schedule after the upgrade does not reflect
+	// every such session at once.
+	if _, err := db.Exec(`ALTER TABLE session_index ADD COLUMN first_unreflected_at TEXT`); err == nil {
+		_, _ = db.Exec(`UPDATE session_index SET first_unreflected_at = last_activity_at
+		                 WHERE last_reflection IS NOT NULL
+		                   AND unixepoch(last_activity_at) > unixepoch(last_reflection)`)
+	}
 
 	migrateLegacySessionMetadata(db)
 	migrateLegacyChatMetadata(db)

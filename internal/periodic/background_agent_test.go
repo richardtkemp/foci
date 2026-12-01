@@ -19,6 +19,7 @@ type fakeBackgroundAgent struct {
 	keepaliveRateLimitedFn func(sessionKey string) (bool, string)
 	hasActiveWorkFn        func() int
 	isTurnInFlightFn       func(parentBase string) bool
+	forksBackend           bool // BranchForksBackend's answer for every branch type
 	sessionKeyFn           func() string
 	canFireFn              func(ctx context.Context, sessionKey string) (bool, string)
 	rateLimitedFn          func(sessionKey string) (bool, string)
@@ -63,6 +64,8 @@ func (f *fakeBackgroundAgent) IsTurnInFlight(parentBase string) bool {
 	}
 	return false
 }
+
+func (f *fakeBackgroundAgent) BranchForksBackend(string) bool { return f.forksBackend }
 
 func (f *fakeBackgroundAgent) SessionKey() string {
 	if f.sessionKeyFn != nil {

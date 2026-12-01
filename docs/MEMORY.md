@@ -207,10 +207,7 @@ Automatic capture of session learnings into daily memory files (`memory/YYYY-MM-
 
 Formation runs in three modes, each independently configurable:
 
-**Interval** — periodic capture on a timer. Fires when:
-1. `interval` has elapsed since the last formation
-2. There's been user activity since the last formation
-3. The user has been active within the interval window
+**Interval** — periodic capture, scheduled per session (#3315). A session with any activity since its last formation is reflected no later than `interval` after its oldest unreflected activity, and earlier, just before keepalive would next warm its cache, so the fork reads a warm cache. It fires at a turn boundary, except that a turn running past `interval` is forked mid-turn on a backend that forks. No idle wait, no minimum activity.
 
 **Session-end** — runs asynchronously on `/reset` and facet reclaim. Creates a branch from the expiring session (preserving conversation history) so the caller doesn't block.
 
@@ -239,13 +236,12 @@ reset_time = ""              # e.g. "04:20" for a daily soft /reset
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `interval_enabled` | bool | `true` | Enable periodic memory capture on timer. |
-| `interval` | string | `"1h"` | Time between interval captures. |
+| `interval` | string | `"1h"` | The longest a session's activity waits for interval capture: each session is reflected no later than this after its oldest unreflected activity, and earlier, just before keepalive would next warm its cache. |
 | `interval_prompt` | string | `""` | Prompt override. `""` = embedded default, `"none"` = disabled, file path = custom prompt. |
 | `session_end_enabled` | bool | `true` | Run memory formation on `/reset` and facet reclaim. |
 | `session_end_prompt` | string | `""` | Prompt override (same 3-state resolution). |
 | `compaction_enabled` | bool | `true` | Enable conversation compaction in the reflection pass. |
 | `compaction_prompt` | string | `""` | Prompt override for compaction (same 3-state resolution). |
-| `backend_quiet_period` | string | `"5m"` | Minimum quiet period after the last backend activity before a reflection pass runs. |
 | `notify_on_skill_creation` | bool | `true` | Send a notification when a new skill is auto-generated. |
 | `force_in_session` | bool | `false` | Force reflection to run in-session instead of in a branch. |
 

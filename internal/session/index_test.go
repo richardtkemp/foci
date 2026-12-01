@@ -2022,3 +2022,94 @@ func TestRebuild_PreservesRowsOutsideTheStore(t *testing.T) {
 		t.Errorf("store-owned row with no file survived the rebuild")
 	}
 }
+
+// awaitingSince returns key's UnreflectedSession.Since from
+// SessionsAwaitingReflection, and whether key is awaiting reflection at all.
+func awaitingSince(t *testing.T, idx *SessionIndex, agentID, key string) (time.Time, bool) {
+	t.Helper()
+	pending, err := idx.SessionsAwaitingReflection(agentID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range pending {
+		if p.Key == key {
+			return p.Since, true
+		}
+	}
+	return time.Time{}, false
+}
+
+// #3315: SessionsAwaitingReflection's Since is the session's OLDEST
+// unreflected activity: a turn's later rounds do not move it, a memory turn
+// does not start it, a reflection stamp clears it, and activity that came in
+// while the reflection ran counts from the reflection's start.
+func TestSessionsAwaitingReflection_SinceIsOldestUnreflectedActivity(t *testing.T) {
+	idx := tempIndex(t)
+	key := "bot/c1"
+	t0 := time.Now().UTC().Truncate(time.Second).Add(-time.Hour)
+	turn := func(at time.Time, activity bool) {
+		idx.RecordTurnReceipt(SessionIndexEntry{
+			SessionKey: key, CreatedAt: at, SessionType: SessionTypeChat, Status: SessionStatusActive,
+		}, activity, false)
+	}
+
+	turn(t0, true) // birth: seeded as reflected
+	if _, ok := awaitingSince(t, idx, "bot", key); ok {
+		t.Fatal("a new session awaits reflection; its birth activity is seeded as reflected (#945)")
+	}
+
+	turn(t0.Add(2*time.Second), false) // a memory turn is not activity
+	if _, ok := awaitingSince(t, idx, "bot", key); ok {
+		t.Fatal("a memory turn made the session await reflection")
+	}
+
+	turn(t0.Add(4*time.Second), true)
+	turn(t0.Add(6*time.Second), true) // a later round
+	idx.UpdateActivity(key, t0.Add(8*time.Second))
+	since, ok := awaitingSince(t, idx, "bot", key)
+	if !ok || !since.Equal(t0.Add(4*time.Second)) {
+		t.Fatalf("Since = %v (awaiting=%v), want the first unreflected activity %v", since, ok, t0.Add(4*time.Second))
+	}
+
+	// A reflection that started after all of it clears the backlog.
+	idx.StampReflection(key, t0.Add(10*time.Second))
+	if _, ok := awaitingSince(t, idx, "bot", key); ok {
+		t.Fatal("still awaiting reflection after a stamp later than all activity")
+	}
+
+	// Activity, then a reflection that started before more activity came in
+	// (the session kept working while its fork ran): the backlog counts
+	// from the reflection's start.
+	turn(t0.Add(12*time.Second), true)
+	turn(t0.Add(16*time.Second), true)
+	idx.StampReflection(key, t0.Add(14*time.Second))
+	since, ok = awaitingSince(t, idx, "bot", key)
+	if !ok || !since.Equal(t0.Add(14*time.Second)) {
+		t.Fatalf("Since = %v (awaiting=%v), want the reflection's start %v", since, ok, t0.Add(14*time.Second))
+	}
+	turn(t0.Add(18*time.Second), true) // a later round keeps it
+	if since, _ = awaitingSince(t, idx, "bot", key); !since.Equal(t0.Add(14 * time.Second)) {
+		t.Fatalf("a later round moved Since to %v, want %v", since, t0.Add(14*time.Second))
+	}
+}
+
+// #3315: a row whose first_unreflected_at was never written (an upgraded
+// DB's row, or one only RebuildIndex wrote) reads its backlog from its last
+// reflection, a lower bound, never from later.
+func TestSessionsAwaitingReflection_UnmaintainedRowUsesLastReflection(t *testing.T) {
+	idx := tempIndex(t)
+	key := "bot/c1"
+	t0 := time.Now().UTC().Truncate(time.Second).Add(-2 * time.Hour)
+	idx.Upsert(SessionIndexEntry{
+		SessionKey: key, FilePath: "/tmp/x", CreatedAt: t0, LastActivityAt: t0,
+		SessionType: SessionTypeChat, Status: SessionStatusActive,
+	})
+	if _, err := idx.db.Exec(`UPDATE session_index SET last_activity_at = ?, first_unreflected_at = NULL WHERE session_key = ?`,
+		t0.Add(time.Hour).Format(time.RFC3339), key); err != nil {
+		t.Fatal(err)
+	}
+	since, ok := awaitingSince(t, idx, "bot", key)
+	if !ok || !since.Equal(t0) {
+		t.Fatalf("Since = %v (awaiting=%v), want the last reflection %v", since, ok, t0)
+	}
+}

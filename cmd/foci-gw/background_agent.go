@@ -51,6 +51,14 @@ func (b *backgroundAgent) IsTurnInFlight(parentBase string) bool {
 	return b.inst.ag.IsTurnInFlight(parentBase)
 }
 
+// BranchForksBackend: a delegated agent whose branch of branchType is a real
+// backend fork (agent.BranchForkBackend). handleDelegatedBranch takes that
+// fork without waiting for the parent's turn.
+func (b *backgroundAgent) BranchForksBackend(branchType string) bool {
+	ag := b.inst.ag
+	return ag.DelegatedManager != nil && ag.BranchStrategyFor(branchType) == agent.BranchForkBackend
+}
+
 func (b *backgroundAgent) SessionKey() string {
 	return defaultSessionKeyFor(b.inst.ag, b.agentID)
 }

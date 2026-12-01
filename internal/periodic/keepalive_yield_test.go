@@ -57,7 +57,6 @@ func dueRunner(t *testing.T, agent BackgroundAgent) *Runner {
 		reflectCfg:      config.ResolvedReflection{IntervalEnabled: true, Interval: "1h"},
 		sessionIndex:    idx,
 		agent:           agent,
-		lastReflection:  now.Add(-2 * time.Hour),
 		lastInteraction: now.Add(-30 * time.Minute),
 		done:            make(chan struct{}),
 	}
