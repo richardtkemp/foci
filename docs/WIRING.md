@@ -99,12 +99,25 @@ procx.PassOpenFileLimitToChildren()                       ← internal/procx, ri
                                                             FOCI_TMPDIR; the Makefile test targets do. Runs once,
                                                             right after logging init, before anything below (bridges,
                                                             spawn sandboxes) creates its own state for this process
-                                                            lifetime. tool-results/ and the lock file are never wiped
-                                                            (tool-results paths are quoted in history and aged out by
-                                                            CleanOldFiles instead). Never fatal; failures (e.g. a
+                                                            lifetime. tool-results/ (a pre-#3204 temp_dir location),
+                                                            keep/ (kept artifacts under FOCI_TMPDIR) and the lock file
+                                                            are never wiped. Never fatal; failures (e.g. a
                                                             spawn/ sandbox dir owned by a different
                                                             rich-readers-group uid) are counted and logged, never
                                                             block startup.
+
+→ startKeepSweep(cfg.Tools.TempDir)                     ← cmd/foci-gw/keep_sweep.go (#3204). Kept debugging
+                                                            artifacts live outside the boot-cleared /tmp:
+                                                            tempdir.KeepRootDir() = /var/tmp/foci (<temp root>/keep
+                                                            under FOCI_TMPDIR), one dir per class: spawn-results/
+                                                            (spawnGuardResult), tool-results/ (tools.temp_dir's
+                                                            default), nightly/ (clutch-home nightly scripts). Nothing
+                                                            prunes /var/tmp on the host, so this sweeps once at
+                                                            startup, then on a 6h ticker (independent of log
+                                                            rotation; stopped by main's defer): regular files older
+                                                            than tempdir.KeepRetention (14 d) directly inside every
+                                                            class dir, plus tool-result-*/foci-spill-* in
+                                                            tools.temp_dir wherever it points. Never removes a dir.
 
 → initSecrets(configPath, cfg)                           ← secrets_init.go
   → secrets.Load(secretsPath)                            ← secrets.toml overrides foci.toml

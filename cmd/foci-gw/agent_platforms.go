@@ -38,7 +38,7 @@ var (
 	modelinfoLog = log.NewComponentLogger("modelinfo")
 	nudgeLog     = log.NewComponentLogger("nudge")
 	remindLog    = log.NewComponentLogger("remind")
-	rotateLog    = log.NewComponentLogger("rotate")
+	keepLog      = log.NewComponentLogger("tempkeep")
 	securityLog  = log.NewComponentLogger("security")
 	setupLog     = log.NewComponentLogger(
 

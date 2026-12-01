@@ -185,6 +185,13 @@ func Create(pattern string) (*os.File, error) {
 	return os.CreateTemp(Dir(), pattern)
 }
 
+// CreateKept creates a file named by pattern (os.CreateTemp syntax) in the
+// keep directory of class (see keep.go): a debugging artifact that must
+// survive a reboot.
+func CreateKept(class, pattern string) (*os.File, error) {
+	return os.CreateTemp(KeepDir(class), pattern)
+}
+
 // SpawnMkdir creates a temp directory under the spawn subdirectory.
 func SpawnMkdir(pattern string) (string, error) {
 	return os.MkdirTemp(SpawnDir(), pattern)

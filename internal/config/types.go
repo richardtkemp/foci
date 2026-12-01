@@ -1506,7 +1506,7 @@ type ToolsConfig struct {
 	SummaryConfig // global summary/tool-result defaults (resolved via Merge with per-agent)
 	ToolConfig    // global tool behavioral defaults (resolved via Merge with per-agent)
 
-	TempDir                 string   `toml:"temp_dir"                   default:"/tmp/foci/tool-results" desc:"Where to write large tool result files (default /tmp/foci/tool-results)"`
+	TempDir                 string   `toml:"temp_dir"                   default:"/var/tmp/foci/tool-results" desc:"Where to write large tool result files (default /var/tmp/foci/tool-results: survives a reboot; foci removes files it wrote here after 14 days)"`
 	TmuxCols                int      `toml:"tmux_cols"                  default:"300"       desc:"Number of columns for the tmux terminal window created for running shell commands"`    // tmux window columns on start (default 300)
 	TmuxRows                int      `toml:"tmux_rows"                  default:"30"        desc:"Number of rows for the tmux terminal window created for running shell commands"`       // tmux window rows on start (default 30)
 	ExecDefaultTimeout      int      `toml:"exec_default_timeout"       default:"30"        desc:"Default number of seconds a shell command may run before it is timed out"`             // default timeout for exec commands in seconds (default 30)

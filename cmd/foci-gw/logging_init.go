@@ -9,7 +9,6 @@ import (
 	"foci/internal/delegator"
 	"foci/internal/delegator/accounting"
 	"foci/internal/log"
-	"foci/internal/tempdir"
 )
 
 // initLogging sets up event logging, log rotation, API DB, and conversation DB.
@@ -64,15 +63,6 @@ func initLogging(cfg *config.Config, processStart time.Time) func() {
 				files = append(files, p)
 			}
 		}
-		cleanupTempFiles := func() {
-			n, err := tempdir.CleanOldFiles(tempdir.Dir(), "spawn-result-*.txt", 7*24*time.Hour)
-			if err != nil {
-				rotateLog.Warnf("temp cleanup: %v", err)
-			} else if n > 0 {
-				rotateLog.Infof("cleaned %d stale spawn-result files", n)
-			}
-		}
-
 		// Archive every earlier process lifetime's content on startup so each
 		// lifetime begins with a clean log file. The cutoff is this process's
 		// start, NOT "now": the early log.Init in main has been writing to the
@@ -86,7 +76,6 @@ func initLogging(cfg *config.Config, processStart time.Time) func() {
 			ArchiveDir:  archiveDir,
 			Files:       files,
 			FileMode:    logFileMode,
-			PostRotate:  cleanupTempFiles,
 		})
 
 		stopRotation := log.StartRotation(log.RotationConfig{
@@ -96,7 +85,6 @@ func initLogging(cfg *config.Config, processStart time.Time) func() {
 			ArchiveDir:  archiveDir,
 			Files:       files,
 			FileMode:    logFileMode,
-			PostRotate:  cleanupTempFiles,
 		})
 		cleanups = append(cleanups, stopRotation)
 	}

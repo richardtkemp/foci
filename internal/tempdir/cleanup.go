@@ -3,31 +3,7 @@ package tempdir
 import (
 	"os"
 	"path/filepath"
-	"time"
 )
-
-// CleanOldFiles removes regular files matching the given glob pattern in dir
-// whose modification time is older than maxAge. Returns the count of removed files.
-func CleanOldFiles(dir, pattern string, maxAge time.Duration) (int, error) {
-	matches, err := filepath.Glob(filepath.Join(dir, pattern))
-	if err != nil {
-		return 0, err
-	}
-	cutoff := time.Now().Add(-maxAge)
-	removed := 0
-	for _, path := range matches {
-		info, err := os.Lstat(path)
-		if err != nil || info.IsDir() {
-			continue
-		}
-		if info.ModTime().Before(cutoff) {
-			if os.Remove(path) == nil {
-				removed++
-			}
-		}
-	}
-	return removed, nil
-}
 
 // spawnDirName names the spawn-sandbox subdirectory (see SpawnDir). Its
 // individual children are wiped like any other orphaned state, but the
@@ -45,20 +21,21 @@ func CleanOldFiles(dir, pattern string, maxAge time.Duration) (int, error) {
 // spawn's files are rarely re-read across a gateway restart in practice, and
 // excluding them the way toolResultsDir is excluded would need a NEW
 // age-based sweep (nothing today retires a raw spawn's tempDir on session
-// end or turn completion, unlike toolResultsDir's CleanOldFiles sweep) to
+// end or turn completion, unlike the tool-results sweep in SweepFiles) to
 // avoid leaking them forever. So: raw-mode spawn artifacts do NOT survive a
 // gateway restart — a later turn re-reading one after a deploy will get "no
 // such file".
 const spawnDirName = "spawn"
 
-// toolResultsDir names the tool-result overflow subdirectory (config
-// tools.temp_dir, default <root>/tool-results). The guard in
+// toolResultsDir names the tool-result overflow subdirectory as it was
+// before #3204 moved tools.temp_dir's default to <KeepRoot>/tool-results; a
+// config can still point temp_dir here. The guard in
 // internal/agent/guard.go spills an oversized tool result to a file here and
 // puts that PATH into the conversation — and foci sessions deliberately
 // outlive a gateway restart, so the model can legitimately be asked to re-read
 // one of these files in a later turn, on the far side of a deploy. Wiping them
 // at startup would turn that into a silent "no such file". Excluded here and
-// left to age out via the age-based sweep instead (see CleanOldFiles).
+// left to age out via the age-based sweep instead (see SweepFiles).
 const toolResultsDir = "tool-results"
 
 // CleanStaleResult summarizes one CleanStale run: whether the wipe ran, how
@@ -144,6 +121,9 @@ func cleanStaleRoot(root string) (result CleanStaleResult) {
 		}
 		if e.Name() == lockFileName {
 			continue // the root lock living gateways hold — see lock.go
+		}
+		if e.Name() == keepDirName {
+			continue // kept artifacts under FOCI_TMPDIR — see keep.go; aged out by SweepKeep
 		}
 		path := filepath.Join(root, e.Name())
 		if e.Name() == spawnDirName && e.IsDir() {

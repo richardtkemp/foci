@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-// TestCleanOldFiles verifies that files older than maxAge are removed,
+// TestSweepFiles verifies that files older than maxAge are removed,
 // recent files are kept, directories are skipped, and non-matching
 // files are unaffected.
-func TestCleanOldFiles(t *testing.T) {
+func TestSweepFiles(t *testing.T) {
 	dir := t.TempDir()
 
 	// Create an old file (backdate modification time).
@@ -48,12 +48,9 @@ func TestCleanOldFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	n, err := CleanOldFiles(dir, "spawn-result-*.txt", 7*24*time.Hour)
-	if err != nil {
-		t.Fatalf("CleanOldFiles: %v", err)
-	}
-	if n != 1 {
-		t.Fatalf("expected 1 removed, got %d", n)
+	r := SweepFiles(dir, "spawn-result-*.txt", 7*24*time.Hour)
+	if r.Removed != 1 || r.Failed != 0 || r.Bytes != int64(len("old")) {
+		t.Fatalf("SweepFiles = %+v, want 1 removed (3 bytes), 0 failed", r)
 	}
 
 	// Old file should be gone.
@@ -74,16 +71,15 @@ func TestCleanOldFiles(t *testing.T) {
 	}
 }
 
-// TestCleanOldFilesEmptyDir confirms that running against an empty
-// directory succeeds with zero removals.
-func TestCleanOldFilesEmptyDir(t *testing.T) {
+// TestSweepFilesEmptyAndMissingDir confirms that an empty or missing
+// directory gives zero removals and zero failures.
+func TestSweepFilesEmptyAndMissingDir(t *testing.T) {
 	dir := t.TempDir()
-	n, err := CleanOldFiles(dir, "spawn-result-*.txt", time.Hour)
-	if err != nil {
-		t.Fatalf("CleanOldFiles: %v", err)
+	if r := SweepFiles(dir, "spawn-result-*.txt", time.Hour); r != (SweepResult{}) {
+		t.Fatalf("empty dir: %+v, want zero", r)
 	}
-	if n != 0 {
-		t.Fatalf("expected 0 removed, got %d", n)
+	if r := SweepFiles(filepath.Join(dir, "missing"), "*", time.Hour); r != (SweepResult{}) {
+		t.Fatalf("missing dir: %+v, want zero", r)
 	}
 }
 
@@ -115,6 +111,11 @@ func TestCleanStaleRoot_WipesOrphansPreservesToolResults(t *testing.T) {
 	toolResultFile := filepath.Join(root, "tool-results", "tool-result-Bash-deadbeef.txt")
 	mustWriteFile(t, toolResultFile, "spilled output referenced from history")
 
+	// keep/ holds the kept artifacts when FOCI_TMPDIR is set (#3204): they
+	// exist to outlive restarts, and SweepKeep ages them out instead.
+	keptFile := filepath.Join(root, "keep", "spawn-results", "spawn-result-grep-1.txt")
+	mustWriteFile(t, keptFile, "kept spawn result")
+
 	// spawn/'s children get wiped, but spawn/ itself must remain (its
 	// out-of-band owner/group/mode must not be disturbed).
 	mustMkdirWithFile(t, filepath.Join(root, "spawn", "foci-spawn-1"), "cmd.txt", "sandboxed")
@@ -142,6 +143,9 @@ func TestCleanStaleRoot_WipesOrphansPreservesToolResults(t *testing.T) {
 	// tool-results/ and its contents untouched.
 	if _, err := os.Stat(toolResultFile); err != nil {
 		t.Errorf("tool-results content should survive: %v", err)
+	}
+	if _, err := os.Stat(keptFile); err != nil {
+		t.Errorf("keep/ content should survive: %v", err)
 	}
 
 	// spawn/ itself survives; its children do not.

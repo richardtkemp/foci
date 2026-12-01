@@ -144,10 +144,11 @@ func (fs fileScope) resolveFileArg(path string) (string, error) {
 }
 
 // allowedRoots returns the canonical allowed areas, in display order, without
-// duplicates: the workspace, /tmp, the process temp dir, foci's temp root, then
-// the configured extras.
+// duplicates: the workspace, /tmp, the process temp dir, foci's temp root,
+// foci's kept-artifact root (/var/tmp/foci, where spawn and tool results are
+// spilled, #3204), then the configured extras.
 func (fs fileScope) allowedRoots() []string {
-	temps := []string{"/tmp", os.TempDir(), tempdir.Dir()}
+	temps := []string{"/tmp", os.TempDir(), tempdir.Dir(), tempdir.KeepRoot, tempdir.KeepRootDir()}
 	if fs.tempRoots != nil {
 		temps = *fs.tempRoots
 	}
@@ -181,8 +182,8 @@ func (fs fileScope) confine(path string) (string, error) {
 		return canon, nil
 	}
 	return "", fmt.Errorf("access denied: %s is outside the areas foci file tools may use (%s); "+
-		"the agent's workspace and /tmp are always allowed, and an operator can add a directory with %s in foci.toml",
-		shownPath(path, canon), strings.Join(roots, ", "), FileAllowedPathsKey)
+		"the agent's workspace, /tmp and %s are always allowed, and an operator can add a directory with %s in foci.toml",
+		shownPath(path, canon), strings.Join(roots, ", "), tempdir.KeepRoot, FileAllowedPathsKey)
 }
 
 // locate canonicalises path and reports whether it lies in an allowed area.

@@ -1400,7 +1400,7 @@ func spawnGuardResult(toolName, result string, limit int) string {
 	if len(result) <= limit {
 		return result
 	}
-	f, err := tempdir.Create("spawn-result-" + toolName + "-*.txt")
+	f, err := tempdir.CreateKept(tempdir.ClassSpawnResults, "spawn-result-"+toolName+"-*.txt")
 	if err != nil {
 		return result // fallback: return original
 	}

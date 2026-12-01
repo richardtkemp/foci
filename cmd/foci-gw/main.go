@@ -275,6 +275,10 @@ Subcommands:
 	// so move any surviving blobs across FIRST — the wipe no longer spares it.
 	app.MigrateLegacyBlobDir(cfg.DataDir)
 	logTempCleanup(tempdir.CleanStale())
+	// Kept debugging artifacts live under /var/tmp/foci/<class> and
+	// tools.temp_dir so they survive a reboot; age them out here (#3204).
+	stopKeepSweep := startKeepSweep(cfg.Tools.TempDir)
+	defer stopKeepSweep()
 
 	// ========== Seed shared defaults ==========
 	wsFileMode, _ := config.ParseFileMode(cfg.FileMode)
