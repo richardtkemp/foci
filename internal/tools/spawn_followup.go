@@ -66,7 +66,7 @@ func (s *Spawner) send(ctx context.Context, idOrBranch, message string) (ToolRes
 	// that handed the spawn over to it (#2624).
 	parent, snap, err := s.lookupForCaller(SessionKeyFromContext(ctx), idOrBranch, 1)
 	if errors.Is(err, errNoSpawn) {
-		return ToolResult{}, fmt.Errorf("no spawn %q from this session (spawn_status lists them; a restart forgets finished spawns)", idOrBranch)
+		return ToolResult{}, s.noSpawnError(SessionKeyFromContext(ctx), idOrBranch, fmt.Sprintf("no spawn %q from this session (spawn_status lists them; a finished spawn is kept %s after it ends, and a foci restart forgets the finished ones whose result was delivered)", idOrBranch, keepLabel()), time.Now())
 	}
 	if err != nil {
 		return ToolResult{}, err
@@ -221,7 +221,7 @@ func (s *Spawner) StatusTool() *Tool {
 			parent := SessionKeyFromContext(ctx)
 			now := time.Now()
 			if p.ID == "" {
-				return TextResult(formatSpawnList(s.listForCaller(parent), now)), nil
+				return TextResult(formatSpawnList(s.listForCaller(parent), s.deps.Tracker.droppedList(parent), now)), nil
 			}
 			last := p.Last
 			if last <= 0 {
@@ -229,7 +229,7 @@ func (s *Spawner) StatusTool() *Tool {
 			}
 			_, snap, err := s.lookupForCaller(parent, p.ID, last)
 			if errors.Is(err, errNoSpawn) {
-				return ToolResult{}, fmt.Errorf("no spawn %q from this session (spawn_status with no id lists them)", p.ID)
+				return ToolResult{}, s.noSpawnError(parent, p.ID, fmt.Sprintf("no spawn %q from this session (spawn_status with no id lists them)", p.ID), now)
 			}
 			if err != nil {
 				return ToolResult{}, err
@@ -299,13 +299,20 @@ func spawnWhere(sp SpawnSnapshot) string {
 	return "  branch " + sp.BranchKey
 }
 
-func formatSpawnList(spawns []SpawnSnapshot, now time.Time) string {
+func formatSpawnList(spawns []SpawnSnapshot, dropped []droppedSpawn, now time.Time) string {
+	note := formatDroppedSpawns(dropped, now) // #3217
 	if len(spawns) == 0 {
+		if note != "" {
+			return "No spawns from this session are known now.\n\n" + note
+		}
 		return "No spawns from this session."
 	}
 	var b strings.Builder
 	for _, sp := range spawns {
 		fmt.Fprintf(&b, "%s  %s  %s  (%s)%s\n  %s\n", sp.ID, sp.Label(), spawnState(sp, now), spawnKind(sp), spawnWhere(sp), sp.Description)
+	}
+	if note != "" {
+		b.WriteString("\n" + note)
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
@@ -388,7 +395,7 @@ func (s *Spawner) stop(caller, id string) (ToolResult, error) {
 	}
 	parent, snap, err := s.lookupForCaller(caller, id, 0)
 	if errors.Is(err, errNoSpawn) {
-		return ToolResult{}, fmt.Errorf("no spawn %q from this session (spawn_status lists them)", id)
+		return ToolResult{}, s.noSpawnError(caller, id, fmt.Sprintf("no spawn %q from this session (spawn_status lists them)", id), time.Now())
 	}
 	if err != nil {
 		return ToolResult{}, err

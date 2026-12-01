@@ -59,7 +59,7 @@ func TestChildReportToStoppedParentSpawnPassesUp(t *testing.T) {
 }
 
 // A finished spawn whose own spawn still runs (or holds a result for it) is
-// not pruned by maxFinishedSpawns; once its spawns are done, it can be.
+// not pruned by the retention limit; once its spawns are done, it can be.
 func TestFinishedSpawnWithRunningChildIsNotPruned(t *testing.T) {
 	t.Parallel()
 	tr := NewSpawnTracker()
@@ -90,6 +90,8 @@ func TestFinishedSpawnWithRunningChildIsNotPruned(t *testing.T) {
 	_, kept = tr.spawns[gp]["spawn-p"]
 	n := len(tr.spawns[gp])
 	tr.mu.Unlock()
+	// It ended an hour ago, so the age limit drops it (#3217); the count
+	// backstop then drops the 5 oldest of the others.
 	if kept || n != maxFinishedSpawns {
 		t.Errorf("after its child ended: parent kept=%v, %d known, want pruned and %d known", kept, n, maxFinishedSpawns)
 	}

@@ -24,10 +24,10 @@ Per-tool reference for the Claude Code (shell) backend. How `foci_*` shell funct
 - Other tools treat it as a spawn: `foci_spawn_status` lists it (`shell`), `foci_spawn_stop` kills it, `foci_spawn_send` refuses it. Its `[SPAWN RESULT]` has the exit status and the output tail (the full output's file when long), and passes up the tree if you have reported. A foci restart ends it: reported lost, never re-run.
 
 ### `foci_spawn_send --id <name|spawn-id> "<message>"`
-- Tell a spawn more. A running spawn gets it folded into its current turn. A finished one resumes on its branch with its earlier context and reports a new `[SPAWN RESULT]`.
+- Tell a spawn more. A running spawn gets it folded into its current turn. A finished one resumes on its branch with its earlier context and reports a new `[SPAWN RESULT]`. A finished spawn is kept 1 h after it ends (at most 200 per session); after that, or when its prompt cache has gone cold, start a new spawn. The error says which.
 
 ### `foci_spawn_status [<name|spawn-id>] [--last N]`
-- With no id: the list of running and recently finished spawns of every mode, with their names (a direct spawn is listed while it runs too). With a name or id: its state and its last N activity entries (what it was told, its text, its tool calls).
+- With no id: the list of running and recently finished spawns of every mode, with their names (a direct spawn is listed while it runs too), and the finished spawns the 1 h retention limit has dropped. With a name or id: its state and its last N activity entries (what it was told, its text, its tool calls).
 
 ### `foci_send_to_spawner <message>` (or piped stdin)
 - Inside a spawn: message the session that spawned you while you run.

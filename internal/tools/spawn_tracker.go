@@ -111,8 +111,10 @@ type SpawnHoldObserver interface {
 // SpawnTracker holds every background spawn, keyed by parent session, so /stop
 // can stop a session's spawns on their own (#2139), the statusline can list
 // them (#2127), and the parent can steer a spawn and check on it (#2523). A
-// finished spawn stays known (its last maxFinishedSpawns per parent) so a
-// follow-up message can resume its branch.
+// finished spawn stays known for finishedSpawnKeep after it ends (at most
+// maxFinishedSpawns per parent, #3217) so a follow-up message can resume its
+// branch; one it drops is remembered in dropped, so spawn_send and
+// spawn_status can say why it is gone.
 //
 // With a store (SetStore), every spawn that is running or whose result has not
 // reached its parent yet is also kept in state.db, so a foci restart resumes it
@@ -148,6 +150,11 @@ type SpawnTracker struct {
 	// obsMu orders the app events of spawns (ownedObserver) with the moves
 	// of Spawner.Reown, so none is shown in a chat the spawn has left.
 	obsMu sync.Mutex
+
+	// dropped holds, per parent session, the finished spawns pruneFinished
+	// has forgotten (#3217, spawn_retention.go), newest last, at most
+	// maxDroppedSpawns. In memory only.
+	dropped map[string][]droppedSpawn
 }
 
 type trackedSpawn struct {
@@ -249,9 +256,6 @@ type SpawnSnapshot struct {
 }
 
 const (
-	// maxFinishedSpawns is how many finished spawns per parent stay known
-	// for spawn_status and follow-ups.
-	maxFinishedSpawns = 20
 	// spawnLogCap bounds each spawn's activity log; the oldest go first.
 	spawnLogCap = 200
 	// spawnLogEntryMax bounds one log entry's text, in runes.
@@ -739,26 +743,6 @@ func (t *SpawnTracker) setOutcome(parent, id, outcome string) {
 	defer t.mu.Unlock()
 	if s := t.spawns[parent][id]; s != nil {
 		s.outcome = outcome
-	}
-}
-
-// pruneFinished forgets the oldest finished spawns of parent beyond
-// maxFinishedSpawns. Caller holds t.mu.
-func (t *SpawnTracker) pruneFinished(parent string) {
-	var done []*trackedSpawn
-	for _, s := range t.spawns[parent] {
-		// A finished spawn stays known while its own spawns run or hold a
-		// result for it, or while reports wait to wake it (#3163).
-		if !s.running && !s.waking && len(s.wake) == 0 && !t.liveChildrenLocked(s.info.BranchKey) {
-			done = append(done, s)
-		}
-	}
-	if len(done) <= maxFinishedSpawns {
-		return
-	}
-	slices.SortFunc(done, func(a, b *trackedSpawn) int { return a.ended.Compare(b.ended) })
-	for _, s := range done[:len(done)-maxFinishedSpawns] {
-		delete(t.spawns[parent], s.info.ID)
 	}
 }
 

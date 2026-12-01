@@ -160,6 +160,7 @@ func (t *SpawnTracker) ForgetAgent(agentID string) {
 		if session.AgentIDFromAnyKey(parent) == agentID {
 			delete(t.spawns, parent)
 			delete(t.routes, parent)
+			delete(t.dropped, parent)
 		}
 	}
 	delete(t.stopping, agentID)
