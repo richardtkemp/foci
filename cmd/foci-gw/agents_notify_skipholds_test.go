@@ -161,3 +161,68 @@ func TestSkipHolds_SteeredMarksDelivered(t *testing.T) {
 		t.Fatalf("chits after a steer = %+v, want one on clutch/c1", got)
 	}
 }
+
+// TestSkipHolds_SessionTree: a send_to_session message within one session
+// tree skips the injection holds whatever agent each side runs as (#3215,
+// Dick 2026-12-01: "steer sends to spawns, not to other agents. i.e. steer
+// within a session tree, not outside one"); one to another agent's session
+// outside the tree keeps them.
+func TestSkipHolds_SessionTree(t *testing.T) {
+	camRec, codexRec := &envRecorder{}, &envRecorder{}
+	cam, codex := idleAgent(t, camRec), idleAgent(t, codexRec)
+	resolver := func(id string) *agentInstance {
+		switch id {
+		case "cam":
+			return &agentInstance{id: "cam", ag: cam}
+		case "codex":
+			return &agentInstance{id: "codex", ag: codex}
+		}
+		return nil
+	}
+	const (
+		camChat    = "cam/c3215"
+		codexSpawn = "codex/ixspawn/i3215001" // cam's spawn, run as codex
+		codexChat  = "codex/c3215"            // a codex chat no spawn of cam's
+	)
+	tools.Spawns.Add(camChat, tools.RunningSpawn{ID: "spawn-t3215", BranchKey: codexSpawn, Agent: "codex"}, func() {})
+	t.Cleanup(func() { tools.Spawns.Stop(camChat) })
+
+	check := func(name string, rec *envRecorder, wantSkip bool, wantText string) {
+		t.Helper()
+		env := rec.last(t)
+		if env.Inject == nil {
+			t.Fatalf("%s: not an injection", name)
+		}
+		if env.Inject.SkipHolds != wantSkip {
+			t.Errorf("%s: SkipHolds = %v, want %v", name, env.Inject.SkipHolds, wantSkip)
+		}
+		if env.Text != wantText {
+			t.Errorf("%s: Text = %q, want %q", name, env.Text, wantText)
+		}
+	}
+	ctx, cm := context.Background(), chitConnMgr{}
+
+	// reply_to=session, cam's chat -> its codex spawn, and back.
+	sn := newSessionNotifyFn(resolver, ctx, cm, "session_notify", nil)
+	fromCam := tools.NewAgentOrigin(camChat, "ruling")
+	sn(codexSpawn, "ruling", &fromCam)
+	check("session_notify, parent to cross-agent spawn", codexRec, true, "ruling")
+	fromSpawn := tools.NewAgentOrigin(codexSpawn, "question")
+	sn(camChat, "question", &fromSpawn)
+	check("session_notify, cross-agent spawn to parent", camRec, true, "question")
+
+	// Outside the tree: unchanged.
+	sn(codexChat, "to codex chat", &fromCam)
+	check("session_notify, another agent's chat outside the tree", codexRec, false, "")
+
+	// reply_to=caller from the codex spawn to its parent (codex's notifier).
+	n := newAsyncNotifier(func() *agent.Agent { return codex }, "codex", resolver, ctx, cm, nil)
+	n.InjectAgentMessage(camChat, "q", codexSpawn, tools.NewAgentOrigin(codexSpawn, "q"))
+	check("reply_to=caller target, cross-agent spawn to parent (captured: never steers)", camRec, true, "")
+	n.InjectAgentMessage(camChat, "standalone", "", tools.AgentOrigin{SessionKey: codexSpawn, AgentID: "codex", SteerText: "fold"})
+	check("agent message within the tree, with a fold variant", camRec, true, "fold")
+
+	// From a codex chat outside the tree to cam: unchanged.
+	n.InjectAgentMessage(camChat, "q", codexChat, tools.NewAgentOrigin(codexChat, "q"))
+	check("reply_to=caller target, outside the tree", camRec, false, "")
+}

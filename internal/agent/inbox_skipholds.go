@@ -22,8 +22,14 @@
 // steered: it runs right after the current turn, ahead of everything else
 // queued (Envelope.jumpQueue), and no turn is aborted for it.
 //
+// A message within one session tree (#3215, Dick 2026-12-01: "steer within
+// a session tree, not outside one") is marked the same way, whatever agent
+// each side runs as: a spawn and its spawner, or spawns under one root
+// (cmd/foci-gw skipHoldsWithin, tools.SameSessionTree).
+//
 // Scheduled wakes, cron and foci send injections, webhooks and messages from
-// other agents keep today's holds: nothing marks them SkipHolds.
+// another agent's session outside the tree keep today's holds: nothing marks
+// them SkipHolds.
 
 package agent
 

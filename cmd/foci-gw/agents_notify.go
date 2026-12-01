@@ -171,9 +171,10 @@ func newAsyncNotifier(
 		if !ok {
 			return
 		}
-		// Within this agent, a message or an async tool result skips the
-		// injection holds (#3114); one to another agent keeps them.
-		skip := targetAgentID == agentID && skipHoldsTrigger(trigger)
+		// Within this agent or one session tree, a message or an async tool
+		// result skips the injection holds (#3114, #3215); one to another
+		// agent's session outside the tree keeps them.
+		skip := skipHoldsTrigger(trigger) && skipHoldsWithin(agentID, origin, targetAgentID, target)
 		deliverCtx := ctx
 		if skip {
 			deliverCtx = agent.WithSkipHolds(ctx)
@@ -339,9 +340,10 @@ func newSessionNotifyFn(
 ) tools.SessionNotifyFn {
 	return tools.SessionNotifyFn(func(targetSessionKey, message string, origin *tools.AgentOrigin) {
 		ctx := ctx
-		if origin != nil && origin.AgentID != "" && origin.AgentID == session.AgentIDFromKey(targetSessionKey) {
-			// Between this agent's own sessions: skips the injection holds
-			// (#3114). A message to another agent keeps them.
+		if origin != nil && skipHoldsWithin(origin.AgentID, origin, session.AgentIDFromKey(targetSessionKey), targetSessionKey) {
+			// Between this agent's own sessions, or within one session tree:
+			// skips the injection holds (#3114, #3215). A message to another
+			// agent's session outside the tree keeps them.
 			ctx = agent.WithSkipHolds(ctx)
 		}
 		if origin != nil && origin.NotifyCaller && deliverWatched(agentResolverFn, ctx, connMgr, trigger, targetSessionKey, message, origin, deliverChit) {
@@ -541,6 +543,20 @@ func steerTextOf(origin *tools.AgentOrigin) injectOption {
 // reply must be captured for the caller, and a steered message has no turn
 // of its own to capture.
 func skipsHoldsTarget(env *agent.Envelope) { env.Inject.SkipHolds = true }
+
+// skipHoldsWithin reports whether a delivery stays where messages skip the
+// injection holds: within one agent (#3114: senderAgentID, the agent sending,
+// is the target's), or within one session tree (#3215, Dick 2026-12-01:
+// "steer within a session tree, not outside one"): the sending session
+// (origin) and the target are a spawn and its spawner, or spawns under one
+// root, of any agent or backend (tools.SameSessionTree). A nil origin (an
+// async tool result, a spawn result) is judged on the agent alone.
+func skipHoldsWithin(senderAgentID string, origin *tools.AgentOrigin, targetAgentID, target string) bool {
+	if senderAgentID != "" && senderAgentID == targetAgentID {
+		return true
+	}
+	return origin != nil && tools.SameSessionTree(origin.SessionKey, target)
+}
 
 // skipHoldsTrigger reports whether trigger names a delivery that skips the
 // injection holds when it stays within one agent (#3114): "async_notify"
