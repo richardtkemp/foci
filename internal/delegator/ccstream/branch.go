@@ -18,7 +18,6 @@ import (
 
 	"foci/internal/ccaccount"
 	"foci/internal/delegator"
-	"foci/internal/fociroot"
 	"foci/internal/log"
 )
 
@@ -73,9 +72,9 @@ func (b *Backend) ccLocation() (ccaccount.Location, error) {
 }
 
 // projectSlug converts a workspace path to Claude Code's project directory
-// name (fociroot.CCProjectSlug, shared with the agent-rename command).
+// name, symlinks resolved (ccaccount.ProjectSlug, #3326).
 func projectSlug(path string) string {
-	return fociroot.CCProjectSlug(path)
+	return ccaccount.ProjectSlug(path)
 }
 
 // ForkSession implements delegator.BackendBrancher for the CC stream backend.

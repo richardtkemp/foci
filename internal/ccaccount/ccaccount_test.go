@@ -313,3 +313,33 @@ func TestForFolder_MacHostFolderListed(t *testing.T) {
 		t.Errorf("HOME/.claude = %+v, want an account of its own (its folder's Keychain item)", loc)
 	}
 }
+
+// A workdir reached through a symlink (macOS /tmp -> /private/tmp) gets the
+// slug of its resolved path: CC resolves its cwd before slugging, so the
+// unresolved slug names a folder CC never writes (#3326).
+func TestTranscriptPathResolvesSymlinkedWorkDir(t *testing.T) {
+	base := t.TempDir()
+	real := filepath.Join(base, "real", "foci-spawn-1")
+	if err := os.MkdirAll(real, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(base, "link")
+	if err := os.Symlink(filepath.Join(base, "real"), link); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(real)
+	if err != nil {
+		t.Fatal(err)
+	}
+	loc := Location{Dir: "/cc"}
+	got := loc.TranscriptPath(filepath.Join(link, "foci-spawn-1"), "sid")
+	want := filepath.Join("/cc", "projects", fociroot.CCProjectSlug(resolved), "sid.jsonl")
+	if got != want {
+		t.Fatalf("TranscriptPath through a symlink = %s, want %s (the resolved path's slug)", got, want)
+	}
+	// A workdir that does not exist cannot be resolved: its own slug is kept.
+	missing := filepath.Join(link, "gone")
+	if got, want := loc.TranscriptPath(missing, "sid"), filepath.Join("/cc", "projects", fociroot.CCProjectSlug(missing), "sid.jsonl"); got != want {
+		t.Fatalf("TranscriptPath of a missing workdir = %s, want %s", got, want)
+	}
+}

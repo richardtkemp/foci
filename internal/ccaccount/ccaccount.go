@@ -50,7 +50,20 @@ func (l Location) ProjectsDir() string { return filepath.Join(l.Dir, "projects")
 // TranscriptPath is where CC keeps the transcript of sessionID for a process
 // run in workDir.
 func (l Location) TranscriptPath(workDir, sessionID string) string {
-	return filepath.Join(l.ProjectsDir(), fociroot.CCProjectSlug(workDir), sessionID+".jsonl")
+	return filepath.Join(l.ProjectsDir(), ProjectSlug(workDir), sessionID+".jsonl")
+}
+
+// ProjectSlug is the projects/ folder name CC uses for a process run in
+// workDir. CC slugs its cwd with symlinks resolved, so a workDir reached
+// through one (macOS /tmp -> /private/tmp, where raw spawns run) is resolved
+// first; the slug of the unresolved path names a folder CC never writes
+// (#3326). A workDir that cannot be resolved (it does not exist yet) keeps
+// its own slug.
+func ProjectSlug(workDir string) string {
+	if resolved, err := filepath.EvalSymlinks(workDir); err == nil {
+		workDir = resolved
+	}
+	return fociroot.CCProjectSlug(workDir)
 }
 
 // Account is a login location (Dick 2026-11-14, Q11): two folders signed in
