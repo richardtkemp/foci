@@ -1463,7 +1463,8 @@ All prompt fields use 3-state resolution: `""` or `"default"` → embedded defau
 
 **Interval reflection** runs in the keepalive timer loop and schedules each session on its own (#3315). A session with any activity since its last reflection is reflected:
 1. no later than `interval` after its oldest unreflected activity, and
-2. earlier, just before keepalive would next warm its cache, when that comes first, so the reflection fork reads a warm cache and keepalive then waits a full keepalive interval from the fork's cache read.
+2. earlier, just before keepalive would next warm its cache, when that comes first, so the reflection fork reads a warm cache and keepalive then waits a full keepalive interval from the fork's cache read;
+3. earlier still, for a session whose prompt cache lives 1h or more, 5 minutes before that cache expires, whether or not keepalive warms it (#3319). A 5-minute cache keeps only the cap.
 
 It fires at a turn boundary. When a single turn runs past the `interval` cap, a backend that forks (Claude Code, codex, opencode) is forked mid-turn and the fork sees the turn so far; an API agent or an in-place reflection (`force_in_session`) waits for the turn to end. There is no idle wait and no minimum amount of activity. A failed reflection is retried after 5 minutes. Reflections of one agent run one at a time.
 

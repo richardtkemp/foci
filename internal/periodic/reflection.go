@@ -39,6 +39,8 @@ const reflectionRetryDelay = 5 * time.Minute
 //     before that keepalive, so the fork reads a warm cache and keepalive's
 //     own timing then defers it (its warm window runs from the cache touch
 //     the fork makes).
+//   - earlier, for a cache that lives an hour or more, 5 minutes before
+//     that cache expires, whether or not keepalive warms it (#3319).
 //
 // It fires at a turn boundary: a session whose turn is running waits for the
 // turn to end. Past the cap it does not wait: a backend that forks
@@ -211,16 +213,48 @@ func (r *Runner) reflectionHold(p session.UnreflectedSession, now time.Time, max
 	return ""
 }
 
+// reflectionCacheMinTTL and reflectionCacheMargin are the cache-expiry rule
+// (#3319, Dick 2026-12-01): a session whose prompt cache lives at least
+// reflectionCacheMinTTL is due reflectionCacheMargin before that cache
+// expires, whether or not keepalive warms it, so the fork reads it warm.
+// Shorter caches (5 min) keep only the cap.
+const (
+	reflectionCacheMinTTL = time.Hour
+	reflectionCacheMargin = 5 * time.Minute
+)
+
 // reflectionDueAt is the moment session p's reflection is due, and which
-// rule set it: the cap (its oldest unreflected activity plus maxWait), or,
-// when keepalive will warm its cache before that, the keepalive moment. Both
-// less reflectionLead.
+// rule set it, the earliest of: the cap (its oldest unreflected activity
+// plus maxWait) and the keepalive moment, when keepalive will warm its cache
+// before that, both less reflectionLead; and, for a cache of at least
+// reflectionCacheMinTTL, reflectionCacheMargin before that cache expires.
 func (r *Runner) reflectionDueAt(p session.UnreflectedSession, now time.Time, maxWait time.Duration) (time.Time, string) {
-	due, why := p.Since.Add(maxWait), "cap"
-	if warm, ok := r.keepaliveNextWarm(p.Key, now); ok && warm.Before(due) {
-		due, why = warm, "before keepalive"
+	lead := reflectionLeadFor(maxWait)
+	due, why := p.Since.Add(maxWait-lead), "cap"
+	if warm, ok := r.keepaliveNextWarm(p.Key, now); ok && warm.Add(-lead).Before(due) {
+		due, why = warm.Add(-lead), "before keepalive"
 	}
-	return due.Add(-reflectionLeadFor(maxWait)), why
+	if exp, ok := r.reflectionCacheExpiry(p.Key); ok && exp.Add(-reflectionCacheMargin).Before(due) {
+		due, why = exp.Add(-reflectionCacheMargin), "before its cache expires"
+	}
+	return due, why
+}
+
+// reflectionCacheExpiry is when sk's prompt cache expires (last_cache_touch
+// plus its TTL), for a cache that lives at least reflectionCacheMinTTL; false
+// for a shorter or unknown TTL or no recorded touch. The touch and TTL are
+// the ones keepalive and the app's warmth indicator read (lastCacheTouchAge,
+// ttlFor = Agent.SessionCacheTTL, as Agent.CacheExpiry).
+func (r *Runner) reflectionCacheExpiry(sk string) (time.Time, bool) {
+	ttl := r.ttlFor(sk)
+	if ttl < reflectionCacheMinTTL || r.sessionIndex == nil {
+		return time.Time{}, false
+	}
+	touch, ok := r.sessionIndex.LastCacheTouch(sk)
+	if !ok {
+		return time.Time{}, false
+	}
+	return touch.Add(ttl), true
 }
 
 // noteReflectionAttempt records a failed reflection branch of sk at at, so

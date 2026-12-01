@@ -207,7 +207,7 @@ Automatic capture of session learnings into daily memory files (`memory/YYYY-MM-
 
 Formation runs in three modes, each independently configurable:
 
-**Interval** — periodic capture, scheduled per session (#3315). A session with any activity since its last formation is reflected no later than `interval` after its oldest unreflected activity, and earlier, just before keepalive would next warm its cache, so the fork reads a warm cache. It fires at a turn boundary, except that a turn running past `interval` is forked mid-turn on a backend that forks. No idle wait, no minimum activity.
+**Interval** — periodic capture, scheduled per session (#3315). A session with any activity since its last formation is reflected no later than `interval` after its oldest unreflected activity, and earlier, just before keepalive would next warm its cache, or (for a cache of 1h or more) 5 minutes before that cache expires, so the fork reads a warm cache. It fires at a turn boundary, except that a turn running past `interval` is forked mid-turn on a backend that forks. No idle wait, no minimum activity.
 
 **Session-end** — runs asynchronously on `/reset` and facet reclaim. Creates a branch from the expiring session (preserving conversation history) so the caller doesn't block.
 

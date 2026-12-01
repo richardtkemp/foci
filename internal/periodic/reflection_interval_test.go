@@ -247,3 +247,43 @@ func TestMaybeReflection_RetryAndStamp(t *testing.T) {
 		t.Fatalf("successful branch ran %d time(s) on two ticks, want 1 (the stamp clears the backlog)", len(got))
 	}
 }
+
+// #3319: a session keepalive does not warm, whose cache lives an hour, is
+// reflected 5 minutes before that cache expires (touch + TTL - 5m), ahead of
+// the cap; on 1 Dec the cap alone forked a one-turn session at 59m30s and the
+// fork missed its cache. A 5-minute cache keeps only the cap, and a 1h cache
+// is not due before its 55-minute mark.
+func TestMaybeReflection_BeforeOwnCacheExpires(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		ttl  time.Duration
+		last time.Duration // the session's only activity and cache touch, before now
+		want []string
+	}{
+		{"1h cache, 55m30s after its touch: due", time.Hour, 55*time.Minute + 30*time.Second, []string{"test/c1"}},
+		{"1h cache, 54m after its touch: not yet", time.Hour, 54 * time.Minute, nil},
+		{"5m cache: only the cap", 5 * time.Minute, 55*time.Minute + 30*time.Second, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			now := time.Now()
+			idx := reflIndex(t)
+			last := now.Add(-tc.last)
+			addReflSession(idx, "test/c1", now, last)
+			idx.TouchCacheTouch("test/c1", last)
+
+			var rec reflRecorder
+			ag := rec.agent(true)
+			ag.sessionKeyFn = func() string { return "test/c1" }
+			r := reflRunner(idx, ag)
+			r.kaCfg = config.ResolvedKeepalive{Enabled: false, Interval: "55m"} // keepalive does not warm it
+			r.cacheTTL = tc.ttl
+
+			r.maybeReflection()
+			waitIdle(t, r)
+
+			if got := rec.got(); !equalKeys(got, tc.want) {
+				t.Fatalf("reflected %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
