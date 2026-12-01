@@ -14,7 +14,8 @@ import (
 
 // FakeCmd writes a stand-in for mermaid-cli: it writes a fake PNG (ending
 // "bg=<the -b background>") to the -o path and logs each run's theme (one line
-// per call) to runs. A source containing BAD fails like a real parse error;
+// per call) to runs. The -c mermaid config file of the last run is copied to
+// runs+".config". A source containing BAD fails like a real parse error;
 // NOBROWSER like a browser that will not start; SLOW takes 300ms; SLEEP hangs.
 func FakeCmd(t testing.TB) (cmd, runs string) {
 	t.Helper()
@@ -22,17 +23,19 @@ func FakeCmd(t testing.TB) (cmd, runs string) {
 	runs = filepath.Join(dir, "runs")
 	cmd = filepath.Join(dir, "mmdc")
 	script := `#!/bin/sh
-in=""; out=""; theme=""; bg=""
+in=""; out=""; theme=""; bg=""; cfg=""
 while [ $# -gt 0 ]; do
   case "$1" in
     -i) in="$2"; shift ;;
     -o) out="$2"; shift ;;
     -t) theme="$2"; shift ;;
     -b) bg="$2"; shift ;;
+    -c) cfg="$2"; shift ;;
   esac
   shift
 done
 echo "$theme" >> "` + runs + `"
+if [ -n "$cfg" ]; then cp "$cfg" "` + runs + `.config"; fi
 if grep -q BAD "$in"; then
   printf 'Generating single mermaid chart\n\nError: Parse error on line 2:\nA-->\n----^\nExpecting NODE_STRING, got EOF\nParser.parseError (https://mermaid-cli-intercept.invalid/x.mjs:1:2)\n    at #evaluate (file:///x.js:1:2)\n' >&2
   exit 1

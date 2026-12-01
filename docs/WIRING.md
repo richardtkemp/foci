@@ -3379,8 +3379,11 @@ light-theme PNG on opaque white, so it stays readable in a dark-mode chat; when 
 render, the source goes alone and the tool result says why). It
 runs mermaid-cli (`[platforms.app] mermaid_cmd`, default `mmdc`, `off` disables; Trusted
 population) with a puppeteer config naming the browser (`mermaid_browser`, else the
-first chromium/chrome on PATH, else puppeteer's own). PNGs are cached under
-`<data_dir>/app-mermaid/<sha256(theme,background,src)>.png` (LRU-pruned to 256); identical
+first chromium/chrome on PATH, else puppeteer's own) and a mermaid config (`-c`,
+`mermaidConfig`) turning `useMaxWidth` off, so a diagram is drawn at its natural size, not
+shrunk to mmdc's 800 px page (#3320); the client only ever shrinks it. PNGs are cached under
+`<data_dir>/app-mermaid/<sha256(renderStyle,theme,background,src)>.png` (LRU-pruned to 256;
+`renderStyle` changes with the drawing settings, so old PNGs are not served); identical
 concurrent requests share one render (`singleflight`), at most 2 run at once, each
 killed as a process group after 45s. Status codes are the contract the app keys off:
 422 = the diagram is at fault (body: mmdc's message, stack trimmed), 501 = no renderer

@@ -54,6 +54,28 @@ var (
 	ErrTimeout = errors.New("mermaid render timed out")
 )
 
+// mermaidConfig is the mermaid config (mmdc -c) every render uses. It turns
+// off useMaxWidth for each diagram type that has it, so a diagram is drawn at
+// its natural size (#3320). With it on (mermaid's default), a wide diagram is
+// shrunk, text and all, to mmdc's 800 px page: every wide diagram came out
+// about 784 CSS px wide, too small to fill a wide desktop bubble. The client
+// shrinks a picture to fit its width but never enlarges one, so the server
+// must draw it large. Measured with mmdc 12.2 at -s 2 (8-node flowchart LR):
+// 1568 px wide with the default, 3024 px with this. A small diagram, a gantt
+// and a pie came out the same size both ways. Unknown keys are ignored.
+const mermaidConfig = `{"flowchart":{"useMaxWidth":false},"sequence":{"useMaxWidth":false},` +
+	`"class":{"useMaxWidth":false},"state":{"useMaxWidth":false},"er":{"useMaxWidth":false},` +
+	`"gantt":{"useMaxWidth":false},"journey":{"useMaxWidth":false},"requirement":{"useMaxWidth":false},` +
+	`"timeline":{"useMaxWidth":false},"mindmap":{"useMaxWidth":false},"gitGraph":{"useMaxWidth":false},` +
+	`"c4":{"useMaxWidth":false},"pie":{"useMaxWidth":false},"quadrantChart":{"useMaxWidth":false},` +
+	`"xyChart":{"useMaxWidth":false},"sankey":{"useMaxWidth":false},"block":{"useMaxWidth":false},` +
+	`"packet":{"useMaxWidth":false},"architecture":{"useMaxWidth":false},"kanban":{"useMaxWidth":false},` +
+	`"radar":{"useMaxWidth":false}}`
+
+// renderStyle names the drawing settings (scale, mermaidConfig) in the cache
+// key. Change it when they change, so PNGs drawn the old way are not served.
+const renderStyle = "s2-natural-width"
+
 // SyntaxError is a render mmdc rejected: the diagram source is at fault,
 // not the server. Msg is mmdc's own error, trimmed of its JS stack.
 type SyntaxError struct{ Msg string }
@@ -126,9 +148,10 @@ func IsSourceFile(name string) bool {
 	return false
 }
 
-// cachePath names the cached PNG for a source+theme+background triple.
+// cachePath names the cached PNG for a source+theme+background triple, drawn
+// with the current renderStyle.
 func (m *Renderer) cachePath(src, theme, background string) string {
-	sum := sha256.Sum256([]byte(theme + "\x00" + background + "\x00" + src))
+	sum := sha256.Sum256([]byte(renderStyle + "\x00" + theme + "\x00" + background + "\x00" + src))
 	return filepath.Join(m.dir, hex.EncodeToString(sum[:])+".png")
 }
 
@@ -192,7 +215,11 @@ func (m *Renderer) run(ctx context.Context, src, theme, background, out string) 
 	if err := os.WriteFile(in, []byte(src), 0o600); err != nil {
 		return fmt.Errorf("mermaid input: %w", err)
 	}
-	args := []string{"-q", "-i", in, "-o", png, "-t", theme, "-b", background, "-s", scale}
+	conf := filepath.Join(work, "mermaid.json")
+	if err := os.WriteFile(conf, []byte(mermaidConfig), 0o600); err != nil {
+		return fmt.Errorf("mermaid config: %w", err)
+	}
+	args := []string{"-q", "-i", in, "-o", png, "-t", theme, "-b", background, "-s", scale, "-c", conf}
 	if browser := m.browserPath(); browser != "" {
 		cfg := filepath.Join(work, "puppeteer.json")
 		b, _ := json.Marshal(map[string]string{"executablePath": browser})

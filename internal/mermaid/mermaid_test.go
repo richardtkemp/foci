@@ -2,6 +2,9 @@ package mermaid
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -105,5 +108,57 @@ func TestAvailable(t *testing.T) {
 	var nilR *Renderer
 	if nilR.Available() {
 		t.Error("nil renderer: Available()=true")
+	}
+}
+
+// A diagram is drawn at its natural size, not shrunk to mermaid's default
+// page width (#3320): mmdc gets a config turning useMaxWidth off. With it on,
+// every wide diagram came out about 784 CSS px wide with its text shrunk, so
+// it filled only part of a wide desktop bubble.
+func TestRender_DrawsAtNaturalWidth(t *testing.T) {
+	cmd, runs := mermaidtest.FakeCmd(t)
+	m := New(t.TempDir(), cmd, "/no/browser")
+	if _, err := m.Render(context.Background(), "graph LR\n A-->B\n", "default", Transparent); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(runs + ".config")
+	if err != nil {
+		t.Fatalf("mmdc was given no -c config: %v", err)
+	}
+	var cfg map[string]map[string]any
+	if err := json.Unmarshal(b, &cfg); err != nil {
+		t.Fatalf("config %q: %v", b, err)
+	}
+	for _, kind := range []string{"flowchart", "sequence", "class", "state", "er", "gantt", "journey", "requirement", "timeline", "mindmap", "gitGraph", "c4"} {
+		if v, ok := cfg[kind]["useMaxWidth"]; !ok || v != false {
+			t.Errorf("config[%q].useMaxWidth = %v (set %v), want false", kind, v, ok)
+		}
+	}
+}
+
+// A PNG cached before #3320 was drawn shrunk to the old page width: it must
+// not be served after the change, so the render settings are in the key.
+func TestRender_IgnoresPNGsCachedBeforeNaturalWidth(t *testing.T) {
+	cmd, runs := mermaidtest.FakeCmd(t)
+	m := New(t.TempDir(), cmd, "/no/browser")
+	src := "graph LR\n A-->B\n"
+	if err := os.MkdirAll(m.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// The key every render had before #3320.
+	sum := sha256.Sum256([]byte("default" + "\x00" + Transparent + "\x00" + src))
+	old := filepath.Join(m.dir, hex.EncodeToString(sum[:])+".png")
+	if err := os.WriteFile(old, []byte("old shrunk png"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := m.Render(context.Background(), src, "default", Transparent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got == old {
+		t.Error("served the PNG cached under the pre-#3320 key")
+	}
+	if n := mermaidtest.RunCount(t, runs); n != 1 {
+		t.Errorf("renders = %d, want 1", n)
 	}
 }
