@@ -62,3 +62,35 @@ func TestEffectiveThreshold_ExplicitFlat(t *testing.T) {
 		}
 	}
 }
+
+// TestSpawnEffectiveThreshold locks the spawn curve (#3316): the chat curve's
+// algorithm with exponent 0.6, at the ticket's worked values; and an explicit
+// flat compaction_threshold applies flat to spawns too (Q-c).
+func TestSpawnEffectiveThreshold(t *testing.T) {
+	c := NewCompactor(nil, 0.8).SetNonlinear(true)
+	cases := []struct{ window, want int }{
+		{100_000, 80_000},
+		{200_000, 160_000},
+		{400_000, 211_000},
+		{600_000, 248_000},
+		{1_000_000, 305_000},
+		{2_000_000, 402_000},
+	}
+	for _, tc := range cases {
+		got := c.SpawnEffectiveThreshold(tc.window)
+		if d := got - tc.want; d < -1000 || d > 1000 {
+			t.Errorf("%d window: got %d, want ~%d", tc.window, got, tc.want)
+		}
+	}
+	// The chat curve is unchanged: ~0.478 of 1M, not the spawn's ~0.305.
+	if got := c.EffectiveThreshold(1_000_000); got < 470_000 || got > 485_000 {
+		t.Errorf("chat curve at 1M = %d, want ~478000", got)
+	}
+
+	flat := NewCompactor(nil, 0.5) // explicit compaction_threshold
+	for _, w := range []int{100_000, 600_000, 2_000_000} {
+		if got, want := flat.SpawnEffectiveThreshold(w), w/2; got != want {
+			t.Errorf("flat 0.5 at %d: got %d, want %d", w, got, want)
+		}
+	}
+}

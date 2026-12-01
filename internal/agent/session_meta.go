@@ -53,6 +53,7 @@ type sessionMeta struct {
 	modelGen        uint64                 // counts SetSessionModel writes; a turn loaded under an older value reports a model chosen before the latest write (see TurnState.modelGenAtLoad)
 	contextLimit    int                    // override from backend get_context_usage; 0 = use model default
 	noCompact       bool                   // per-session no_compact flag (sticky across async operations)
+	spawnCompactDue bool                   // a background spawn's turn ended above the spawn threshold: it compacts before its next turn (#3316); in memory only
 	compactRequest  bool                   // the agent asked to compact this session after its current turn (compact_session tool, #3040); in memory only
 	compactWake     string                 // the request's wake message, injected as a wake turn once the compaction finishes (#3041); "" = none
 	nearFullWarned  bool                   // the context near-full notice was sent for the current crossing of 95% of the window (#1306); cleared by a turn that ends below it; in memory only
@@ -597,8 +598,9 @@ func (a *Agent) SessionContextLimit(sessionKey string) int {
 }
 
 // CompactionLimitTokens returns the token count at which this session's next
-// turn will trigger auto-compaction — [compaction.Compactor.EffectiveThreshold]
-// applied to [SessionContextLimit] — or 0 if no Compactor is wired (auto-
+// turn will trigger auto-compaction — the session's threshold
+// (compactionThreshold: the spawn curve for a background spawn, #3316) applied
+// to [SessionContextLimit] — or 0 if no Compactor is wired (auto-
 // compaction disabled), the caller's signal to omit the wire field entirely.
 // Mirrors the same computation the /context command uses for its "Compaction
 // at:" line, so the app's live context-usage bar and the text command agree.
@@ -610,7 +612,7 @@ func (a *Agent) CompactionLimitTokens(sessionKey string) int64 {
 	if limit <= 0 {
 		return 0
 	}
-	return int64(a.Compactor.EffectiveThreshold(limit))
+	return int64(a.compactionThreshold(sessionKey, limit))
 }
 
 // SetSessionModel sets the per-session model, endpoint, format, and client

@@ -136,12 +136,44 @@ func (c *Compactor) thresholdFraction(limit int) float64 {
 	if !nonlinear {
 		return threshold
 	}
-	const pivot = 200_000.0
-	const b = 0.32
-	if limit <= 0 || float64(limit) <= pivot {
-		return threshold
+	return curveFraction(threshold, chatCurveExponent, limit)
+}
+
+const (
+	// curvePivot is the window up to which the threshold curves apply their
+	// anchor flat.
+	curvePivot = 200_000.0
+	// chatCurveExponent is the taper of the default (chat) curve.
+	chatCurveExponent = 0.32
+	// spawnCurveExponent is the taper of the spawn curve (#3316, Dick
+	// 2026-12-01: "Go with 0.6 for spawns" — the chat curve's algorithm,
+	// flatter past 200k): ~160k of 200k, ~211k of 400k, ~248k of 600k, ~305k
+	// of 1M, ~402k of 2M.
+	spawnCurveExponent = 0.6
+)
+
+// curveFraction is anchor up to the pivot, then anchor·(W/pivot)^-exponent.
+func curveFraction(anchor, exponent float64, limit int) float64 {
+	if limit <= 0 || float64(limit) <= curvePivot {
+		return anchor
 	}
-	return threshold * math.Pow(float64(limit)/pivot, -b)
+	return anchor * math.Pow(float64(limit)/curvePivot, -exponent)
+}
+
+// SpawnEffectiveThreshold returns the token count at which a background
+// spawn's session compacts for a context window of the given size (#3316).
+// With an explicit compaction_threshold it is that flat fraction, as for a
+// chat (Dick 2026-12-01, Q-c: "Use the flat fraction"); otherwise the spawn
+// curve: the chat curve's anchor (0.8) with exponent 0.6.
+func (c *Compactor) SpawnEffectiveThreshold(limit int) int {
+	c.mu.RLock()
+	threshold, nonlinear := c.threshold, c.nonlinear
+	c.mu.RUnlock()
+	frac := threshold
+	if nonlinear {
+		frac = curveFraction(threshold, spawnCurveExponent, limit)
+	}
+	return int(float64(limit) * frac)
 }
 
 // PreserveMessages returns the current preserve messages count.

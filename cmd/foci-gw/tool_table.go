@@ -661,7 +661,6 @@ func (d *toolDeps) getSpawner() *tools.Spawner {
 		MaxInherit:          tc.MaxConcurrentSpawns,
 		Notifier:            d.notifier,
 		OrientationTemplate: prompts.ResolveOrientationTemplate(orientPath, false, d.promptSearchDirs...),
-		SetNoCompact:        func(sk string, v bool) { d.agLazy().SetSessionNoCompact(sk, v) },
 		FileMode:            fileMode,
 		Store:               d.p.store,
 		Tracker:             tools.Spawns,

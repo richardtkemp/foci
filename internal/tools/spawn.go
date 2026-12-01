@@ -301,11 +301,10 @@ type SpawnDeps struct {
 	// (#3100): the same read, but area-confined only when
 	// tools.explore_confine_reads is on. Nil = the registry's read as is.
 	ExploreRead         *Tool
-	Notifier            *AsyncNotifier                      // async result delivery for inherit mode
-	OrientationTemplate string                              // orientation template for branch sessions ({branch_key}, {parent_key}, {branch_type} resolved at creation)
-	SetNoCompact        func(sessionKey string, value bool) // marks branch sessions as no_compact (prevents compaction)
-	FileMode            os.FileMode                         // permission bits for files created by spawned sessions
-	Store               *secrets.Store                      // secrets store for blocked-path enforcement in isolated tools
+	Notifier            *AsyncNotifier // async result delivery for inherit mode
+	OrientationTemplate string         // orientation template for branch sessions ({branch_key}, {parent_key}, {branch_type} resolved at creation)
+	FileMode            os.FileMode    // permission bits for files created by spawned sessions
+	Store               *secrets.Store // secrets store for blocked-path enforcement in isolated tools
 	// Tracker registers each background clone spawn so /stop can stop it
 	// (#2139). Nil = untracked (a nil tracker's methods are no-ops).
 	Tracker *SpawnTracker
@@ -1688,11 +1687,9 @@ func (s *Spawner) startClone(ctx context.Context, name, prompt string, persisten
 		return ToolResult{}, fmt.Errorf("spawn inherit: backend cannot fork this session")
 	}
 
-	// Prevent compaction on branch sessions — they're short-lived and should
-	// never compact independently or send notifications to the main chat.
-	if deps.SetNoCompact != nil {
-		deps.SetNoCompact(branchKey, true)
-	}
+	// The branch is not no_compact: a background spawn compacts on its own
+	// curve, lazily, with its notices in the log only (#3316,
+	// agent/spawn_compaction.go).
 
 	agent := s.agentFn()
 	if agent == nil {
@@ -1879,9 +1876,6 @@ func (s *Spawner) startBackgroundCharacter(ctx context.Context, host *Spawner, n
 	// The account its gate approved, on the agent that runs it (#3292;
 	// the target's pool for a spawn as another agent, #3297).
 	host.bindSpawnAccount(ctx, branchKey)
-	if host.deps.SetNoCompact != nil {
-		host.deps.SetNoCompact(branchKey, true)
-	}
 	spawnLog.Infof("background character branch=%s parent=%s agent=%q model=%q effort=%q prompt=%d chars",
 		branchKey, parent, running.Agent, model, effort, len(prompt))
 	return s.launchBackground(ctx, agent, parent, running, prompt)

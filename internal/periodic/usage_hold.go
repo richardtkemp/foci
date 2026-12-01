@@ -155,8 +155,8 @@ func (r *Runner) holdCompactionCandidateKeys(liftAt time.Time, onAccount func(st
 }
 
 // holdCompactionSkip is why the hold does not compact sk, or "" when it does.
-// A paused spawn's no_compact is foci's own (spawns are never auto-compacted)
-// and does not stop this one; a chat's is the owner's and does.
+// A paused spawn's no_compact is foci's own (spawn branches made before #3316
+// carry it) and does not stop this one; a chat's is the owner's and does.
 func (r *Runner) holdCompactionSkip(sk string, paused bool, liftAt, now time.Time) string {
 	if !paused && r.sessionIndex != nil {
 		if v, err := r.sessionIndex.GetSessionMetadata(sk, session.MetaKeyNoCompact); err == nil && v == "true" {

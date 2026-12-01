@@ -107,6 +107,9 @@ func (a *Agent) OrchestrateFullTurn(ctx context.Context, tc TurnContract, ts *Tu
 	if err := tc.CheckStaleContext(ts); err != nil {
 		return "", err
 	}
+	// A background spawn whose last turn ended over its threshold compacts
+	// now, before this turn's prompt goes out (#3316, spawn_compaction.go).
+	a.runDueSpawnCompaction(ts)
 	// JIT memory (#3175): a user message's search starts now and is waited
 	// for (at most [jit_memory] wait) after the prompt is composed.
 	jitP := a.startUserJIT(ts)

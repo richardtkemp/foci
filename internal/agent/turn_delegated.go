@@ -1146,12 +1146,16 @@ func (t *DelegatedTransport) RunCompaction(ts *TurnState) {
 	}
 
 	// Delegated transport has no messages slice — use usage-only check.
-	threshold := a.Compactor.EffectiveThreshold(ctxLimit)
+	threshold := a.compactionThreshold(ts.SessionKey, ctxLimit)
 	if totalTokens <= threshold {
 		return
 	}
 	a.logger().Infof("session=%s hit threshold: %d/%d tokens (%d%%, delegated)",
 		ts.SessionKey, totalTokens, ctxLimit, int(float64(totalTokens)/float64(ctxLimit)*100))
+	// A background spawn compacts before its next turn, not now (#3316).
+	if a.deferSpawnCompaction(ts.SessionKey, totalTokens, threshold) {
+		return
+	}
 
 	// Defer compaction while background work is in flight. Compaction sends CC's
 	// /compact, which rewrites the transcript and restarts the context — running

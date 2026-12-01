@@ -69,13 +69,9 @@ func (a *Agent) doCompact(ctx context.Context, sessionKey string, system []provi
 		defer a.clearCompacting(sessionKey)
 	}
 	if dryRun {
-		for _, fn := range a.CompactionStartFunc {
-			fn(sessionKey, "⏳ Running compaction dry-run...")
-		}
+		a.compactionStarted(sessionKey, "⏳ Running compaction dry-run...")
 	} else {
-		for _, fn := range a.CompactionStartFunc {
-			fn(sessionKey, "⏳ Compacting context...")
-		}
+		a.compactionStarted(sessionKey, "⏳ Compacting context...")
 	}
 
 	summaryPrompt := a.compactionSummaryPrompt()
@@ -101,23 +97,16 @@ func (a *Agent) doCompact(ctx context.Context, sessionKey string, system []provi
 
 	if dryRun {
 		if summary != "" {
-			for _, fn := range a.CompactionDebugFunc {
-				fn(sessionKey, summary)
-			}
+			a.compactionDebug(sessionKey, summary)
 		}
-		for _, fn := range a.CompactionNotifyFunc {
-			fn(sessionKey, fmt.Sprintf("✅ Dry-run complete — %d messages would be summarised. Summary sent.", oldCount), summary)
-		}
+		a.compactionNotify(sessionKey, fmt.Sprintf("✅ Dry-run complete — %d messages would be summarised. Summary sent.", oldCount), summary)
 	} else {
+		a.clearSpawnCompactionDue(sessionKey)
 		accounting.NoteCacheReset(sessionKey) // a new conversation: its next call is no bust (#2930)
 		a.noteJITCompaction(sessionKey)
-		for _, fn := range a.CompactionNotifyFunc {
-			fn(sessionKey, fmt.Sprintf("✅ Context compacted — %d messages summarised.", oldCount), summary)
-		}
+		a.compactionNotify(sessionKey, fmt.Sprintf("✅ Context compacted — %d messages summarised.", oldCount), summary)
 		if summary != "" {
-			for _, fn := range a.CompactionDebugFunc {
-				fn(sessionKey, summary)
-			}
+			a.compactionDebug(sessionKey, summary)
 		}
 	}
 
@@ -185,9 +174,7 @@ func (a *Agent) runDelegatedCompact(ctx context.Context, be delegator.Delegator,
 	if csw, ok := delegator.As[delegator.CompactionStartWaiter](be); ok {
 		_ = csw.WaitForCompactionStart(cctx)
 	}
-	for _, fn := range a.CompactionStartFunc {
-		fn(sessionKey, "⏳ Compacting context...")
-	}
+	a.compactionStarted(sessionKey, "⏳ Compacting context...")
 
 	var waitErr error
 	if cw, ok := delegator.As[delegator.CompactionWaiter](be); ok {
@@ -223,6 +210,7 @@ func (a *Agent) runDelegatedCompact(ctx context.Context, be delegator.Delegator,
 	}
 	// The conversation is a new one now: its next call reads only what the
 	// summary shares with the old prefix, which is no bust (#2930).
+	a.clearSpawnCompactionDue(sessionKey)
 	accounting.NoteCacheReset(sessionKey)
 	a.noteJITCompaction(sessionKey)
 
@@ -237,9 +225,7 @@ func (a *Agent) runDelegatedCompact(ctx context.Context, be delegator.Delegator,
 		}
 		summary = s
 	}
-	for _, fn := range a.CompactionNotifyFunc {
-		fn(sessionKey, "✅ Context compacted (delegated).", summary)
-	}
+	a.compactionNotify(sessionKey, "✅ Context compacted (delegated).", summary)
 
 	if a.NudgeReloadFunc != nil {
 		a.NudgeReloadFunc()
@@ -292,9 +278,7 @@ func CompactionNoticeShown(err error) bool {
 // called only after the ⏳ was sent, so it never posts a stray message for a
 // compaction that was never shown as started.
 func (a *Agent) resolveCompactionNotice(sessionKey, msg string) {
-	for _, fn := range a.CompactionNotifyFunc {
-		fn(sessionKey, msg, "")
-	}
+	a.compactionNotify(sessionKey, msg, "")
 }
 
 // compactionWaitFailedNotice is the ❌ text for a failed wait. On a timeout or
@@ -460,13 +444,22 @@ func (a *Agent) maybeCompact(ctx context.Context, sessionKey string, messages []
 	totalTokens := usage.InputTokens + usage.CacheReadInputTokens + usage.CacheCreationInputTokens
 	ctxLimit := a.SessionContextLimit(sessionKey)
 
-	if !a.Compactor.ShouldCompactWithLimit(sessionKey, messages, usage, ctxLimit) {
+	if isSpawnSession(sessionKey) {
+		// A background spawn's own curve (#3316).
+		if totalTokens <= a.compactionThreshold(sessionKey, ctxLimit) {
+			return false
+		}
+	} else if !a.Compactor.ShouldCompactWithLimit(sessionKey, messages, usage, ctxLimit) {
 		return false
 	}
 
 	if a.SessionNoCompact(sessionKey) {
 		percent := int(float64(totalTokens) / float64(ctxLimit) * 100)
 		a.logger().Infof("session=%s context at %d%% capacity for no_compact session", sessionKey, percent)
+		return false
+	}
+	// A background spawn compacts before its next turn, not now (#3316).
+	if a.deferSpawnCompaction(sessionKey, totalTokens, a.compactionThreshold(sessionKey, ctxLimit)) {
 		return false
 	}
 
