@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"foci/internal/config"
 	"foci/internal/delegator/accounting"
 	"foci/internal/modelinfo"
 	"foci/internal/provider"
@@ -460,5 +461,61 @@ func TestNoteBranchInheritsRoot_ForkOfIdleBranchWarmsRoot(t *testing.T) {
 		if _, ok := idx.LastCacheTouch(k); !ok {
 			t.Errorf("%s not warmed by a fork of a branch with no activity of its own", k)
 		}
+	}
+}
+
+// TestRecordCacheEvidence_ForkOfExpiredSourceIsExpiryNotForkMiss is #3205:
+// 17 of 18 "fork missed part of the source's cache" lines from 21 to 30 Nov
+// were forks of a source untouched for longer than its cache TTL (1h3m to
+// 133h; e.g. clutch/c5247109790272243629/b1796050595 on 30 Nov, 4h50m after
+// the source's last call). Each read only the agent's shared system prompt
+// (10,453 tokens) because the source's entry had expired, not because the
+// fork's prefix differed. The ledger already called them "expiry"; this check
+// called them fork misses and stopped keepalive for the source. A fork of an
+// expired source is an expiry: no fork-miss line, no keepalive stop, and the
+// source is still not stamped warm. Not parallel: captures the global log.
+func TestRecordCacheEvidence_ForkOfExpiredSourceIsExpiryNotForkMiss(t *testing.T) {
+	logs := captureLogs(t)
+	a, idx := newCacheEvidenceTestAgent(t)
+	a.ModelDefaultsFn = func(string) config.ModelDefaults { return config.ModelDefaults{CacheTTL: "1h"} }
+	root, branch := cacheTestKeys(idx, "c3205expired")
+
+	a.recordCacheEvidence(root, 10453, 120000)
+	// The source's last touch was 4h50m ago: its entry is past the 1h TTL.
+	stale := time.Now().Add(-4*time.Hour - 50*time.Minute)
+	idx.TouchCacheTouch(root, stale)
+
+	a.NoteBranchInheritsRoot(branch, root)
+	a.recordCacheEvidence(branch, 10453, 127144)
+	if a.KeepaliveStopped(root) {
+		t.Error("a fork of an expired source stopped keepalive for it, as if the fork's prefix had differed")
+	}
+	if strings.Contains(logs.String(), "fork missed part of the source's cache") {
+		t.Errorf("a fork of an expired source was logged as a fork miss:\n%s", logs.String())
+	}
+	if !strings.Contains(logs.String(), "source's cache had expired") {
+		t.Errorf("no expiry line for a fork of an expired source:\n%s", logs.String())
+	}
+	if at, ok := idx.LastCacheTouch(root); !ok || at.After(stale.Add(time.Second)) {
+		t.Errorf("the source was stamped warm by a fork that rewrote its prefix: touch=%v ok=%v", at, ok)
+	}
+}
+
+// TestRecordCacheEvidence_ForkMissInsideTTLStillStopsKeepalive: with a known
+// TTL and a source touched inside it, a short read is still a fork miss
+// (#3089), the case #3205 must not hide.
+func TestRecordCacheEvidence_ForkMissInsideTTLStillStopsKeepalive(t *testing.T) {
+	t.Parallel()
+	a, idx := newCacheEvidenceTestAgent(t)
+	a.ModelDefaultsFn = func(string) config.ModelDefaults { return config.ModelDefaults{CacheTTL: "1h"} }
+	root, branch := cacheTestKeys(idx, "c3205warm")
+
+	a.recordCacheEvidence(root, 10453, 120000)
+	idx.TouchCacheTouch(root, time.Now().Add(-10*time.Minute))
+
+	a.NoteBranchInheritsRoot(branch, root)
+	a.recordCacheEvidence(branch, 10453, 127144)
+	if !a.KeepaliveStopped(root) {
+		t.Error("a fork that missed a source touched 10m ago (ttl 1h) did not stop keepalive")
 	}
 }

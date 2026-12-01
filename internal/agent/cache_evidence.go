@@ -94,6 +94,18 @@ func (a *Agent) recordCacheEvidence(sessionKey string, cacheRead, cacheWrite int
 	// (#2929). A later fork would miss the same way, so keepalive stops for
 	// the source until the source's own next call (Dick, 2026-11-13, #3089).
 	if accounting.ForkReadShort(pending.sourceCached, cacheRead) {
+		// A source untouched for longer than its TTL had no entry left to
+		// read: the fork paid the expiry, its prefix need not differ (#3205:
+		// 17 of 18 "fork misses" 21-30 Nov were forks of sources idle 1h3m to
+		// 133h, each reading only the shared system prompt). The ledger's
+		// watch calls these "expiry" too. Keepalive is not stopped: it does
+		// not warm an expired session anyway, and the stop's reason ("a fork
+		// missed its cache") would be false.
+		if since, ttl, expired := a.sourceCacheExpired(pending.source, now); expired {
+			a.logger().Infof("cache: fork %s first call read %d cached tokens of its source %s's cached prefix of %d: the source's cache had expired (last touched %s ago, ttl %s), not a fork miss (cache_write=%d); not counted as warming the source",
+				sessionKey, cacheRead, pending.source, pending.sourceCached, since.Round(time.Second), ttl, cacheWrite)
+			return
+		}
 		// INFO: the per-call detector (accounting/cachewatch.go) reports the miss at WARN (#2930).
 		a.logger().Infof("cache: fork %s first call read %d cached tokens, short of its source %s's cached prefix of %d (fork missed part of the source's cache; cache_write=%d); not counted as warming the source; keepalive stops for %s until its next own call",
 			sessionKey, cacheRead, pending.source, pending.sourceCached, cacheWrite, pending.source)
@@ -110,6 +122,26 @@ func (a *Agent) recordCacheEvidence(sessionKey string, cacheRead, cacheWrite int
 		a.emitCacheExpiry(k)
 		a.resumeKeepalive(k)
 	}
+}
+
+// sourceCacheExpired reports whether source's cache entry had expired at now:
+// its last_cache_touch is older than its cache TTL (#3205). Unknown (no
+// source, no touch, no known TTL) is not expired, so the caller keeps
+// treating a short read as a fork miss.
+func (a *Agent) sourceCacheExpired(source string, now time.Time) (since, ttl time.Duration, expired bool) {
+	if source == "" || a.SessionIndex == nil {
+		return 0, 0, false
+	}
+	touch, ok := a.SessionIndex.LastCacheTouch(source)
+	if !ok {
+		return 0, 0, false
+	}
+	ttl, ok = a.SessionCacheTTL(source)
+	if !ok {
+		return 0, 0, false
+	}
+	since = now.Sub(touch)
+	return since, ttl, since > ttl
 }
 
 // KeepaliveStopped reports whether keepalive is stopped for sessionKey (#3089):
