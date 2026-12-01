@@ -115,7 +115,7 @@ func newWakeSpawner(h *wakeHarness, kids int, store SpawnStore) {
 		h.delivered <- injected{sk, msg, replyTo, origin}
 	})
 	var n atomic.Int64
-	branches := func(_ context.Context, parent, _ string) (string, error) {
+	branches := func(_ context.Context, parent, _, _ string) (string, error) {
 		return fmt.Sprintf("%s/b%d", parent, 1000+n.Add(1)), nil
 	}
 	tr := NewSpawnTracker()

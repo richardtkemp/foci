@@ -742,8 +742,8 @@ func (m *DelegatedManager) getOrCreate(ctx context.Context, sessionKey string, u
 	opts.PromptSuggestions = !opts.DepthLeaf && wantsPromptSuggestions(sessionKey, isBatch)
 
 	// A batch session (RunBatch) launches with the caller's system prompt
-	// (or the agent's own, for AgentPrompt), model and workdir, at the model's
-	// default effort, with the batch's access; unattended (SkipPermissions)
+	// (or the agent's own, for AgentPrompt), model, effort (a spawn's, #3317;
+	// else the model's default) and workdir, with the batch's access; unattended (SkipPermissions)
 	// unless it is a spawn whose asks go up to its spawner (#2684,
 	// askSpawner). The per-session resolvers the
 	// batch overrides are cleared so no backend re-resolves the agent's own
@@ -758,7 +758,7 @@ func (m *DelegatedManager) getOrCreate(ctx context.Context, sessionKey string, u
 			opts.Model = spec.model
 			opts.ModelFunc = nil
 		}
-		opts.Effort = ""
+		opts.Effort = spec.effort
 		opts.EffortFunc = nil
 		opts.SkipPermissions = !m.askSpawner(sessionKey, spec)
 		if spec.spawn && opts.SkipPermissions {
@@ -2175,7 +2175,7 @@ func (m *DelegatedManager) RunBatch(ctx context.Context, req delegator.BatchRequ
 			return "", err
 		}
 	}
-	m.setBatchSpec(batchKey, batchSpec{systemPrompt: req.SystemPrompt, agentPrompt: req.AgentPrompt, model: req.Model, access: req.Access, workDir: req.WorkDir,
+	m.setBatchSpec(batchKey, batchSpec{systemPrompt: req.SystemPrompt, agentPrompt: req.AgentPrompt, model: req.Model, effort: req.Effort, access: req.Access, workDir: req.WorkDir,
 		spawn: isSpawnPurpose(req.Purpose)})
 	defer func() {
 		m.ResetSession(batchKey)
@@ -2229,6 +2229,7 @@ type batchSpec struct {
 	systemPrompt string                // replaces the agent's composed prompt ("" = backend default)
 	agentPrompt  bool                  // keep the agent's own composed prompt instead
 	model        string                // passed verbatim to the backend; "" = the agent's
+	effort       string                // launch effort, passed verbatim; "" = the model's default (#3317)
 	access       delegator.BatchAccess // what the batch session may do beyond unattended
 	workDir      string                // "" = the agent workspace
 	// spawnBranch marks a background character spawn's branch (#2643): it
@@ -2246,10 +2247,11 @@ type batchSpec struct {
 // spawn's (#2643): the agent's own composed prompt, its own tools and
 // permission rules (BatchAccessParent), its asks going up to its spawner
 // (#2684; unattended when the spawner was), on model ("" = the
-// agent's own, passed to the backend as written). It holds until the
+// agent's own, passed to the backend as written) at effort ("" = the
+// model's default, #3317). It holds until the
 // process ends; a restart that resumes the spawn sets it again.
-func (m *DelegatedManager) SetCharacterSpawnBranch(branchKey, model string) {
-	m.setBatchSpec(branchKey, batchSpec{agentPrompt: true, model: model, access: delegator.BatchAccessParent, spawnBranch: true, spawn: true})
+func (m *DelegatedManager) SetCharacterSpawnBranch(branchKey, model, effort string) {
+	m.setBatchSpec(branchKey, batchSpec{agentPrompt: true, model: model, effort: effort, access: delegator.BatchAccessParent, spawnBranch: true, spawn: true})
 }
 
 // isUnattendedSession reports whether sessionKey launches as a batch

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -492,6 +493,46 @@ func (a *Agent) BackendType() string {
 // back to the static modelinfo registry.
 func (a *Agent) ModelCaps(model string) (modelcaps.Caps, bool) {
 	return modelcaps.LookupFor(a.BackendType(), model)
+}
+
+// EffortUnsupported says why this agent's backend takes no effort level, or
+// "" when it takes one (#3317). An API agent sets effort on each request; a
+// delegated backend takes one when its Spec declares control_effort.
+func (a *Agent) EffortUnsupported() string {
+	if a.DelegatedManager == nil {
+		return ""
+	}
+	spec := a.delegatedSpec()
+	if spec.Supports(delegator.CapControlEffort) {
+		return ""
+	}
+	name := spec.DisplayName
+	if name == "" {
+		name = spec.Name
+	}
+	if reason := spec.Caps[delegator.CapControlEffort].Reason; reason != "" {
+		return name + " has no effort setting (" + reason + ")"
+	}
+	return name + " has no effort setting"
+}
+
+// BackendEffortLevels is every effort level some model in this agent's
+// backend catalogue takes, in catalogue order of the first model naming each;
+// nil on a cold catalogue (#3317).
+func (a *Agent) BackendEffortLevels() []string {
+	var out []string
+	for _, m := range a.BackendModels() {
+		caps, ok := a.ModelCaps(m)
+		if !ok {
+			continue
+		}
+		for _, level := range caps.Effort {
+			if !slices.Contains(out, level) {
+				out = append(out, level)
+			}
+		}
+	}
+	return out
 }
 
 // ModelCapabilities merges static modelinfo capabilities with this backend's

@@ -134,14 +134,14 @@ func crossAgentChatSession(ctx context.Context, sessionKey string) (string, bool
 
 // runDirectAs runs a direct (non-background) spawn of mode on host: the
 // caller's own agent, or the target of a cross-agent spawn.
-func (s *Spawner) runDirectAs(ctx context.Context, host *Spawner, mode, prompt, model string) (ToolResult, error) {
+func (s *Spawner) runDirectAs(ctx context.Context, host *Spawner, mode, prompt, model, effort string) (ToolResult, error) {
 	owner := SessionKeyFromContext(ctx)
 	if host != s {
 		ctx = crossAgentContext(ctx, host.deps.AgentID, owner)
 		owner = session.CrossAgentSpawnRoot(host.deps.AgentID)
 	}
 	if host.deps.Delegated != nil {
-		return host.runBatchOneShot(ctx, mode, prompt, model, owner)
+		return host.runBatchOneShot(ctx, mode, prompt, model, effort, owner)
 	}
-	return host.runAPIOneShot(ctx, mode, prompt, model)
+	return host.runAPIOneShot(ctx, mode, prompt, model, effort)
 }

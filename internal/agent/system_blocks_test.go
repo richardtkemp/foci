@@ -173,7 +173,7 @@ func TestIsSpawnSession(t *testing.T) {
 	m := &DelegatedManager{}
 	m.setBatchSpec("a/c1/b1", batchSpec{agentPrompt: true, spawn: isSpawnPurpose(delegator.BatchPurposeSpawnCharacter)})
 	m.setBatchSpec("a/c1/b2", batchSpec{systemPrompt: "x", spawn: isSpawnPurpose(delegator.BatchPurposeConsolidation)})
-	m.SetCharacterSpawnBranch("a/c1/b3", "")
+	m.SetCharacterSpawnBranch("a/c1/b3", "", "")
 	for key, want := range map[string]bool{"a/c1/b1": true, "a/c1/b2": false, "a/c1/b3": true, "a/c1": false} {
 		if got := m.IsSpawnSession(key); got != want {
 			t.Errorf("IsSpawnSession(%s) = %v, want %v", key, got, want)

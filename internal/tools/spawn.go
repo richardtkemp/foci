@@ -344,13 +344,17 @@ type SpawnDeps struct {
 	// on (#2643): a FRESH child session of parent (none of its conversation),
 	// which runs with the agent's own system prompt, tools and permission
 	// rules, its asks going up to the spawner (#2684), on model ("" = the
-	// character default). Nil = no
-	// background character on this agent.
-	CharacterBranch func(ctx context.Context, parent, model string) (branchKey string, err error)
+	// character default) at effort ("" = the model's default, #3317). Nil =
+	// no background character on this agent.
+	CharacterBranch func(ctx context.Context, parent, model, effort string) (branchKey string, err error)
 	// PrepareCharacterBranch makes an existing character branch run as one
 	// again (its launch settings live in memory), before a run a restart
 	// resumed. Nil = nothing to prepare.
-	PrepareCharacterBranch func(branchKey, model string)
+	PrepareCharacterBranch func(branchKey, model, effort string)
+	// EffortLevels says which effort levels model takes on this agent's
+	// backend, for the check of a spawn's effort (#3317). Nil = the agent
+	// takes no effort level: a spawn that names one is refused.
+	EffortLevels func(model string) SpawnEffortLevels
 	// Usage reads the plan allowance of this agent's backend, cached
 	// (SpawnUsageReader), for the check every spawn on it makes (#2662). Nil
 	// = the backend has no usage source: spawns run unchecked.
@@ -619,6 +623,7 @@ func spawnParams(modes []string, delegated bool) json.RawMessage {
 			"prompt": map[string]any{"type": "string", "description": "The task. Write it to carry everything the spawn needs: only a clone sees this conversation. From the shell, piped stdin (e.g. a quoted heredoc) populates it when no prompt is given."},
 			"name":   map[string]any{"type": "string", "description": spawnNameDoc},
 			"model":  map[string]any{"type": "string", "description": modelDoc},
+			"effort": map[string]any{"type": "string", "description": spawnEffortDoc},
 			"context": map[string]any{
 				"type":        "string",
 				"enum":        modes,
@@ -731,6 +736,7 @@ func (s *Spawner) SpawnTool() *Tool {
 				Prompt     string `json:"prompt"`
 				Name       string `json:"name"`
 				Model      string `json:"model"`
+				Effort     string `json:"effort"`
 				Context    string `json:"context"`
 				Background bool   `json:"background"`
 				Persistent bool   `json:"persistent"`
@@ -768,6 +774,16 @@ func (s *Spawner) SpawnTool() *Tool {
 			}
 			if p.Background && p.Context != spawnModeCharacter && p.Context != spawnModeClone {
 				return ToolResult{}, fmt.Errorf("background: only a character spawn can run in the background (a clone always does); %s returns its result directly", p.Context)
+			}
+			// The effort level (#3317), checked against the model the spawn
+			// runs on, on the backend of the agent it runs as.
+			effortOwner := SessionKeyFromContext(ctx)
+			if host != s {
+				effortOwner = session.CrossAgentSpawnRoot(host.deps.AgentID)
+			}
+			effort, effortNote, err := s.checkSpawnEffort(host, p.Context, p.Model, effortOwner, p.Effort)
+			if err != nil {
+				return ToolResult{}, err
 			}
 			// Nesting: a foreground spawn starts none (#3081); any other
 			// session is held to the spawn depth limit (#3061).
@@ -857,14 +873,14 @@ func (s *Spawner) SpawnTool() *Tool {
 			case p.Context == spawnModeClone:
 				res, err = s.startClone(ctx, name, p.Prompt, p.Persistent)
 			case background:
-				res, err = s.startBackgroundCharacter(ctx, host, name, p.Prompt, p.Model)
+				res, err = s.startBackgroundCharacter(ctx, host, name, p.Prompt, p.Model, effort)
 			default:
 				res, err = s.runDirect(ctx, host, p.Context, name, p.Prompt, p.Model, func(runCtx context.Context) (ToolResult, error) {
-					return s.runDirectAs(runCtx, host, p.Context, p.Prompt, p.Model)
+					return s.runDirectAs(runCtx, host, p.Context, p.Prompt, p.Model, effort)
 				})
 			}
-			if err == nil && note != "" {
-				res.Text += note
+			if err == nil {
+				res.Text += note + effortNote
 			}
 			return res, err
 		},
@@ -1034,7 +1050,8 @@ func inSpawnTempDir(run func(dir string) (string, error)) (ToolResult, error) {
 // runBatchOneShot runs a delegated agent's raw, character or explore spawn
 // as a batch on its own backend (DelegatedManager.RunBatch): synchronous,
 // its answer returned as the tool result. The model string goes to the
-// backend as written; empty = the agent's own. Nothing here reads a model
+// backend as written; empty = the agent's own. effort is the launch effort
+// level (#3317, checked by the caller); empty = the model's default. Nothing here reads a model
 // group or an API client.
 //
 //   - raw: AccessIsolated in a fresh temp dir (file tools confined to it, no
@@ -1055,7 +1072,7 @@ func inSpawnTempDir(run func(dir string) (string, error)) (ToolResult, error) {
 //
 // owner is the session the batch runs for: the caller's, or for a spawn as
 // this agent from another one, this agent's cross-agent root (#2662).
-func (s *Spawner) runBatchOneShot(ctx context.Context, mode, prompt, model string, owner string) (ToolResult, error) {
+func (s *Spawner) runBatchOneShot(ctx context.Context, mode, prompt, model, effort string, owner string) (ToolResult, error) {
 	runner := s.deps.Delegated.Runner()
 	if runner == nil {
 		return ToolResult{}, fmt.Errorf("spawn %s: no batch runner (delegated manager not configured)", mode)
@@ -1063,6 +1080,7 @@ func (s *Spawner) runBatchOneShot(ctx context.Context, mode, prompt, model strin
 	req := delegator.BatchRequest{
 		Prompt:          prompt,
 		Model:           model,
+		Effort:          effort,
 		OwnerSessionKey: owner,
 	}
 	caller := crossAgentCallerFrom(ctx)
@@ -1177,7 +1195,7 @@ func (s *Spawner) directModel(mode, model, owner string) string {
 // resolves to. Run as a direct spawn (runDirect), it is persisted so a
 // restart resumes it (#2979): character and explore from their saved
 // conversation; raw is reported lost, its sandbox being gone.
-func (s *Spawner) runAPIOneShot(ctx context.Context, mode, prompt, modelGroup string) (ToolResult, error) {
+func (s *Spawner) runAPIOneShot(ctx context.Context, mode, prompt, modelGroup, effort string) (ToolResult, error) {
 	deps := s.deps
 	switch mode {
 	case spawnModeRaw:
@@ -1186,6 +1204,7 @@ func (s *Spawner) runAPIOneShot(ctx context.Context, mode, prompt, modelGroup st
 			client:         client,
 			model:          model,
 			format:         format,
+			effort:         effort,
 			prompt:         prompt,
 			sessions:       deps.Sessions,
 			maxResultChars: spawnMaxResultChars,
@@ -1196,14 +1215,14 @@ func (s *Spawner) runAPIOneShot(ctx context.Context, mode, prompt, modelGroup st
 		}
 		// Its own session, as every API one-shot's (#2988); a restart
 		// still reports it lost (its sandbox is gone).
-		trackOneShot(ctx, &oneShotRecord{Mode: spawnModeRaw, Group: modelGroup}, &p)
+		trackOneShot(ctx, &oneShotRecord{Mode: spawnModeRaw, Group: modelGroup, Effort: effort}, &p)
 		return inSpawnTempDir(func(tempDir string) (string, error) {
 			p.toolDefs, p.tools = spawnIsolatedToolSet(deps.Registry, spawnRawBlacklist, deps.Store, tempDir, deps.FileMode)
 			return spawnOneShot(ctx, p)
 		})
 
 	case spawnModeCharacter, spawnModeExplore:
-		rec := &oneShotRecord{Mode: mode, Group: modelGroup}
+		rec := &oneShotRecord{Mode: mode, Group: modelGroup, Effort: effort}
 		if mode == spawnModeCharacter {
 			// Its own identity, minted as a delegated batch's key is (#2676).
 			rec.Self, _ = session.NewBatchKey(SessionKeyFromContext(ctx), deps.AgentID)
@@ -1419,6 +1438,7 @@ type oneShotParams struct {
 	client         provider.Client
 	model          string
 	format         string
+	effort         string // effort level of each request ("" = the model's default, #3317)
 	system         []provider.SystemBlock
 	prompt         string
 	toolDefs       []provider.ToolDef
@@ -1516,6 +1536,9 @@ func spawnOneShot(ctx context.Context, p oneShotParams) (answer string, runErr e
 			ProviderRouting: routing,
 			RoutingFor:      p.routingFor,
 			SessionKey:      bookKey,
+		}
+		if p.effort != "" {
+			req.Output = &provider.OutputConfig{Effort: p.effort}
 		}
 
 		start := time.Now()
@@ -1828,7 +1851,7 @@ func (s *Spawner) withSteerNotice(task string) string {
 // host runs it: s, or for a spawn as another agent (#2662) that agent's
 // Spawner, whose agent runs the turns on a fresh branch of its cross-agent
 // root. The caller (s) tracks it and gets its result.
-func (s *Spawner) startBackgroundCharacter(ctx context.Context, host *Spawner, name, prompt, model string) (ToolResult, error) {
+func (s *Spawner) startBackgroundCharacter(ctx context.Context, host *Spawner, name, prompt, model, effort string) (ToolResult, error) {
 	parent := SessionKeyFromContext(ctx)
 	// Nesting is decided by the spawn depth limit, checked by the spawn tool
 	// (#3061).
@@ -1842,13 +1865,13 @@ func (s *Spawner) startBackgroundCharacter(ctx context.Context, host *Spawner, n
 	if agent == nil {
 		return ToolResult{}, fmt.Errorf("spawn character: agent %s not available", host.deps.AgentID)
 	}
-	running := RunningSpawn{Name: name, Character: true, SpawnModel: model, Mode: spawnModeCharacter}
+	running := RunningSpawn{Name: name, Character: true, SpawnModel: model, SpawnEffort: effort, Mode: spawnModeCharacter}
 	branchParent := parent
 	if host != s {
 		running.Agent = host.deps.AgentID
 		branchParent = session.CrossAgentSpawnRoot(host.deps.AgentID)
 	}
-	branchKey, err := host.deps.CharacterBranch(ctx, branchParent, model)
+	branchKey, err := host.deps.CharacterBranch(ctx, branchParent, model, effort)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("spawn character: create branch: %w", err)
 	}
@@ -1859,8 +1882,8 @@ func (s *Spawner) startBackgroundCharacter(ctx context.Context, host *Spawner, n
 	if host.deps.SetNoCompact != nil {
 		host.deps.SetNoCompact(branchKey, true)
 	}
-	spawnLog.Infof("background character branch=%s parent=%s agent=%q model=%q prompt=%d chars",
-		branchKey, parent, running.Agent, model, len(prompt))
+	spawnLog.Infof("background character branch=%s parent=%s agent=%q model=%q effort=%q prompt=%d chars",
+		branchKey, parent, running.Agent, model, effort, len(prompt))
 	return s.launchBackground(ctx, agent, parent, running, prompt)
 }
 

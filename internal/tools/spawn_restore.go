@@ -326,7 +326,7 @@ func (s *Spawner) resumeAfterRestart(host *Spawner, agent SpawnAgent, rec spawnR
 	running := recInfo(rec)
 	if running.Character && host.deps.PrepareCharacterBranch != nil {
 		// Its launch settings were in the last process's memory (#2643).
-		host.deps.PrepareCharacterBranch(rec.BranchKey, rec.SpawnModel)
+		host.deps.PrepareCharacterBranch(rec.BranchKey, rec.SpawnModel, rec.SpawnEffort)
 	}
 	spawnCtx, cancelRun := s.runContext(base, running, false)
 	cancel := func() { cancelRun(); stop() }
@@ -363,7 +363,7 @@ func recInfo(rec spawnRecord) RunningSpawn {
 	return RunningSpawn{
 		ID: rec.ID, BranchKey: rec.BranchKey, Name: rec.Name, Description: rec.Description,
 		Model: rec.Model, Started: rec.Started,
-		Character: rec.Character, SpawnModel: rec.SpawnModel,
+		Character: rec.Character, SpawnModel: rec.SpawnModel, SpawnEffort: rec.SpawnEffort,
 		Mode: mode, Agent: rec.Agent, SpawnerUnattended: rec.SpawnerUnattended,
 		Direct: rec.OneShot != nil,
 		// A record written before depths (#3061) is a spawn all the same:

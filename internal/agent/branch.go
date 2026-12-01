@@ -296,7 +296,7 @@ func (a *Agent) ForkOrFreshBranch(ctx context.Context, parentKey string, opts se
 // spawn's prompt is its whole task. A delegated agent's branch launches as a
 // character spawn (PrepareCharacterSpawnBranch); an API agent's turns on it
 // run with its own system prompt and tools, as every API session does.
-func (a *Agent) NewCharacterSpawnBranch(parentKey, model string) (string, error) {
+func (a *Agent) NewCharacterSpawnBranch(parentKey, model, effort string) (string, error) {
 	bk, err := a.Sessions.CreateBranchWithOptions(parentKey, session.BranchOptions{
 		NoResetHook: true,
 		BranchType:  "spawn",
@@ -305,16 +305,21 @@ func (a *Agent) NewCharacterSpawnBranch(parentKey, model string) (string, error)
 	if err != nil {
 		return "", err
 	}
-	a.PrepareCharacterSpawnBranch(bk, model)
+	a.PrepareCharacterSpawnBranch(bk, model, effort)
+	if a.DelegatedManager == nil && effort != "" {
+		// An API agent's branch runs at its session effort, a persisted
+		// override, so a resumed run after a restart keeps it (#3317).
+		a.SetSessionEffort(bk, effort)
+	}
 	return bk, nil
 }
 
 // PrepareCharacterSpawnBranch sets a delegated character spawn branch's
 // launch (DelegatedManager.SetCharacterSpawnBranch); a no-op for an API
-// agent, whose branch model is a persisted session override.
-func (a *Agent) PrepareCharacterSpawnBranch(branchKey, model string) {
+// agent, whose branch model and effort are persisted session overrides.
+func (a *Agent) PrepareCharacterSpawnBranch(branchKey, model, effort string) {
 	if a.DelegatedManager != nil {
-		a.DelegatedManager.SetCharacterSpawnBranch(branchKey, model)
+		a.DelegatedManager.SetCharacterSpawnBranch(branchKey, model, effort)
 	}
 }
 

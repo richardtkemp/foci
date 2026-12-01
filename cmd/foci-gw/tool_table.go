@@ -710,7 +710,7 @@ func (d *toolDeps) getSpawner() *tools.Spawner {
 			}
 		},
 		// #2643: a background character spawn's fresh branch.
-		CharacterBranch: func(_ context.Context, parent, model string) (string, error) {
+		CharacterBranch: func(_ context.Context, parent, model, effort string) (string, error) {
 			if d.agLazy == nil {
 				return "", fmt.Errorf("agent not available")
 			}
@@ -718,7 +718,7 @@ func (d *toolDeps) getSpawner() *tools.Spawner {
 			if ag == nil {
 				return "", fmt.Errorf("agent not available")
 			}
-			bk, err := ag.NewCharacterSpawnBranch(parent, model)
+			bk, err := ag.NewCharacterSpawnBranch(parent, model, effort)
 			if err != nil {
 				return "", err
 			}
@@ -727,13 +727,33 @@ func (d *toolDeps) getSpawner() *tools.Spawner {
 			}
 			return bk, nil
 		},
-		PrepareCharacterBranch: func(bk, model string) {
+		PrepareCharacterBranch: func(bk, model, effort string) {
 			if d.agLazy == nil {
 				return
 			}
 			if ag := d.agLazy(); ag != nil {
-				ag.PrepareCharacterSpawnBranch(bk, model)
+				ag.PrepareCharacterSpawnBranch(bk, model, effort)
 			}
+		},
+		// #3317: a spawn's effort level is checked against its model.
+		EffortLevels: func(model string) tools.SpawnEffortLevels {
+			if d.agLazy == nil {
+				return tools.SpawnEffortLevels{}
+			}
+			ag := d.agLazy()
+			if ag == nil {
+				return tools.SpawnEffortLevels{}
+			}
+			if why := ag.EffortUnsupported(); why != "" {
+				return tools.SpawnEffortLevels{Unsupported: why}
+			}
+			out := tools.SpawnEffortLevels{Any: ag.BackendEffortLevels()}
+			if model != "" {
+				if caps, ok := ag.ModelCaps(model); ok {
+					out.Known, out.Levels = true, caps.Effort
+				}
+			}
+			return out
 		},
 		// #2662: every spawn checks the allowance it would spend.
 		ReservePercent: func() int { return live.Load().Tools.SpawnReservePercent },

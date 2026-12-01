@@ -56,7 +56,7 @@ func attendedSpawnLaunch(t *testing.T, parent, bk string) {
 	be.completeTurns()
 	a := newAccessTestAgent(t, be, bothBatchCaps)
 	trackSpawnBranch(t, parent, bk, false)
-	a.PrepareCharacterSpawnBranch(bk, "")
+	a.PrepareCharacterSpawnBranch(bk, "", "")
 	if a.DelegatedManager.isUnattendedSession(bk) {
 		t.Fatal("an attended spawner's character spawn counts as unattended: its asks would be denied instead of reaching the spawner")
 	}
@@ -98,7 +98,7 @@ func TestSpawnBranch_UnattendedCases(t *testing.T) {
 			be.completeTurns()
 			a := newAccessTestAgent(t, be, bothBatchCaps)
 			trackSpawnBranch(t, c.parent, c.bk, c.spawnerUnattended)
-			a.PrepareCharacterSpawnBranch(c.bk, "")
+			a.PrepareCharacterSpawnBranch(c.bk, "", "")
 			if !a.DelegatedManager.isUnattendedSession(c.bk) {
 				t.Fatal("session is not unattended")
 			}
@@ -227,7 +227,7 @@ func TestSpawnBranch_InheritsSpawnerMode(t *testing.T) {
 				return "default"
 			}
 			trackSpawnBranch(t, parent, bk, false)
-			a.PrepareCharacterSpawnBranch(bk, "")
+			a.PrepareCharacterSpawnBranch(bk, "", "")
 			if _, err := a.DelegatedManager.Get(context.Background(), bk); err != nil {
 				t.Fatalf("Get: %v", err)
 			}

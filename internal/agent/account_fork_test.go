@@ -60,7 +60,7 @@ func TestForkFollowsItsSourceFreshChildTakesThePick(t *testing.T) {
 		t.Errorf("fresh branch on %s, want the pick A", got.Key())
 	}
 
-	spawn, err := a.NewCharacterSpawnBranch(forkable, "")
+	spawn, err := a.NewCharacterSpawnBranch(forkable, "", "")
 	if err != nil {
 		t.Fatal(err)
 	}

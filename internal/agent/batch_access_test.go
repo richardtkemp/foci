@@ -201,7 +201,8 @@ func TestRunBatch_BridgeToolsFollowAccess(t *testing.T) {
 
 // TestCharacterSpawnBranch_LaunchesAsCharacter proves a background character
 // spawn's branch (#2643) launches as a direct character spawn does — the
-// agent's own composed prompt, parent access, on the requested model. A
+// agent's own composed prompt, parent access, on the requested model, at the
+// requested effort (#3317). A
 // branch no tracked spawn runs on (as here) has no spawner to ask (#2684), so
 // it runs unattended and counts as an unattended session for the turn check,
 // so codex (which reads no SkipPermissions) keeps its asks out of a chat too.
@@ -211,11 +212,13 @@ func TestCharacterSpawnBranch_LaunchesAsCharacter(t *testing.T) {
 	be.completeTurns()
 	a := newAccessTestAgent(t, be, bothBatchCaps)
 	a.DelegatedManager.StartOpts.SystemPromptFunc = func(string) string { return "AGENT PROMPT" }
+	// The agent's own session effort never reaches the branch (#3317).
+	a.DelegatedManager.StartOpts.EffortFunc = func(string) string { return "low" }
 	const bk = "helen/c1/b1700000000"
 	if a.DelegatedManager.isUnattendedSession(bk) {
 		t.Fatal("an unprepared branch counts as an unattended session")
 	}
-	a.PrepareCharacterSpawnBranch(bk, "zai/glm-4.6")
+	a.PrepareCharacterSpawnBranch(bk, "zai/glm-4.6", "high")
 	if !a.DelegatedManager.isUnattendedSession(bk) {
 		t.Fatal("an untracked character spawn branch does not count as unattended (its turns would prompt with no spawner to ask)")
 	}
@@ -227,9 +230,9 @@ func TestCharacterSpawnBranch_LaunchesAsCharacter(t *testing.T) {
 		t.Fatalf("started %d times, want 1", len(opts))
 	}
 	o := opts[0]
-	if !o.SkipPermissions || o.BatchAccess != delegator.BatchAccessParent || o.SystemPrompt != "AGENT PROMPT" || o.Model != "zai/glm-4.6" {
-		t.Errorf("launched with skip=%v access=%s prompt=%q model=%q; want skip, parent, the agent's prompt, zai/glm-4.6",
-			o.SkipPermissions, o.BatchAccess, o.SystemPrompt, o.Model)
+	if !o.SkipPermissions || o.BatchAccess != delegator.BatchAccessParent || o.SystemPrompt != "AGENT PROMPT" || o.Model != "zai/glm-4.6" || o.Effort != "high" {
+		t.Errorf("launched with skip=%v access=%s prompt=%q model=%q effort=%q; want skip, parent, the agent's prompt, zai/glm-4.6, high",
+			o.SkipPermissions, o.BatchAccess, o.SystemPrompt, o.Model, o.Effort)
 	}
 	var nilMgr *DelegatedManager
 	if nilMgr.isUnattendedSession(bk) {

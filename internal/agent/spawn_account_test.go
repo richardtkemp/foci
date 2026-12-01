@@ -105,7 +105,7 @@ func spawnAccountSetupBG(t *testing.T) (a *Agent, accA, accB *account.Account, r
 		MaxInherit: 2,
 		Tracker:    tools.NewSpawnTracker(),
 		Notifier:   tools.NewAsyncNotifier(func(string, string, string, string, *tools.AgentOrigin) {}),
-		CharacterBranch: func(_ context.Context, parent, _ string) (string, error) {
+		CharacterBranch: func(_ context.Context, parent, _, _ string) (string, error) {
 			branches++
 			if bg.beforeBranch != nil {
 				bg.beforeBranch()

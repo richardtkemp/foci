@@ -42,19 +42,22 @@ type characterBranches struct {
 	mu       sync.Mutex
 	created  []string // parent|model
 	prepared []string // branch|model
+	efforts  []string // the effort of each create, then of each prepare (#3317)
 }
 
-func (c *characterBranches) create(_ context.Context, parent, model string) (string, error) {
+func (c *characterBranches) create(_ context.Context, parent, model, effort string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.created = append(c.created, parent+"|"+model)
+	c.efforts = append(c.efforts, effort)
 	return parent + "/bchar", nil
 }
 
-func (c *characterBranches) prepare(bk, model string) {
+func (c *characterBranches) prepare(bk, model, effort string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.prepared = append(c.prepared, bk+"|"+model)
+	c.efforts = append(c.efforts, effort)
 }
 
 func newCharacterHarness(agent SpawnAgent) (*followupHarness, *characterBranches) {

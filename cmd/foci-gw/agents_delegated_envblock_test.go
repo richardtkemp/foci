@@ -206,7 +206,7 @@ func TestConfigureDelegated_SpawnSessionGetsSpawnReplyRouting(t *testing.T) {
 	}
 	fn := ag.DelegatedManager.StartOpts.SystemPromptFunc
 	const spawnKey = "test/c1/b1700000000"
-	ag.DelegatedManager.SetCharacterSpawnBranch(spawnKey, "")
+	ag.DelegatedManager.SetCharacterSpawnBranch(spawnKey, "", "")
 
 	main, spawn := fn("test/c1"), fn(spawnKey)
 	if !strings.Contains(main, mainReplyRouting) || strings.Contains(main, spawnReplyRouting) {

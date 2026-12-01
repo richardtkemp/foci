@@ -100,7 +100,7 @@ func crossAgentPickSetup(t *testing.T, rootOn string) *crossAgentPick {
 		Notifier:       notifier,
 		ReservePercent: func() int { return 20 },
 		Delegated:      delegated(x.runner),
-		CharacterBranch: func(_ context.Context, parent, _ string) (string, error) {
+		CharacterBranch: func(_ context.Context, parent, _, _ string) (string, error) {
 			branches++
 			if x.bg.beforeBranch != nil {
 				x.bg.beforeBranch()

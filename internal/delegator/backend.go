@@ -720,6 +720,11 @@ type BatchRequest struct {
 	// picks a model for a batch: a caller that wants a cheaper one passes it
 	// (the agent's backend_config batch_model, for foci's own background work).
 	Model string
+	// Effort is the effort level the batch session launches at
+	// (StartOptions.Effort), passed to the backend as written. Empty = the
+	// model's default. A spawn's caller sets it (#3317); the caller checks
+	// the level, so nothing here does.
+	Effort string
 	// Access narrows what the batch session may do. The zero value is foci's
 	// own background batch. Every batch is unattended
 	// (StartOptions.SkipPermissions) except a spawn's whose asks go up to its

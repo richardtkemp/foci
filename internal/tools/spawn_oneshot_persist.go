@@ -47,7 +47,10 @@ import (
 type oneShotRecord struct {
 	Mode  string `json:"mode"`
 	Group string `json:"group,omitempty"`
-	Self  string `json:"self,omitempty"`
+	// Effort is the effort level its requests ask for ("" = the model's
+	// default, #3317), so a resumed run keeps it.
+	Effort string `json:"effort,omitempty"`
+	Self   string `json:"self,omitempty"`
 	// Conversation is the session key of the JSONL file its conversation is
 	// appended to (#2984), and the session its model calls are booked on
 	// (#2988); made before its first model call. "" only when that failed
@@ -256,6 +259,7 @@ func (s *Spawner) apiOneShotRun(ctx context.Context, rec *oneShotRecord, prompt 
 		client:         client,
 		model:          model,
 		format:         format,
+		effort:         rec.Effort,
 		prompt:         prompt,
 		sessions:       deps.Sessions,
 		fallbackFn:     deps.FallbackFunc,

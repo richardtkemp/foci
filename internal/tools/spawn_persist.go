@@ -48,6 +48,8 @@ type spawnRecord struct {
 	// Character and SpawnModel: see RunningSpawn (#2643).
 	Character  bool   `json:"character,omitempty"`
 	SpawnModel string `json:"spawn_model,omitempty"`
+	// SpawnEffort: see RunningSpawn (#3317).
+	SpawnEffort string `json:"spawn_effort,omitempty"`
 	// Agent: see RunningSpawn (#2662).
 	Agent string `json:"agent,omitempty"`
 	// SpawnerUnattended: see RunningSpawn (#2684).
@@ -183,7 +185,7 @@ func (s *trackedSpawn) record(parent string, live bool) *spawnRecord {
 		Name: s.info.Name, Description: s.info.Description, Model: s.info.Model, Prompt: s.prompt,
 		Started: s.info.Started, Pending: slices.Clone(s.pending),
 		Resumes: s.resumes, Running: s.running, Result: s.result,
-		Character: s.info.Character, SpawnModel: s.info.SpawnModel,
+		Character: s.info.Character, SpawnModel: s.info.SpawnModel, SpawnEffort: s.info.SpawnEffort,
 		Agent: s.info.Agent, SpawnerUnattended: s.info.SpawnerUnattended, Depth: s.info.Depth,
 		Kept: keptRecords(s.kept), OneShot: s.oneShot,
 		Wake: slices.Clone(s.wake), Stopped: s.stopped, StoppedBy: stoppedBy,

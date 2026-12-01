@@ -32,7 +32,7 @@ func TestSpawnName_Required(t *testing.T) {
 	s := newDelegatedSpawner(runner, allBatchCaps)
 	s.deps.Tracker = NewSpawnTracker()
 	branched := false
-	s.deps.CharacterBranch = func(context.Context, string, string) (string, error) {
+	s.deps.CharacterBranch = func(context.Context, string, string, string) (string, error) {
 		branched = true
 		return "test/c1/b1", nil
 	}

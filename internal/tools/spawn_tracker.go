@@ -41,6 +41,10 @@ type RunningSpawn struct {
 	// SpawnModel is the model the caller asked for ("" = the default), kept
 	// so a restart can prepare a character branch on it again.
 	SpawnModel string
+	// SpawnEffort is the effort level the caller asked for ("" = the model's
+	// default, #3317), kept so a restart prepares a character branch at it
+	// again.
+	SpawnEffort string
 	// Direct marks a spawn that returns its result straight to the tool call
 	// (raw, explore, character without background): tracked only while that
 	// call waits, so spawn_status lists it and spawn_stop or /stop can end it
