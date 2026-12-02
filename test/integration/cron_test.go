@@ -965,9 +965,18 @@ func TestL2_Cron_ReflectionForksMidTurnPastCap(t *testing.T) {
 	// Second turn: hold the session in flight for 9s (under cc-stub's 10s
 	// Bash cap), past the 2s cap. Bash sleep is the canonical hold pattern
 	// (see TestL2_Cron_WakeReminderWaitsForActiveTurn).
+	//
+	// The script is bound to the hold message (match). The bootstrap's
+	// activity can already make the session due during the sleep above, so
+	// a turn-boundary reflection may run in place first (cc-stub has no
+	// transcript to fork). Unbound, that reflection turn took this script
+	// and held for 9s itself, and the hold message then ran unscripted and
+	// ended at once, so no turn was ever held past the cap (#3329).
+	holdText := "hold the turn open"
 	hangBash := fmt.Sprintf(`echo %s; sleep 9`, hangMarker)
 	hangBody, err := json.Marshal(map[string]any{
-		"text": "holding",
+		"match": holdText,
+		"text":  "holding",
 		"tool_uses": []map[string]any{
 			{"name": "Bash", "input": map[string]any{"command": hangBash}},
 		},
@@ -977,7 +986,6 @@ func TestL2_Cron_ReflectionForksMidTurnPastCap(t *testing.T) {
 	}
 	h.WriteCCStubScript(t, "alpha", hangBody)
 
-	holdText := "hold the turn open"
 	h.TelegramStub().PushUpdate(token, gotgbot.Update{
 		Message: &gotgbot.Message{
 			Chat: gotgbot.Chat{Id: testUserID, Type: "private"},
