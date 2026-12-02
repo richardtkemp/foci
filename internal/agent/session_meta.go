@@ -574,8 +574,11 @@ func (a *Agent) LearnContextLimit(ctx context.Context, sessionKey string) {
 }
 
 // SessionContextLimit returns the context window size for the session's model.
-// Checks backend-reported context limit first (from get_context_usage),
-// then ModelMetaFn (config-defined), falls back to modelinfo registry.
+// Checks the backend-reported context limit first (from get_context_usage,
+// in memory), then the window a backend last reported for the session's
+// account and model (stored in the session index, so it survives a restart:
+// #3333 Q10), then ModelMetaFn (config-defined), then the backend's model
+// catalogue, and falls back to the modelinfo registry.
 func (a *Agent) SessionContextLimit(sessionKey string) int {
 	sm := a.getSessionMeta(sessionKey)
 	a.metaMu.Lock()
@@ -583,6 +586,9 @@ func (a *Agent) SessionContextLimit(sessionKey string) int {
 	a.metaMu.Unlock()
 	if override > 0 {
 		return override
+	}
+	if stored := a.storedContextWindow(sessionKey); stored > 0 {
+		return stored
 	}
 	model := a.SessionModel(sessionKey)
 	if a.ModelMetaFn != nil {
@@ -785,6 +791,11 @@ func (a *Agent) refreshContextFromBackend(ctx context.Context, sessionKey string
 		return
 	}
 
+	// The model the session asked for, read before the report overwrites it
+	// below: after a restart SessionModel is this name again (the resolved
+	// one is not persisted), so the stored window is keyed by it too.
+	requested := a.SessionModel(sessionKey)
+
 	sm := a.getSessionMeta(sessionKey)
 	a.metaMu.Lock()
 	if wnd.MaxTokens > 0 {
@@ -798,6 +809,65 @@ func (a *Agent) refreshContextFromBackend(ctx context.Context, sessionKey string
 
 	a.logger().Infof("session=%s context_window: %d tokens, model=%s",
 		sessionKey, wnd.MaxTokens, wnd.Model)
+	a.saveReportedContextWindow(sessionKey, wnd.MaxTokens, wnd.Model, requested)
+}
+
+// saveReportedContextWindow persists the context window the backend
+// reported for sessionKey, keyed by the session's account and each model
+// name the session may be looked up by after a restart (#3333 Q10): the
+// reported model and the requested one (SessionModel before the report).
+// A no-op without a session index, an account, or a window.
+func (a *Agent) saveReportedContextWindow(sessionKey string, tokens int, models ...string) {
+	if a.SessionIndex == nil || tokens <= 0 {
+		return
+	}
+	acct := a.AccountFor(sessionKey).Key()
+	if acct == "" {
+		return
+	}
+	now := time.Now()
+	seen := map[string]bool{}
+	for _, m := range models {
+		if m == "" || seen[m] {
+			continue
+		}
+		seen[m] = true
+		if err := a.SessionIndex.SaveReportedContextWindow(acct, m, tokens, now); err != nil {
+			a.logger().Warnf("session=%s save reported context window: %v", sessionKey, err)
+		}
+	}
+}
+
+// storedContextWindow is the context window a backend last reported for a
+// session on sessionKey's account running its model (#3333 Q10), or 0 when
+// none is stored. It is what SessionContextLimit uses after a restart,
+// before the backend reports again.
+func (a *Agent) storedContextWindow(sessionKey string) int {
+	if a.SessionIndex == nil {
+		return 0
+	}
+	// The session's stored account only: AccountFor would pick and bind an
+	// account for a session that has none yet, and this read sits under
+	// SessionContextLimit, which display paths call before a first turn.
+	acct, err := a.SessionIndex.GetSessionMetadata(sessionKey, session.MetaKeyAccount)
+	if err != nil || acct == "" {
+		return 0
+	}
+	models := []string{a.ReportedSessionModel(sessionKey), a.SessionModel(sessionKey)}
+	for i, m := range models {
+		if m == "" || (i > 0 && m == models[0]) {
+			continue
+		}
+		n, err := a.SessionIndex.ReportedContextWindow(acct, m)
+		if err != nil {
+			a.logger().Warnf("session=%s read reported context window: %v", sessionKey, err)
+			return 0
+		}
+		if n > 0 {
+			return n
+		}
+	}
+	return 0
 }
 
 // SessionFormat returns the effective wire format for the session: the format

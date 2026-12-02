@@ -1,0 +1,136 @@
+package agent
+
+import (
+	"context"
+	"testing"
+
+	"foci/internal/account"
+	"foci/internal/delegator"
+	"foci/internal/modelinfo"
+	"foci/internal/session"
+)
+
+// windowMock is a live backend that reports a context window, as ccstream
+// (get_context_usage), codex (config/read) and opencode (providers) do.
+type windowMock struct {
+	*mockBackendDM
+	wnd delegator.ContextWindow
+}
+
+func (m *windowMock) GetContextWindow(context.Context) (*delegator.ContextWindow, error) {
+	w := m.wnd
+	return &w, nil
+}
+
+const (
+	rcwCatalogue = 1_050_000 // the model catalogue's window (a stand-in for model_caps)
+	rcwModel     = "model-m" // the model the sessions ask for
+	rcwReported  = "prov/model-m"
+)
+
+// newWindowAgent is one foci process's Agent over idx: accounts acct-a and
+// acct-b, sessions on rcwModel, whose live backends report wnd. A new call
+// over the same idx is a restart.
+func newWindowAgent(t *testing.T, idx *session.SessionIndex, wnd delegator.ContextWindow) *Agent {
+	t.Helper()
+	mgr, _ := newTestManager(t, idx)
+	mgr.NewBackend = func() (delegator.Delegator, error) {
+		return &windowMock{mockBackendDM: &mockBackendDM{running: true}, wnd: wnd}, nil
+	}
+	mk := func(key string) *account.Account {
+		return account.New(account.Options{Backend: "codex", Spec: delegator.AccountSpec{Key: key}})
+	}
+	mgr.Accounts = account.NewPool(idx, mk("acct-a"), mk("acct-b"))
+	return &Agent{
+		AgentID:          "test-agent",
+		Model:            rcwModel,
+		SessionIndex:     idx,
+		DelegatedManager: mgr,
+		ModelMetaFn: func(string) modelinfo.ModelMeta {
+			return modelinfo.ModelMeta{ContextWindow: rcwCatalogue}
+		},
+	}
+}
+
+// report has sk's live backend report its window (the path a turn's end and
+// the usage hold take: LearnContextLimit -> refreshContextFromBackend).
+func report(t *testing.T, a *Agent, sk string) {
+	t.Helper()
+	if _, err := a.DelegatedManager.Get(context.Background(), sk); err != nil {
+		t.Fatalf("Get %s: %v", sk, err)
+	}
+	a.LearnContextLimit(context.Background(), sk)
+}
+
+// TestReportedContextWindow_SurvivesRestartPerAccount (#3333 Q10): the window
+// a backend reported for a session on account A running model M is stored,
+// and after a restart (a fresh Agent, no live backend) a session on A + M
+// gets it, not the catalogue. A session on account B with the same model
+// does not. A newer report overwrites the stored one.
+func TestReportedContextWindow_SurvivesRestartPerAccount(t *testing.T) {
+	t.Parallel()
+	idx := newTestSessionIndex(t)
+	const skA, skA2, skB = "test-agent/a1", "test-agent/a2", "test-agent/b1"
+	for sk, acct := range map[string]string{skA: "acct-a", skA2: "acct-a", skB: "acct-b"} {
+		if err := idx.SetSessionMetadata(sk, session.MetaKeyAccount, acct); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	before := newWindowAgent(t, idx, delegator.ContextWindow{MaxTokens: 475_000, Model: rcwReported})
+	if got := before.SessionContextLimit(skA); got != rcwCatalogue {
+		t.Fatalf("before any report: limit %d, want the catalogue %d", got, rcwCatalogue)
+	}
+	report(t, before, skA)
+	if got := before.SessionContextLimit(skA); got != 475_000 {
+		t.Fatalf("live: limit %d, want the reported 475000", got)
+	}
+
+	// Restart: a fresh Agent; no backend has reported in this process.
+	after := newWindowAgent(t, idx, delegator.ContextWindow{MaxTokens: 500_000, Model: rcwReported})
+	if after.SessionContextLimitKnown(skA) {
+		t.Fatal("the fresh Agent already holds a reported limit in memory: not a restart")
+	}
+	if got := after.SessionContextLimit(skA); got != 475_000 {
+		t.Errorf("after restart, A+M session: limit %d, want the stored 475000 (catalogue is %d)", got, rcwCatalogue)
+	}
+	if got := after.SessionContextLimit(skA2); got != 475_000 {
+		t.Errorf("after restart, another A+M session: limit %d, want the stored 475000", got)
+	}
+	if got := after.SessionContextLimit(skB); got != rcwCatalogue {
+		t.Errorf("after restart, B+M session: limit %d, want the catalogue %d (A's window must not apply to B)", got, rcwCatalogue)
+	}
+
+	// A newer report overwrites the stored value.
+	report(t, after, skA2)
+	again := newWindowAgent(t, idx, delegator.ContextWindow{})
+	if got := again.SessionContextLimit(skA); got != 500_000 {
+		t.Errorf("after a newer report and a restart: limit %d, want 500000", got)
+	}
+	if got := again.SessionContextLimit(skB); got != rcwCatalogue {
+		t.Errorf("B+M after A's newer report: limit %d, want the catalogue %d", got, rcwCatalogue)
+	}
+}
+
+// TestReportedContextWindow_KeyedByRequestedAndReportedModel: the backend
+// reports a resolved model name ("prov/model-m") that foci does not persist
+// as the session's model, so after a restart SessionModel is the requested
+// name again. The window is stored under both.
+func TestReportedContextWindow_KeyedByRequestedAndReportedModel(t *testing.T) {
+	t.Parallel()
+	idx := newTestSessionIndex(t)
+	const sk = "test-agent/a1"
+	if err := idx.SetSessionMetadata(sk, session.MetaKeyAccount, "acct-a"); err != nil {
+		t.Fatal(err)
+	}
+	report(t, newWindowAgent(t, idx, delegator.ContextWindow{MaxTokens: 475_000, Model: rcwReported}), sk)
+	for _, m := range []string{rcwModel, rcwReported} {
+		n, err := idx.ReportedContextWindow("acct-a", m)
+		if err != nil || n != 475_000 {
+			t.Errorf("stored window for acct-a/%s = %d, %v; want 475000", m, n, err)
+		}
+	}
+	if n, _ := idx.ReportedContextWindow("acct-b", rcwModel); n != 0 {
+		t.Errorf("stored window for acct-b/%s = %d, want none", rcwModel, n)
+	}
+}

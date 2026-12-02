@@ -235,6 +235,17 @@ func NewSessionIndex(dbPath string) (*SessionIndex, error) {
 			fetched_at     TEXT NOT NULL,
 			PRIMARY KEY (backend, model)
 		)`,
+		// The context window a backend REPORTED for a session on one account
+		// running one model (#3333 Q10), so a restart uses it before the
+		// backend reports again. Keyed per account + model, not per backend:
+		// the window varies per account-model combination (Dick 2026-12-02).
+		`CREATE TABLE IF NOT EXISTS reported_context_window (
+			account        TEXT NOT NULL,
+			model          TEXT NOT NULL,
+			context_window INTEGER NOT NULL,
+			reported_at    TEXT NOT NULL,
+			PRIMARY KEY (account, model)
+		)`,
 	)
 	if err != nil {
 		return nil, err
