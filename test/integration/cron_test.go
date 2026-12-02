@@ -1213,21 +1213,34 @@ func TestL2_Cron_ConsolidationSkippedWhileReflectionRunning(t *testing.T) {
 	}
 	reflectionTS, _ := time.Parse(time.RFC3339Nano, reflEntry.Timestamp)
 
-	// Let the ~8s hang finish and the first post-hang consolidation tick land.
-	time.Sleep(12 * time.Second)
-	entries := readRecorderEntries(t, h.RecorderPath())
-
+	// Wait for the first invocation after the reflection prompt: the ~8s
+	// hang must finish first. Polled, not a fixed sleep (#3328): when the
+	// second ping's turn is still running at the 5s cap (slow -race runs),
+	// the reflection is dispatched mid-turn, falls back in place (cc-stub has
+	// no transcript to fork) and stamps the time it was dispatched. The end
+	// of that turn then counts as unreflected activity already past the cap,
+	// so a second reflection fires on the first tick after the hang ends and
+	// holds consolidation off for one more short turn. That is the scheduler
+	// working as designed at a 5s cap; a fixed 12s read came before the late
+	// consolidation could run.
 	var consolidationTS time.Time
-	for _, e := range entries {
-		if e.Kind != "invocation" || !strings.Contains(e.Workdir, "workspaces/alpha") {
-			continue
+	deadline := time.Now().Add(40 * time.Second)
+	for consolidationTS.IsZero() && time.Now().Before(deadline) {
+		for _, e := range readRecorderEntries(t, h.RecorderPath()) {
+			if e.Kind != "invocation" || !strings.Contains(e.Workdir, "workspaces/alpha") {
+				continue
+			}
+			ts, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
+			// Skip startup invocations (nudge-rule batch run, etc.) by
+			// requiring the invocation to land AFTER the reflection prompt
+			// was injected.
+			if ts.After(reflectionTS) {
+				consolidationTS = ts
+				break
+			}
 		}
-		ts, _ := time.Parse(time.RFC3339Nano, e.Timestamp)
-		// Skip startup invocations (nudge-rule batch run, etc.) by requiring
-		// the invocation to land AFTER the reflection prompt was injected.
-		if ts.After(reflectionTS) {
-			consolidationTS = ts
-			break
+		if consolidationTS.IsZero() {
+			time.Sleep(200 * time.Millisecond)
 		}
 	}
 	if consolidationTS.IsZero() {
