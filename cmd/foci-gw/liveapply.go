@@ -356,6 +356,7 @@ var (
 		"jit_memory.judge_max_tokens", "agent.jit_memory.judge_max_tokens",
 		"jit_memory.judge_provider", "agent.jit_memory.judge_provider",
 		"jit_memory.judge_allow_fallbacks", "agent.jit_memory.judge_allow_fallbacks",
+		"jit_memory.recent_dated_days", "agent.jit_memory.recent_dated_days", // #3335
 	}
 
 	liveApplyWarningAddrs = []string{

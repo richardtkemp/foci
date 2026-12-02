@@ -29,6 +29,14 @@
 //     none);
 //  6. format the relevant sections, within Settings.InjectMaxChars.
 //
+// An agent with a wiki source (Deps.WikiSources, #3335) searches a narrower
+// scope: the wiki whole, the dated memory files (YYYY-MM-DD*.md) of the
+// last Settings.RecentDatedDays days, and conversation history; its other
+// memory files offer no candidates (foci_memory_search still searches them).
+// A wiki note is labelled with its page path, heading and frontmatter
+// updated: date, its footnotes stripped; the judge is told wiki notes are
+// current facts, and the injection tells the agent to fix a wrong one.
+//
 // Every run is logged to the Store, for the evaluation Dick asked for. A
 // failing step is not retried: it is logged once as a warning and the run
 // injects nothing.
@@ -39,6 +47,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -46,6 +55,7 @@ import (
 	"unicode/utf8"
 
 	"foci/internal/log"
+	"foci/internal/memory"
 	"foci/internal/memsearch"
 )
 
@@ -86,6 +96,9 @@ type Settings struct {
 	JudgeMaxTokens       int
 	JudgeProvider        string // "" = pin_summary_provider
 	JudgeNoFallbacks     bool   // pin the call to JudgeProvider
+	// RecentDatedDays is how many days of dated memory files (today
+	// counted) an agent with a wiki offers to the judge (#3335); < 1 = 1.
+	RecentDatedDays int
 }
 
 // CallReport describes one model call.
@@ -129,6 +142,11 @@ type Deps struct {
 	// Store returns the run log and dedupe store; nil (or a nil func) =
 	// runs are not recorded and the dedupe set lives in memory only.
 	Store func() *Store
+	// WikiSources names the agent's wiki sources as its search index names
+	// them (#3335); nil or empty = no wiki: every source is searched.
+	WikiSources func() []string
+	// Now is the clock (nil = time.Now), for the dated-file window.
+	Now func() time.Time
 }
 
 // Msg is one chat message, for context.
@@ -273,7 +291,11 @@ type Hit struct {
 	Verdict string `json:"verdict"`
 	// Detail says why a dropped hit was dropped (the window, the matches).
 	Detail string `json:"detail,omitempty"`
-	text   string
+	// Wiki marks a hit from a wiki source (#3335); Updated is its page's
+	// frontmatter updated: date ("" = none).
+	Wiki    bool   `json:"wiki,omitempty"`
+	Updated string `json:"updated,omitempty"`
+	text    string
 }
 
 // Run runs one message. It is safe to call from many goroutines. ctx bounds
@@ -350,8 +372,9 @@ func (e *Engine) Run(ctx context.Context, req Request) Outcome {
 	}
 
 	// Search, merge, filter, dedupe.
+	wiki := e.wikiSources()
 	searchStart := time.Now()
-	hits, err := e.collect(req.SessionKey, queries, s)
+	hits, err := e.collect(req.SessionKey, queries, s, wiki)
 	rec.SearchMS = time.Since(searchStart).Milliseconds()
 	rec.Hits = hits
 	if err != nil {
@@ -370,7 +393,7 @@ func (e *Engine) Run(ctx context.Context, req Request) Outcome {
 	e.markSeen(req.SessionKey, cands)
 
 	// Judge.
-	answer, rep, err := e.deps.Model(ctx, judgeCall(s, judgePrompt(prompt, cands)))
+	answer, rep, err := e.deps.Model(ctx, judgeCall(s, judgePrompt(prompt, cands), len(wiki) > 0))
 	rec.addCall("judge", rep, err)
 	if err != nil {
 		jitLog.Warnf("session=%s judge model failed (no retry): %v", req.SessionKey, err)
@@ -412,12 +435,78 @@ func (e *Engine) Run(ctx context.Context, req Request) Outcome {
 }
 
 // label names a hit for the judge and the injection: its path, or for a
-// conversation row session#row (a memory_search query reads more of it).
+// conversation row session#row (a memory_search query reads more of it). A
+// wiki page's path is relative to the vault, prefixed "wiki: " (#3335).
 func (h *Hit) label() string {
 	if h.RowID > 0 {
 		return fmt.Sprintf("%s#%d", h.Path, h.RowID)
 	}
+	if h.Wiki {
+		return "wiki: " + h.Path
+	}
 	return h.Path
+}
+
+// heading is the hit's section for the judge and the injection; a wiki
+// note's carries its page's updated: date.
+func (h *Hit) heading() string {
+	if h.Wiki && h.Updated != "" {
+		return fmt.Sprintf("%s (updated %s)", h.Section, h.Updated)
+	}
+	return h.Section
+}
+
+// wikiSources returns the agent's wiki source names (nil = none).
+func (e *Engine) wikiSources() map[string]bool {
+	if e.deps.WikiSources == nil {
+		return nil
+	}
+	names := e.deps.WikiSources()
+	if len(names) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(names))
+	for _, n := range names {
+		out[n] = true
+	}
+	return out
+}
+
+func (e *Engine) now() time.Time {
+	if e.deps.Now != nil {
+		return e.deps.Now()
+	}
+	return time.Now()
+}
+
+// scope is the search scope of an agent with a wiki (#3335 requirement 1):
+// the wiki sources whole, conversation rows, and in every other source the
+// files whose name starts with one of the last days dates (YYYY-MM-DD,
+// local time, today first). Nil without a wiki.
+func (e *Engine) scope(wiki map[string]bool, days int) *memory.SearchScope {
+	if len(wiki) == 0 {
+		return nil
+	}
+	sc := &memory.SearchScope{}
+	for n := range wiki {
+		sc.Whole = append(sc.Whole, n)
+	}
+	sort.Strings(sc.Whole)
+	sc.PathPrefixes = DatedPrefixes(e.now(), days)
+	return sc
+}
+
+// DatedPrefixes is the dated-file name prefixes (YYYY-MM-DD) of the days
+// days ending at now, today first, in now's location; days < 1 = 1.
+func DatedPrefixes(now time.Time, days int) []string {
+	if days < 1 {
+		days = 1
+	}
+	out := make([]string, 0, days)
+	for i := 0; i < days; i++ {
+		out = append(out, now.AddDate(0, 0, -i).Format("2006-01-02"))
+	}
+	return out
 }
 
 // rawQueryMaxRunes caps the raw-message query: a long agent reply searched
@@ -432,7 +521,8 @@ const conversationContextLines = 5
 // merged hits, each with its verdict set when it is not a candidate (seen,
 // excluded, unreadable, or dropped by the shared search's own-material and
 // non-delivered rules, which are logged when they ranked within top_n).
-func (e *Engine) collect(sk string, queries []string, s Settings) ([]Hit, error) {
+func (e *Engine) collect(sk string, queries []string, s Settings, wiki map[string]bool) ([]Hit, error) {
+	scope := e.scope(wiki, s.RecentDatedDays)
 	excluded := map[string]bool{}
 	if e.deps.SystemPromptFiles != nil {
 		for _, p := range e.deps.SystemPromptFiles() {
@@ -454,7 +544,7 @@ func (e *Engine) collect(sk string, queries []string, s Settings) ([]Hit, error)
 	ok := 0
 	for qi, q := range queries {
 		out, err := e.deps.Search(memsearch.Request{Query: q, Sort: "relevance", SessionKey: sk, DropNonDelivered: true,
-			Sections: true, SectionMaxChars: s.SectionMaxChars, ContextLines: conversationContextLines})
+			Sections: true, SectionMaxChars: s.SectionMaxChars, ContextLines: conversationContextLines, Scope: scope})
 		if err != nil {
 			lastErr = err
 			continue
@@ -472,6 +562,7 @@ func (e *Engine) collect(sk string, queries []string, s Settings) ([]Hit, error)
 				continue
 			}
 			h := baseHit(d.Hit, qi)
+			h.Wiki = wiki[d.Source]
 			h.Verdict, h.Detail = d.Reason, d.Detail
 			add(h)
 		}
@@ -481,6 +572,7 @@ func (e *Engine) collect(sk string, queries []string, s Settings) ([]Hit, error)
 			}
 			h := baseHit(r, qi)
 			h.Rank = rank + 1
+			h.Wiki = wiki[r.Source]
 			switch {
 			case r.Source == memsearch.ConversationSource:
 				h.Section = conversationLabel(r)
@@ -494,6 +586,10 @@ func (e *Engine) collect(sk string, queries []string, s Settings) ([]Hit, error)
 			default:
 				h.Section, h.text = r.Section.Heading, r.Section.Text
 				h.Key = r.Path + "#" + r.Section.Heading
+				if h.Wiki {
+					h.text = memory.StripFootnotes(h.text)
+					h.Updated = FrontmatterUpdated(r.Abs)
+				}
 			}
 			add(h)
 		}
@@ -633,6 +729,12 @@ const judgeSystemPrompt = "You decide which memory notes to show an AI assistant
 	"Most messages need no notes. " +
 	"Reply with the numbers of the useful notes, most useful first, comma-separated (for example: 2, 5), or the word none. Nothing else."
 
+// judgeWikiClause is added to the judge's prompt for an agent with a wiki
+// (#3335 requirement 6).
+const judgeWikiClause = " A note labelled \"wiki:\" is a section of the household wiki: current facts, with the date its page was last updated. " +
+	"A note from a dated file (its name starts with a date) or a conversation excerpt is a record of events at that time. " +
+	"When a wiki note and a dated note cover the same subject, prefer the wiki note, unless the dated note is newer than the wiki page's updated date."
+
 // MaxInjectedNotes is the most notes one injection carries (Dick
 // 2026-11-30 Q6, #3304).
 const MaxInjectedNotes = 2
@@ -640,13 +742,17 @@ const MaxInjectedNotes = 2
 // judgeDefaultMaxTokens is the judge's answer cap when Settings sets none.
 const judgeDefaultMaxTokens = 40
 
-// judgeCall is the judge's model call under s.
-func judgeCall(s Settings, user string) ModelCall {
+// judgeCall is the judge's model call under s; wiki adds the wiki clause.
+func judgeCall(s Settings, user string, wiki bool) ModelCall {
 	maxTokens := s.JudgeMaxTokens
 	if maxTokens <= 0 {
 		maxTokens = judgeDefaultMaxTokens
 	}
-	return ModelCall{What: "jit memory judge", Model: s.JudgeModel, System: judgeSystemPrompt, User: user,
+	system := judgeSystemPrompt
+	if wiki {
+		system += judgeWikiClause
+	}
+	return ModelCall{What: "jit memory judge", Model: s.JudgeModel, System: system, User: user,
 		MaxTokens: maxTokens, Reasoning: s.JudgeReasoningEffort, Provider: s.JudgeProvider, NoFallbacks: s.JudgeNoFallbacks}
 }
 
@@ -677,7 +783,7 @@ func judgePrompt(msg string, cands []*Hit) string {
 	b.WriteString(msg)
 	b.WriteString("\nMemory notes:\n")
 	for i, c := range cands {
-		fmt.Fprintf(&b, "\n[%d] %s — %s\n%s\n", i+1, c.label(), c.Section, c.text)
+		fmt.Fprintf(&b, "\n[%d] %s — %s\n%s\n", i+1, c.label(), c.heading(), c.text)
 	}
 	return b.String()
 }
@@ -754,16 +860,28 @@ func ParseVerdict(answer string, n int) ([]int, bool) {
 const InjectionHeader = "[foci JIT memory: notes from your memory files and past conversations that a fast model judged relevant to this message. " +
 	"Auto-injected for your consideration; no response necessary.]"
 
+// WikiFixLine follows the header when an injection holds a wiki note (#3335
+// requirement 5; Dick 2026-12-02: "I lean towards immediate correction").
+const WikiFixLine = "A wiki fact you find wrong: fix it now (household-wiki skill)."
+
 // FormatInjection renders the relevant sections within maxChars (runes; 0 =
 // no cap). Sections are kept whole in judge order until the next would not
-// fit; the first one is cut to fit when it alone is too long.
+// fit; the first one is cut to fit when it alone is too long. With a wiki
+// note among them, WikiFixLine follows the header.
 func FormatInjection(hits []*Hit, maxChars int) string {
+	header := InjectionHeader
+	for _, h := range hits {
+		if h.Wiki {
+			header += "\n" + WikiFixLine
+			break
+		}
+	}
 	var b strings.Builder
-	b.WriteString(InjectionHeader)
-	used := utf8.RuneCountInString(InjectionHeader)
+	b.WriteString(header)
+	used := utf8.RuneCountInString(header)
 	n := 0
 	for _, h := range hits {
-		block := fmt.Sprintf("\n\n--- %s § %s\n%s", h.label(), h.Section, h.text)
+		block := fmt.Sprintf("\n\n--- %s § %s\n%s", h.label(), h.heading(), h.text)
 		size := utf8.RuneCountInString(block)
 		if maxChars > 0 && used+size > maxChars {
 			if n > 0 {

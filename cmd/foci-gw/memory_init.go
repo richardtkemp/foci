@@ -43,6 +43,7 @@ func buildAgentMemorySources(globalSources map[string]memory.SourceConfig, agent
 		combined[config.AgentMemorySourcePrefix+src.Name] = memory.SourceConfig{
 			Dir:    src.Dir,
 			Weight: src.Weight + AgentMemoryBoost,
+			Kind:   src.Kind,
 		}
 	}
 
@@ -505,7 +506,7 @@ func initMemorySystem(cfg *config.Config) *memorySystem {
 
 	// Build global source map from [memory] config
 	for _, src := range cfg.Memory.Sources {
-		m.globalSources[src.Name] = memory.SourceConfig{Dir: src.Dir, Weight: src.Weight}
+		m.globalSources[src.Name] = memory.SourceConfig{Dir: src.Dir, Weight: src.Weight, Kind: src.Kind}
 	}
 
 	m.perAgent = hasAgentMemoryOverrides(cfg.Agents)

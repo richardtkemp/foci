@@ -1232,6 +1232,26 @@ type MemorySource struct {
 	Name   string  `toml:"name"`   // unique identifier (e.g., "canonical", "code", "docs")
 	Dir    string  `toml:"dir"`    // directory path to index
 	Weight float64 `toml:"weight"` // weight multiplier: 0.0-1.0 (1.0 = highest priority)
+	// Kind is "" (memory notes) or "wiki" (#3335): a wiki holds current
+	// facts; its pages get no recency boost, and an agent with one has JIT
+	// memory offer the wiki, its recent dated files and conversation
+	// history only.
+	Kind string `toml:"kind"`
+}
+
+// MemorySourceKindWiki is MemorySource.Kind for a wiki of current facts.
+const MemorySourceKindWiki = "wiki"
+
+// ReplacesDefaultMemorySource reports whether an agent's listed memory
+// sources replace its default one (its workspace memory/ dir, named after
+// the agent id): any source does, except a wiki, which is additive (#3335).
+func ReplacesDefaultMemorySource(sources []MemorySource) bool {
+	for _, s := range sources {
+		if s.Kind != MemorySourceKindWiki {
+			return true
+		}
+	}
+	return false
 }
 
 // MemoryConfig holds memory system settings. Used both at global ([memory])
@@ -1500,6 +1520,9 @@ type JITMemoryConfig struct {
 	JudgeMaxTokens       *int    `toml:"judge_max_tokens"   default:"40"   hot:"turn" min:"1" desc:"The judge's answer cap in tokens, reasoning included (default 40; a reasoning judge needs far more, e.g. 2000)"`
 	JudgeProvider        *string `toml:"judge_provider"                     hot:"turn" desc:"OpenRouter provider(s) the judge call is sent to, comma-separated, or any to let OpenRouter choose (default: platforms.app.pin_summary_provider). Sent only when the endpoint is OpenRouter"`
 	JudgeAllowFallbacks  *bool   `toml:"judge_allow_fallbacks" default:"true" hot:"turn" desc:"Let OpenRouter send the judge call to other providers when judge_provider's fail (default true; false pins the call to them)"`
+	// #3335: an agent with a wiki source offers JIT the wiki, the dated
+	// memory files of this many days, and conversation history.
+	RecentDatedDays *int `toml:"recent_dated_days" default:"2" hot:"turn" min:"1" desc:"For an agent with a wiki memory source (kind = \"wiki\"): how many days of dated memory files (YYYY-MM-DD*.md, today counted) JIT memory searches besides the wiki and conversation history; its older dated files and other memory files are left out of JIT (memory_search still searches them). Default 2: today and yesterday"`
 }
 
 type ToolsConfig struct {

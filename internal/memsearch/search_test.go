@@ -323,3 +323,32 @@ func TestSearch_OverfetchCutsToLimit(t *testing.T) {
 		t.Fatalf("kept %d, want the limit 2", len(out.Hits))
 	}
 }
+
+// #3335: the Searcher reads a wiki source's sections with footnotes
+// stripped, another source's as they are.
+func TestSearch_WikiSourceSectionsStripFootnotes(t *testing.T) {
+	dir := t.TempDir()
+	writeNote(t, dir, "w.md", wikiSection())
+	be := wikiBackend{{Path: "w.md", Source: "agent/wiki", Snippet: "The >NUC< has two bulk disks."}, {Path: "w.md", Source: "agent/notes", Snippet: "The >NUC< has two bulk disks."}}
+	s := &Searcher{
+		Backends:    map[string]memory.Searcher{"x": be},
+		SourceDirs:  func() map[string]string { return map[string]string{"agent/wiki": dir, "agent/notes": dir} },
+		WikiSources: func() map[string]bool { return map[string]bool{"agent/wiki": true} },
+	}
+	out, err := s.Search(Request{Query: "nuc", Sections: true, SectionMaxChars: 200})
+	if err != nil || len(out.Hits) != 2 {
+		t.Fatalf("Search = %+v, %v", out, err)
+	}
+	if strings.Contains(out.Hits[0].Section.Text, "[^") {
+		t.Fatalf("wiki hit section keeps footnotes: %q", out.Hits[0].Section.Text)
+	}
+	if !strings.Contains(out.Hits[1].Section.Text, "[^") {
+		t.Fatalf("notes hit section lost footnotes: %q", out.Hits[1].Section.Text)
+	}
+}
+
+type wikiBackend []memory.Result
+
+func (b wikiBackend) Search(_, _ string, _ *memory.SearchOptions) ([]memory.Result, error) {
+	return append([]memory.Result(nil), b...), nil
+}

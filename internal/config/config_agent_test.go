@@ -492,3 +492,57 @@ id = "plain"
 		t.Errorf("plain EffectiveMaxSystemPromptTotal = %d, want 80000 (inherit global)", got)
 	}
 }
+
+// #3335: a wiki source is additive. An agent listing only a wiki keeps its
+// default source; one listing a non-wiki source too does not get it.
+func TestAgentMemorySourcesWikiIsAdditive(t *testing.T) {
+	cfg, err := loadTOML(t, `
+[[agents]]
+id = "clutch"
+workspace = "/home/foci/clutch"
+
+[[agents.memory.sources]]
+name = "wiki"
+dir = "/home/foci/wiki"
+weight = 1.0
+kind = "wiki"
+
+[[agents]]
+id = "scout"
+workspace = "/home/foci/scout"
+
+[[agents.memory.sources]]
+name = "custom"
+dir = "/custom/memory"
+weight = 0.5
+
+[[agents.memory.sources]]
+name = "wiki"
+dir = "/home/foci/wiki"
+weight = 1.0
+kind = "wiki"
+`)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	names := func(ss []MemorySource) string {
+		var out []string
+		for _, s := range ss {
+			out = append(out, s.Name+":"+s.Dir+":"+s.Kind)
+		}
+		return strings.Join(out, ",")
+	}
+	if got, want := names(cfg.Agents[0].Memory.Sources), "clutch:/home/foci/clutch/memory:,wiki:/home/foci/wiki:wiki"; got != want {
+		t.Errorf("clutch sources = %s, want %s", got, want)
+	}
+	if got, want := names(cfg.Agents[1].Memory.Sources), "custom:/custom/memory:,wiki:/home/foci/wiki:wiki"; got != want {
+		t.Errorf("scout sources = %s, want %s", got, want)
+	}
+}
+
+func TestMemorySourceKindValidated(t *testing.T) {
+	_, err := loadTOML(t, "[[agents]]\nid = \"a\"\n\n[[agents.memory.sources]]\nname = \"w\"\ndir = \"/w\"\nweight = 1.0\nkind = \"wikki\"\n")
+	if err == nil || !strings.Contains(err.Error(), "kind") {
+		t.Fatalf("Load with kind wikki: err = %v, want a kind error", err)
+	}
+}

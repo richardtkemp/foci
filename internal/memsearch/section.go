@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"foci/internal/memory"
 )
 
 // Section is the part of a memory file around a search hit.
@@ -27,6 +29,17 @@ var highlighted = regexp.MustCompile(`>([^<>]+)<`)
 // no cap) is cut to a window around the hit. The search CLI's snippet is
 // ~110 characters; the judge needs the section (#3175 evidence).
 func ReadSection(path, snippet string, maxChars int) (Section, error) {
+	return readSection(path, snippet, maxChars, false)
+}
+
+// ReadWikiSection is ReadSection for a wiki page (#3335): footnotes are
+// stripped before the hit is located and the window cut, as they are
+// before indexing (memory.StripFootnotes).
+func ReadWikiSection(path, snippet string, maxChars int) (Section, error) {
+	return readSection(path, snippet, maxChars, true)
+}
+
+func readSection(path, snippet string, maxChars int, wiki bool) (Section, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return Section{}, err
@@ -37,6 +50,9 @@ func ReadSection(path, snippet string, maxChars int) (Section, error) {
 		return Section{}, err
 	}
 	content := string(data)
+	if wiki {
+		content = memory.StripFootnotes(content)
+	}
 	if strings.TrimSpace(content) == "" {
 		return Section{}, fmt.Errorf("%s is empty", path)
 	}

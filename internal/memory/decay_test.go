@@ -38,7 +38,7 @@ func TestRerankByRecency(t *testing.T) {
 		{Path: "c.md", Rank: 0.3, Time: now},                // weak, fresh
 		{Path: "MEMORY.md", Rank: 1.0, Time: now},           // evergreen, fresh
 	}
-	got := rerankByRecency(results, now, 10, 1.0, []string{"MEMORY.md", "research-*"}, 0, true)
+	got := rerankByRecency(results, now, 10, 1.0, []string{"MEMORY.md", "research-*"}, nil, 0, true)
 
 	// Boosted: a=2.0*1.125=2.25, b=1.2*2=2.4, c=0.3*2=0.6, MEMORY.md exempt=1.0.
 	// Order: b (2.4) > a (2.25) > MEMORY.md (1.0) > c (0.6).
@@ -74,7 +74,7 @@ func TestRerankByRecency_Truncates(t *testing.T) {
 		{Path: "b.md", Rank: 2.0, Time: now},
 		{Path: "c.md", Rank: 1.0, Time: now},
 	}
-	got := rerankByRecency(results, now, 10, 1.0, nil, 2, true)
+	got := rerankByRecency(results, now, 10, 1.0, nil, nil, 2, true)
 	if len(got) != 2 {
 		t.Fatalf("limit=2 returned %d results", len(got))
 	}
@@ -92,7 +92,7 @@ func TestRerankByRecency_NegativeRankFTS5(t *testing.T) {
 		{Path: "c.md", Rank: -1.0, Time: now},                // weak (-1), fresh
 	}
 	// a: -5*1.125 = -5.625; b: -3*2 = -6.0; c: -1*2 = -2.0. Ascending: b,a,c.
-	got := rerankByRecency(results, now, 10, 1.0, nil, 0, false)
+	got := rerankByRecency(results, now, 10, 1.0, nil, nil, 0, false)
 	want := []string{"b.md", "a.md", "c.md"}
 	for i, w := range want {
 		if got[i].Path != w {

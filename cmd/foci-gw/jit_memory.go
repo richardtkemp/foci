@@ -51,18 +51,40 @@ func jitSourceDirs(cfg *config.Config, acfg config.AgentConfig) map[string]strin
 	return dirs
 }
 
+// jitWikiSources names the agent's wiki sources (kind "wiki", #3335) as its
+// index names them, by the rule buildAgentMemorySources names them.
+func jitWikiSources(cfg *config.Config, acfg config.AgentConfig) []string {
+	var out []string
+	for _, src := range cfg.Memory.Sources {
+		if src.Kind == config.MemorySourceKindWiki {
+			out = append(out, src.Name)
+		}
+	}
+	for _, src := range acfg.Memory.Sources {
+		if src.Kind == config.MemorySourceKindWiki {
+			out = append(out, config.AgentMemorySourcePrefix+src.Name)
+		}
+	}
+	return out
+}
+
 // newMemSearcher is the agent's shared memory search (#3185): the one
 // memory_search and JIT memory both call, with the own-material rules. Its
 // window is [jit_memory] dedupe_compactions, read live.
 func newMemSearcher(p setupParams) *memsearch.Searcher {
 	rc := p.resolvedLive
 	dirs := jitSourceDirs(p.cfg, p.acfg)
+	wiki := map[string]bool{}
+	for _, n := range jitWikiSources(p.cfg, p.acfg) {
+		wiki[n] = true
+	}
 	return &memsearch.Searcher{
 		Backends:       p.memBackends,
 		DefaultBackend: func() string { return rc.Load().MemorySearch.SearchBackend },
 		Conv:           p.convReader,
 		Own:            p.ownIndex,
 		SourceDirs:     func() map[string]string { return dirs },
+		WikiSources:    func() map[string]bool { return wiki },
 		Window:         func() int { return rc.Load().JITMemory.DedupeCompactions },
 	}
 }
@@ -118,6 +140,7 @@ func wireJITMemory(ag *agent.Agent, p setupParams) {
 			p.ownIndex.NoteToolIO(acfg.ID, ag.DelegatedManager.Spec.Name, level, reason)
 		}
 	}
+	wiki := jitWikiSources(cfg, acfg) // sources are fixed at boot, as the index is
 	ag.JIT = jitmemory.New(jitmemory.Deps{
 		AgentID: acfg.ID,
 		Search:  newMemSearcher(p).Search,
@@ -131,8 +154,9 @@ func wireJITMemory(ag *agent.Agent, p setupParams) {
 			}
 			return out
 		},
-		Model: jitFastModel(acfg.ID),
-		Store: jitStoreFor(cfg),
+		Model:       jitFastModel(acfg.ID),
+		Store:       jitStoreFor(cfg),
+		WikiSources: func() []string { return wiki },
 	})
 	// A result goes to the agent as a message within the agent (#3114): it
 	// steers into a running turn, else runs as a work turn that delivers to

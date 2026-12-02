@@ -421,6 +421,7 @@ Multiple memory sources with weighted relevance.
 | `name` | string | required | Unique identifier (e.g. `"canonical"`, `"code"`, `"docs"`). |
 | `dir` | string | required | Directory path to index. |
 | `weight` | float | `1.0` | Weight multiplier for search ranking (0.0–1.0). Higher = more relevant. |
+| `kind` | string | `""` | `""` (memory notes) or `"wiki"`: current facts, additive (an agent's wiki entry does not replace its default source), `_meta/` and the root `index.md` not indexed, footnotes stripped, never recency-boosted; an agent with a wiki source has JIT memory search only the wiki, its dated files of the last `[jit_memory] recent_dated_days` days and conversation history ([MEMORY.md](MEMORY.md#wiki-sources-3335)). |
 
 Example:
 ```toml

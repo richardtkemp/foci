@@ -76,3 +76,38 @@ func TestReadSection_CapsLongSectionAroundHit(t *testing.T) {
 		t.Fatalf("section %d runes, cap 300", n)
 	}
 }
+
+// wikiSection is a wiki page whose one section carries long footnotes.
+func wikiSection() string {
+	var b strings.Builder
+	b.WriteString("---\nupdated: 2026-12-01\n---\n\n## NUC disks\n\n- The NUC has two bulk disks.[^1]\n- /media/neo is an IronWolf.[^2]\n")
+	for i := 1; i <= 2; i++ {
+		b.WriteString("[^" + string(rune('0'+i)) + "]: clutch:memory/2026-11-0" + string(rune('0'+i)) + ".md § " + strings.Repeat("a long source description ", 20) + "\n")
+	}
+	return b.String()
+}
+
+// #3335: a wiki section is read with its footnotes stripped before the
+// window is cut, so they cannot take the window; a plain read keeps them.
+func TestReadWikiSection_FootnotesDoNotEatWindow(t *testing.T) {
+	p := writeNote(t, t.TempDir(), "w.md", wikiSection())
+	sec, err := ReadWikiSection(p, "The >NUC< has two bulk disks.", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(sec.Text, "[^") || strings.Contains(sec.Text, "source description") {
+		t.Fatalf("wiki section keeps footnotes: %q", sec.Text)
+	}
+	for _, want := range []string{"two bulk disks.", "/media/neo is an IronWolf."} {
+		if !strings.Contains(sec.Text, want) {
+			t.Fatalf("wiki section lost %q: %q", want, sec.Text)
+		}
+	}
+	plain, err := ReadSection(p, "The >NUC< has two bulk disks.", 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(plain.Text, "[^") {
+		t.Fatalf("plain read stripped footnotes: %q", plain.Text)
+	}
+}

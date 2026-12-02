@@ -279,14 +279,18 @@ func (b *BleveIndex) Reindex() error {
 			if len(data) == 0 {
 				return nil
 			}
+			relPath, _ := filepath.Rel(sourceCfg.Dir, path)
+			content, ok := indexedContent(sourceCfg, relPath, string(data))
+			if !ok {
+				return nil // a wiki's non-content file (#3335): pruned if indexed before
+			}
 			srcFiles++
 			srcBytes += int64(len(data))
 
-			relPath, _ := filepath.Rel(sourceCfg.Dir, path)
 			docID := sourceName + ":" + relPath
 			current[docID] = true
 			doc := map[string]interface{}{
-				"content": html.UnescapeString(string(data)),
+				"content": html.UnescapeString(content),
 				"path":    relPath,
 				"source":  sourceName,
 				"mtime":   float64(info.ModTime().Unix()),
@@ -942,6 +946,23 @@ func (b *BleveIndex) Search(queryStr string, sortOrder string, opts *SearchOptio
 			mustClauses = append(mustClauses, dateQuery)
 		}
 
+		if sc := opts.Scope; sc != nil {
+			conv := query.NewTermQuery("conversation")
+			conv.SetField("source")
+			in := []query.Query{conv}
+			for _, name := range sc.Whole {
+				tq := query.NewTermQuery(name)
+				tq.SetField("source")
+				in = append(in, tq)
+			}
+			for _, p := range sc.PathPrefixes {
+				pq := query.NewPrefixQuery(p)
+				pq.SetField("path")
+				in = append(in, pq)
+			}
+			mustClauses = append(mustClauses, query.NewDisjunctionQuery(in))
+		}
+
 		if len(mustClauses) > 0 || len(mustNotClauses) > 0 {
 			bq := bleve.NewBooleanQuery()
 			bq.AddMust(mainQuery)
@@ -1027,7 +1048,7 @@ func (b *BleveIndex) Search(queryStr string, sortOrder string, opts *SearchOptio
 		if b.temporalDecay {
 			hl, boost = b.decayHalfLifeDays, b.decayBoost
 		}
-		results = rerankByRecency(results, time.Now(), hl, boost, b.evergreenPatterns, limit, true /* bleve rank: higher is better */)
+		results = rerankByRecency(results, time.Now(), hl, boost, b.evergreenPatterns, unboostedSources(b.sources), limit, true /* bleve rank: higher is better */)
 		// Mild phrase boost (#2327), after the cut: the returned set is
 		// exactly the unboosted one; only the order within it can change.
 		b.applyPhraseBoost(queryStr, results)

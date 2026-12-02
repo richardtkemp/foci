@@ -341,13 +341,15 @@ func decodeConfig(data []byte, path string, knownBackends []string) (*Config, er
 		}
 		// Memory sources: prepend global sources, then agent-specific (or default).
 		// Per docstring, agent sources are "combined with global [memory] sources."
+		// A wiki source is additive (#3335): only a non-wiki source replaces
+		// the default one.
 		agentSources := cfg.Agents[i].Memory.Sources
-		if len(agentSources) == 0 {
-			agentSources = []MemorySource{{
+		if !ReplacesDefaultMemorySource(agentSources) {
+			agentSources = append([]MemorySource{{
 				Name:   cfg.Agents[i].ID,
 				Dir:    filepath.Join(cfg.Agents[i].Workspace, "memory"),
 				Weight: 1.0,
-			}}
+			}}, agentSources...)
 		}
 		if len(cfg.Memory.Sources) > 0 {
 			combined := make([]MemorySource, 0, len(cfg.Memory.Sources)+len(agentSources))

@@ -20,7 +20,7 @@ func TestObjectFields(t *testing.T) {
 	}{
 		{"message_transforms", []string{"find", "replace"}},
 		{"blocked_paths", []string{"path", "rebuke"}},
-		{"memory.sources", []string{"name", "dir", "weight"}},
+		{"memory.sources", []string{"name", "dir", "weight", "kind"}},
 	} {
 		spec, ok := byName[want.section]
 		if !ok {

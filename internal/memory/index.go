@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"foci/internal/sqlite"
 
@@ -34,6 +35,26 @@ type Result struct {
 type SourceConfig struct {
 	Dir    string
 	Weight float64
+	// Kind is the source's kind: "" (memory notes) or SourceKindWiki. A
+	// wiki source gets no recency boost (#3335 requirement 7).
+	Kind string
+}
+
+// SourceKindWiki marks a source as a wiki of current facts (#3335): its
+// pages get no recency boost, and JIT memory treats it as its main source.
+const SourceKindWiki = "wiki"
+
+// unboostedSources is the set of source names whose hits get no recency
+// boost: the wiki sources (a nightly fold edits a handful of pages, so
+// mtime says nothing about relevance, #3335).
+func unboostedSources(sources map[string]SourceConfig) map[string]bool {
+	out := map[string]bool{}
+	for name, cfg := range sources {
+		if cfg.Kind == SourceKindWiki {
+			out[name] = true
+		}
+	}
+	return out
 }
 
 // Index manages an FTS5 full-text search index over memory files
@@ -187,9 +208,13 @@ func (idx *Index) Reindex() error {
 			}
 
 			relPath, _ := filepath.Rel(sourceCfg.Dir, path)
+			content, ok := indexedContent(sourceCfg, relPath, string(data))
+			if !ok {
+				return nil // a wiki's non-content file (#3335)
+			}
 			_, err = idx.db.Exec(
 				"INSERT INTO memory_fts (content, path, source) VALUES (?, ?, ?)",
-				string(data), relPath, sourceName,
+				content, relPath, sourceName,
 			)
 			if err != nil {
 				return err
@@ -413,6 +438,18 @@ func (idx *Index) Search(query string, sort string, opts *SearchOptions) ([]Resu
 			extraFilter += " AND m.mtime < ?"
 			args = append(args, float64(opts.DateTo.Unix()))
 		}
+		if sc := opts.Scope; sc != nil {
+			clauses := []string{"f.source = 'conversation'"}
+			for _, name := range sc.Whole {
+				clauses = append(clauses, "f.source = ?")
+				args = append(args, name)
+			}
+			for _, p := range sc.PathPrefixes {
+				clauses = append(clauses, "substr(f.path, 1, ?) = ?")
+				args = append(args, utf8.RuneCountInString(p), p)
+			}
+			extraFilter += " AND (" + strings.Join(clauses, " OR ") + ")"
+		}
 	}
 
 	var sqlStr string
@@ -481,7 +518,7 @@ func (idx *Index) Search(query string, sort string, opts *SearchOptions) ([]Resu
 		if idx.temporalDecay {
 			hl, boost = idx.decayHalfLifeDays, idx.decayBoost
 		}
-		results = rerankByRecency(results, time.Now(), hl, boost, idx.evergreenPatterns, limit, false)
+		results = rerankByRecency(results, time.Now(), hl, boost, idx.evergreenPatterns, unboostedSources(idx.sources), limit, false)
 	}
 	return results, nil
 }

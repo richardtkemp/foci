@@ -567,6 +567,16 @@ func (cfg *Config) Validate(knownBackends []string) error {
 		if err := validateRange(src.Weight, 0.0, 1.0, fmt.Sprintf("[memory] sources[%d] (%s) weight", i, src.Name)); err != nil {
 			return err
 		}
+		if err := validateMemorySourceKind(src.Kind, fmt.Sprintf("[memory] sources[%d] (%s) kind", i, src.Name)); err != nil {
+			return err
+		}
+	}
+	for _, a := range cfg.Agents {
+		for i, src := range a.Memory.Sources {
+			if err := validateMemorySourceKind(src.Kind, fmt.Sprintf("[agents.%s.memory] sources[%d] (%s) kind", a.ID, i, src.Name)); err != nil {
+				return err
+			}
+		}
 	}
 	if b := DerefStr(cfg.Memory.SearchBackend); b != "fts5" && b != "bleve" {
 		return fmt.Errorf("[memory] search_backend: unknown backend %q (must be \"fts5\" or \"bleve\")", b)
@@ -1229,4 +1239,14 @@ func (cfg *Config) ClaudeAISkills(agentID string) (on, ok bool) {
 		}
 	}
 	return false, false
+}
+
+// validateMemorySourceKind checks a memory source's kind (#3335): "" or
+// "wiki".
+func validateMemorySourceKind(kind, label string) error {
+	switch kind {
+	case "", MemorySourceKindWiki:
+		return nil
+	}
+	return fmt.Errorf("%s = %q: must be empty or %q", label, kind, MemorySourceKindWiki)
 }

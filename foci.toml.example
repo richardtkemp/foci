@@ -336,11 +336,18 @@ system_files = [
 # find = "pattern"
 # replace = "replacement"
 
-# Per-agent memory sources:
+# Per-agent memory sources (listing any replaces the default source, the
+# workspace's memory/ dir named after the agent, except a kind = "wiki"
+# source, which is additive):
 # [[agents.memory.sources]]
 # name = "docs"
 # dir = "memory/docs"
 # weight = 0.8
+# kind = ""                               # "" = memory notes; "wiki" = current facts (#3335): additive,
+#                                         # _meta/ and root index.md not indexed, footnotes stripped, never
+#                                         # recency-boosted, and JIT memory then searches the wiki, the
+#                                         # recent dated files (jit_memory.recent_dated_days) and
+#                                         # conversation history only
 
 # Per-agent background task scheduling:
 # [agents.background]
@@ -367,6 +374,7 @@ system_files = [
 # Per-agent JIT memory override (#3175):
 # [agents.jit_memory]
 # enabled = true
+# recent_dated_days = 2
 
 # Per-agent reflection pass (memory + skill formation):
 # [agents.reflection]
@@ -614,6 +622,7 @@ allowed_users = ["YOUR_TELEGRAM_USER_ID"]
 # name = "shared"
 # dir = "/home/foci/shared/memory"
 # weight = 0.5
+# kind = ""                               # or "wiki" (see agents.memory.sources)
 
 # ─── Database ─────────────────────────────────────────────────────────
 # ─── Debug ─────────────────────────────────────────────────────────────
@@ -791,6 +800,10 @@ bind = "127.0.0.1"
 # judge_max_tokens = 40                  # answer cap, reasoning included
 # judge_provider = ""                    # default pin_summary_provider; "any" = OpenRouter picks
 # judge_allow_fallbacks = true           # false pins the call to judge_provider
+# An agent with a wiki memory source (kind = "wiki", #3335) searches only the
+# wiki, its dated memory files (YYYY-MM-DD*.md) of the last N days and
+# conversation history; memory_search still searches every source.
+# recent_dated_days = 2                  # today and yesterday
 
 # ─── Resources ────────────────────────────────────────────────────────
 # [resources]

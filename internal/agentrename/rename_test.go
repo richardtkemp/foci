@@ -748,3 +748,25 @@ func TestRenameKeepsConfigInode(t *testing.T) {
 		t.Fatalf("rename replaced foci.toml (inode %d -> %d); it must edit in place", before, got)
 	}
 }
+
+// #3335: a wiki source is additive, so an agent whose block lists only a
+// wiki still uses its default memory source (rename/delete rewrite its
+// agent/<id> rows); a non-wiki source replaces it.
+func TestUsesDefaultMemorySource_WikiIsAdditive(t *testing.T) {
+	cases := map[string]bool{
+		"": true,
+		"[[agents.memory.sources]]\nname = \"wiki\"\ndir = \"/w\"\nkind = \"wiki\"\n":                                                          true,
+		"[[agents.memory.sources]]\nname = \"wiki\"\ndir = \"/w\"\nkind = \"wiki\"\n\n[[agents.memory.sources]]\nname = \"c\"\ndir = \"/c\"\n": false,
+		"[[agents.memory.sources]]\nname = \"c\"\ndir = \"/c\"\n":                                                                              false,
+	}
+	for block, want := range cases {
+		p := filepath.Join(t.TempDir(), "foci.toml")
+		if err := os.WriteFile(p, []byte("[[agents]]\nid = \"bob\"\n\n"+block), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := usesDefaultMemorySource(p, "bob")
+		if err != nil || got != want {
+			t.Errorf("block %q: usesDefaultMemorySource = %v, %v; want %v", block, got, err, want)
+		}
+	}
+}

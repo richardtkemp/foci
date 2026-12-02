@@ -18,6 +18,17 @@ type SearchOptions struct {
 	// over-fetches with it when it filters hits after the search, so the
 	// filtered list still fills the normal limit (#3185).
 	Limit int
+	// Scope, when set, keeps only the hits it names (#3335, JIT memory with
+	// a wiki): conversation rows, every file of the Whole sources, and the
+	// files of any other source whose path (relative to its source dir)
+	// starts with one of PathPrefixes. Nil = every source.
+	Scope *SearchScope
+}
+
+// SearchScope limits a search to some sources and files (SearchOptions.Scope).
+type SearchScope struct {
+	Whole        []string // source names searched whole
+	PathPrefixes []string // path prefixes searched in every source
 }
 
 // Searcher is the interface that memory search backends implement.

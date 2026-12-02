@@ -542,6 +542,7 @@ var objectFieldSpecs = []ObjectFieldSpec{
 		{Key: "name", Type: FieldString, Description: "Unique identifier (e.g. canonical, code, docs)"},
 		{Key: "dir", Type: FieldString, Description: "Directory path to index"},
 		{Key: "weight", Type: FieldFloat, Description: "Weight multiplier 0.0-1.0 (1.0 = highest priority)"},
+		{Key: "kind", Type: FieldString, Description: "Empty for memory notes, or wiki: current facts, never recency-boosted; JIT memory then searches the wiki, recent dated files and conversation history only"},
 	}},
 	{Section: "tts", Description: "Text-to-speech voices. A speech request tries them by priority, highest first; equal priorities keep list order", Live: true, Fields: []ObjectSubField{
 		{Key: "id", Type: FieldString, Description: "Voice id, used by per-agent voice.tts and voice.tts_order"},

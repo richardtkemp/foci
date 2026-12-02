@@ -280,14 +280,15 @@ func resolvePaths(cfg *config.Config, o Options) (paths, error) {
 }
 
 // usesDefaultMemorySource reports whether the agent's block in the config
-// file names no memory sources, so its memory source is the default one,
-// named after the agent id.
+// file names no memory sources that replace the default (a wiki source is
+// additive, #3335), so its memory source is the default one, named after
+// the agent id.
 func usesDefaultMemorySource(configPath, id string) (bool, error) {
 	var raw struct {
 		Agents []struct {
 			ID     string `toml:"id"`
 			Memory struct {
-				Sources []map[string]any `toml:"sources"`
+				Sources []config.MemorySource `toml:"sources"`
 			} `toml:"memory"`
 		} `toml:"agents"`
 	}
@@ -296,7 +297,7 @@ func usesDefaultMemorySource(configPath, id string) (bool, error) {
 	}
 	for _, a := range raw.Agents {
 		if a.ID == id {
-			return len(a.Memory.Sources) == 0, nil
+			return !config.ReplacesDefaultMemorySource(a.Memory.Sources), nil
 		}
 	}
 	return false, nil

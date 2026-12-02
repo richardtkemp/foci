@@ -549,7 +549,14 @@ type ResolvedJITMemory struct {
 	JudgeMaxTokens       int
 	JudgeProvider        string
 	JudgeAllowFallbacks  bool
+	// RecentDatedDays: with a wiki source, the days of dated files JIT
+	// searches (#3335).
+	RecentDatedDays int
 }
+
+// DefaultJITRecentDatedDays is [jit_memory] recent_dated_days' default:
+// today and yesterday (Dick 2026-12-02 Q20, "Wiki + recent dated").
+const DefaultJITRecentDatedDays = 2
 
 // DefaultJITJudgeMaxTokens is [jit_memory] judge_max_tokens' default: the
 // answer cap the judge call had before the key existed.
@@ -581,6 +588,7 @@ func resolveJITMemory(m JITMemoryConfig) ResolvedJITMemory {
 		JudgeMaxTokens:       positiveOr(m.JudgeMaxTokens, DefaultJITJudgeMaxTokens),
 		JudgeProvider:        strings.TrimSpace(DerefStr(m.JudgeProvider)),
 		JudgeAllowFallbacks:  m.JudgeAllowFallbacks == nil || *m.JudgeAllowFallbacks,
+		RecentDatedDays:      positiveOr(m.RecentDatedDays, DefaultJITRecentDatedDays),
 	}
 }
 

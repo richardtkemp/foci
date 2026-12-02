@@ -64,6 +64,10 @@ type Searcher struct {
 	// SourceDirs maps a memory source name to its directory, to read the
 	// file behind a hit; nil = files are not read (no own-note check).
 	SourceDirs func() map[string]string
+	// WikiSources names the wiki sources (kind "wiki", #3335) as the index
+	// names them: their sections are read with footnotes stripped
+	// (ReadWikiSection); nil = none.
+	WikiSources func() map[string]bool
 	// Window is N, the number of compactions the own-material window spans
 	// ([jit_memory] dedupe_compactions), read per search; nil = 0.
 	Window func() int
@@ -88,6 +92,9 @@ type Request struct {
 	// ContextLines reads that many conversation messages around each
 	// conversation hit into Hit.Context (0 = none).
 	ContextLines int
+	// Scope limits the search to some sources and files (JIT memory with a
+	// wiki, #3335); nil = every source (the tool always passes nil).
+	Scope *memory.SearchScope
 }
 
 // Hit is one kept search result.
@@ -157,7 +164,7 @@ func (s *Searcher) Search(req Request) (Outcome, error) {
 		w = s.Own.Window(req.SessionKey, n)
 	}
 
-	opts := &memory.SearchOptions{DateFrom: req.DateFrom, DateTo: req.DateTo}
+	opts := &memory.SearchOptions{DateFrom: req.DateFrom, DateTo: req.DateTo, Scope: req.Scope}
 	filtering := w.Active() || req.DropNonDelivered
 	if s.Own == nil && req.SessionKey != "" {
 		// No index: the asking session's own rows are excluded whole, in the
@@ -187,6 +194,10 @@ func (s *Searcher) Search(req Request) (Outcome, error) {
 	dirs := map[string]string{}
 	if s.SourceDirs != nil {
 		dirs = s.SourceDirs()
+	}
+	var wikiSrc map[string]bool
+	if s.WikiSources != nil {
+		wikiSrc = s.WikiSources()
 	}
 	out := Outcome{Window: w}
 	for i, r := range results {
@@ -223,7 +234,11 @@ func (s *Searcher) Search(req Request) (Outcome, error) {
 				if !req.Sections || max <= 0 {
 					max = probeSectionChars
 				}
-				if sec, err := ReadSection(h.Abs, r.Snippet, max); err == nil {
+				read := ReadSection
+				if wikiSrc[r.Source] {
+					read = ReadWikiSection
+				}
+				if sec, err := read(h.Abs, r.Snippet, max); err == nil {
 					h.Section = &sec
 				}
 			}

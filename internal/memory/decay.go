@@ -50,7 +50,8 @@ func isEvergreen(path string, patterns []string) bool {
 
 // rerankByRecency applies the recency boost to a relevance-ranked result set and
 // returns the top `limit` by boosted rank. Results with a zero timestamp or an
-// evergreen path are left unboosted. `now` is injected for testability. A
+// evergreen path, or from a source in unboosted (a wiki, #3335), are left
+// unboosted. `now` is injected for testability. A
 // non-positive limit means "no truncation".
 //
 // The boost multiplies Rank by a factor >= 1 in BOTH backends — this works for
@@ -58,10 +59,10 @@ func isEvergreen(path string, patterns []string) bool {
 // grows a recent item's score), FTS5 rank is negative-more-negative-is-better
 // (multiplying makes a recent item more negative). higherIsBetter selects the
 // sort direction accordingly (bleve: true/descending; FTS5: false/ascending).
-func rerankByRecency(results []Result, now time.Time, halfLifeDays, boost float64, evergreen []string, limit int, higherIsBetter bool) []Result {
+func rerankByRecency(results []Result, now time.Time, halfLifeDays, boost float64, evergreen []string, unboosted map[string]bool, limit int, higherIsBetter bool) []Result {
 	for i := range results {
 		r := &results[i]
-		if r.Time.IsZero() || isEvergreen(r.Path, evergreen) {
+		if r.Time.IsZero() || unboosted[r.Source] || isEvergreen(r.Path, evergreen) {
 			continue
 		}
 		ageDays := now.Sub(r.Time).Hours() / 24

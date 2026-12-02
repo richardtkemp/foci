@@ -51,6 +51,28 @@ weight = 1.0
 | `name` | string | required | Unique source identifier (e.g., `"canonical"`, `"docs"`). |
 | `dir` | string | required | Directory path to index. All `.md` files are indexed recursively. |
 | `weight` | float | `1.0` | Relevance weight (0.0–1.0). Higher values rank results from this source higher. |
+| `kind` | string | `""` | `""` for memory notes, or `"wiki"` for a wiki of current facts (see below). |
+
+Listing a `[[agents.memory.sources]]` entry replaces the agent's default source (its workspace `memory/` dir, named after the agent id), except a `kind = "wiki"` entry, which is additive: an agent that lists only a wiki keeps its default source.
+
+### Wiki sources (#3335)
+
+A source with `kind = "wiki"` holds current facts (the household wiki: one page per subject, `updated:` in its frontmatter, sources as footnotes). It changes these things:
+
+- **Additive.** It does not replace the agent's default memory source (above).
+- **Only content is indexed.** The wiki's `_meta/` tree (its own process files: format rules, fold logs, prompts) and its root `index.md` (a map of the pages) are not indexed. Footnote markers (`[^n]`) and definition lines (`[^n]: source`) are stripped before indexing and before a hit's section is read, so a footnote can neither match a query nor take up the section window. This holds for `memory_search` too.
+- **No recency boost.** A wiki page's hits are never recency-boosted (`temporal_decay`): a nightly fold edits a handful of pages, so a page's mtime says nothing about its relevance.
+- **JIT memory narrows to the wiki.** For an agent with a wiki source, JIT memory offers the judge only wiki sections, the dated memory files (`YYYY-MM-DD*.md` at the top of a source) of the last `[jit_memory] recent_dated_days` days (default 2: today and yesterday, local time), and conversation history. Older dated files and every other memory file give JIT no candidates. `memory_search` is unchanged: it searches every source.
+
+A wiki note reaches the agent labelled `--- wiki: <path in the vault> § <heading> (updated <date>)`, without footnotes, and the injection then tells the agent to fix a wrong wiki fact at once (household-wiki skill). The judge is told that wiki notes are current facts and dated notes records of events, and to prefer a wiki note over a dated one on the same subject unless the dated note is newer than the page's `updated:`.
+
+```toml
+[[agents.memory.sources]]       # the agent's default source stays
+name = "wiki"
+dir = "/home/foci/wiki"
+weight = 1.0
+kind = "wiki"
+```
 
 ### Weight Formula
 
