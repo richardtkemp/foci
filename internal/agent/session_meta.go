@@ -53,7 +53,6 @@ type sessionMeta struct {
 	modelGen        uint64                 // counts SetSessionModel writes; a turn loaded under an older value reports a model chosen before the latest write (see TurnState.modelGenAtLoad)
 	contextLimit    int                    // override from backend get_context_usage; 0 = use model default
 	noCompact       bool                   // per-session no_compact flag (sticky across async operations)
-	spawnCompactDue bool                   // a background spawn's turn ended above the spawn threshold: it compacts before its next turn (#3316); in memory only
 	compactRequest  bool                   // the agent asked to compact this session after its current turn (compact_session tool, #3040); in memory only
 	compactWake     string                 // the request's wake message, injected as a wake turn once the compaction finishes (#3041); "" = none
 	nearFullWarned  bool                   // the context near-full notice was sent for the current crossing of 95% of the window (#1306); cleared by a turn that ends below it; in memory only

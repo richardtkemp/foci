@@ -1,6 +1,7 @@
 package accounting
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -240,5 +241,77 @@ func TestFolderCosts(t *testing.T) {
 	}
 	if got, err := l.FolderCosts("/u/.claude-stuart", t0, t0.Add(3*time.Minute)); err != nil || len(got) != 1 {
 		t.Errorf("the other folder's calls = %+v (%v), want 1", got, err)
+	}
+}
+
+// TestLatestCallFill (#3333): the fill of the session's newest main-thread
+// call, by billed_at, as every backend books it. A compaction booked after
+// that call makes it unknown (0): a compaction call (ccstream, the direct
+// API) or a compaction turn with no call (codex). A call billed after the
+// compaction is a fresh fill even when its turn started before the
+// compaction (a spawn compacting before its prompt). Subagent calls and
+// calls on compaction turns are not the session's fill.
+func TestLatestCallFill(t *testing.T) {
+	tok := func(in, read int) modelinfo.Tokens {
+		return modelinfo.Tokens{modelinfo.ClassInput: in, modelinfo.ClassCacheRead: read, modelinfo.ClassOutput: 5}
+	}
+	for _, backend := range []string{BackendCCStream, BackendCodex, BackendOpencode, BackendAPI} {
+		t.Run(backend, func(t *testing.T) {
+			l, _ := openLedger(t)
+			s := "gil/c9/b1"
+			n := 0
+			bookCall := func(turnID, source, kind, actor string, turnAt, at time.Time, tk modelinfo.Tokens) {
+				t.Helper()
+				n++
+				mustUpdate(t, l, func(tx *Tx) error {
+					if err := tx.RecordTurn(Turn{TurnID: turnID, Session: s, AgentID: "gil", Backend: backend, Source: source, StartedAt: turnAt}); err != nil {
+						return err
+					}
+					_, err := tx.Book(Call{
+						Key: fmt.Sprintf("k%d", n), Backend: backend, Provider: "anthropic", Model: "claude-opus-5",
+						Session: s, AgentID: "gil", TurnID: turnID, Actor: actor,
+						Kind: kind, Finality: FinalityCompleted, ClassMethod: ClassMethodObserved,
+						BilledAt: at, Tokens: tk,
+					})
+					return err
+				})
+			}
+			fill := func() int {
+				t.Helper()
+				f, err := l.LatestCallFill(s)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return f
+			}
+
+			if f := fill(); f != 0 {
+				t.Fatalf("empty session fill = %d, want 0", f)
+			}
+			bookCall("T1", SourceUser, KindCall, "", t0, t0, tok(100, 1000))
+			bookCall("T1", SourceUser, KindCall, "", t0, t0.Add(time.Second), tok(100, 300_000))
+			bookCall("T1", SourceUser, KindCall, "sub1", t0, t0.Add(2*time.Second), tok(5, 7))
+			if f := fill(); f != 300_100 {
+				t.Fatalf("fill = %d, want 300100: the newest main-thread call, not the subagent's", f)
+			}
+
+			// T2 starts, compacts before its prompt, then calls.
+			t2 := t0.Add(time.Minute)
+			cAt := t2.Add(time.Second)
+			if backend == BackendCodex {
+				mustUpdate(t, l, func(tx *Tx) error {
+					return tx.RecordTurn(Turn{TurnID: "C", Session: s, AgentID: "gil", Backend: backend, Source: SourceCompaction, StartedAt: cAt, EndedAt: cAt, ActivityClosedAt: cAt})
+				})
+			} else {
+				bookCall("T2", SourceUser, KindCompaction, "", t2, cAt, tok(300_100, 0))
+			}
+			if f := fill(); f != 0 {
+				t.Errorf("fill after a compaction = %d, want 0 (unknown): the latest call predates it", f)
+			}
+			bookCall("T2", SourceUser, KindCall, "", t2, cAt.Add(time.Second), tok(50, 60_000))
+			if f := fill(); f != 60_050 {
+				t.Errorf("fill after a post-compaction call = %d, want 60050 (its turn started before the compaction)", f)
+			}
+		})
 	}
 }

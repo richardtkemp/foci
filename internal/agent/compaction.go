@@ -101,7 +101,6 @@ func (a *Agent) doCompact(ctx context.Context, sessionKey string, system []provi
 		}
 		a.compactionNotify(sessionKey, fmt.Sprintf("✅ Dry-run complete — %d messages would be summarised. Summary sent.", oldCount), summary)
 	} else {
-		a.clearSpawnCompactionDue(sessionKey)
 		accounting.NoteCacheReset(sessionKey) // a new conversation: its next call is no bust (#2930)
 		a.noteJITCompaction(sessionKey)
 		a.compactionNotify(sessionKey, fmt.Sprintf("✅ Context compacted — %d messages summarised.", oldCount), summary)
@@ -210,7 +209,6 @@ func (a *Agent) runDelegatedCompact(ctx context.Context, be delegator.Delegator,
 	}
 	// The conversation is a new one now: its next call reads only what the
 	// summary shares with the old prefix, which is no bust (#2930).
-	a.clearSpawnCompactionDue(sessionKey)
 	accounting.NoteCacheReset(sessionKey)
 	a.noteJITCompaction(sessionKey)
 
@@ -458,8 +456,8 @@ func (a *Agent) maybeCompact(ctx context.Context, sessionKey string, messages []
 		a.logger().Infof("session=%s context at %d%% capacity for no_compact session", sessionKey, percent)
 		return false
 	}
-	// A background spawn compacts before its next turn, not now (#3316).
-	if a.deferSpawnCompaction(sessionKey, totalTokens, a.compactionThreshold(sessionKey, ctxLimit)) {
+	// A background spawn does not compact at a turn's end: its next turn decides at its start (#3316, #3333).
+	if a.skipPostTurnSpawnCompaction(sessionKey, totalTokens, a.compactionThreshold(sessionKey, ctxLimit)) {
 		return false
 	}
 

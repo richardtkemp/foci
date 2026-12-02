@@ -272,6 +272,51 @@ func (l *Ledger) CurrentContextFill(session string) (int, error) {
 	return int(fill.Int64), nil
 }
 
+// LatestCallFill is the session's context fill as of its latest call: the
+// in-context tokens of its newest main-thread conversation call (no actor,
+// kind call, not on a compaction or system turn), by billed_at. It is 0
+// (unknown) when no such call is booked, or when a compaction is booked after
+// that call: a compaction call (ccstream, the direct API) or a compaction turn
+// (codex books one with no call, #2825) billed or started later.
+//
+// Unlike CurrentContextFill it is per call, not per turn: a call a turn makes
+// after a compaction that ran inside that turn (a spawn's compaction before
+// its prompt, #3333) is a fresh fill, though its turn started before the
+// compaction. Every backend and the API transport book here, so it reads the
+// same for all of them, and it survives a restart.
+func (l *Ledger) LatestCallFill(session string) (int, error) {
+	var id int64
+	var billed string
+	err := l.db.QueryRow(`SELECT c.id, c.billed_at FROM api_calls c
+		LEFT JOIN turns t ON t.turn_id = c.turn_id
+		WHERE c.session = ? AND c.actor = '' AND c.kind = 'call'
+		  AND COALESCE(t.source, '') NOT IN ('compaction', 'system')
+		ORDER BY c.billed_at DESC, c.id DESC LIMIT 1`, session).Scan(&id, &billed)
+	if err == sql.ErrNoRows {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("ledger: latest call fill: %w", err)
+	}
+	var compacted bool
+	if err := l.db.QueryRow(`SELECT
+		EXISTS (SELECT 1 FROM api_calls WHERE session = ? AND kind = 'compaction' AND billed_at > ?)
+		OR EXISTS (SELECT 1 FROM turns WHERE session = ? AND source = 'compaction' AND started_at > ?)`,
+		session, billed, session, billed).Scan(&compacted); err != nil {
+		return 0, fmt.Errorf("ledger: latest call fill: compaction check: %w", err)
+	}
+	if compacted {
+		return 0, nil
+	}
+	var fill sql.NullInt64
+	if err := l.db.QueryRow(`SELECT SUM(k.count) FROM call_tokens k
+		JOIN token_classes tc ON tc.class = k.class
+		WHERE tc.in_context AND k.call_id = ?`, id).Scan(&fill); err != nil {
+		return 0, fmt.Errorf("ledger: latest call fill: tokens: %w", err)
+	}
+	return int(fill.Int64), nil
+}
+
 // LastTurnID is the session's newest conversation turn, or "": the durable
 // counterpart of telemetry.LastTurnID for a session whose last turn predates
 // this process. A turn the migration minted for a pre-#1695 row that named

@@ -1152,8 +1152,8 @@ func (t *DelegatedTransport) RunCompaction(ts *TurnState) {
 	}
 	a.logger().Infof("session=%s hit threshold: %d/%d tokens (%d%%, delegated)",
 		ts.SessionKey, totalTokens, ctxLimit, int(float64(totalTokens)/float64(ctxLimit)*100))
-	// A background spawn compacts before its next turn, not now (#3316).
-	if a.deferSpawnCompaction(ts.SessionKey, totalTokens, threshold) {
+	// A background spawn does not compact at a turn's end: its next turn decides at its start (#3316, #3333).
+	if a.skipPostTurnSpawnCompaction(ts.SessionKey, totalTokens, threshold) {
 		return
 	}
 
