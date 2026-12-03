@@ -10,7 +10,8 @@ import (
 // each page opens with YAML frontmatter holding `updated: YYYY-MM-DD`; a
 // fact's source is a footnote marker `[^n]` whose one-line definition
 // `[^n]: ...` sits at the end of its section. The search index and the
-// section read strip footnotes already (memory.StripFootnotes); the
+// section read strip footnotes already, and turn the frontmatter into a
+// title heading (memory.WikiContent, #3338); the
 // engine strips again, so a section read without the wiki flag cannot
 // carry them into an injection.
 

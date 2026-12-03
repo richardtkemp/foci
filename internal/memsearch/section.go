@@ -32,9 +32,10 @@ func ReadSection(path, snippet string, maxChars int) (Section, error) {
 	return readSection(path, snippet, maxChars, false)
 }
 
-// ReadWikiSection is ReadSection for a wiki page (#3335): footnotes are
-// stripped before the hit is located and the window cut, as they are
-// before indexing (memory.StripFootnotes).
+// ReadWikiSection is ReadSection for a wiki page (#3335, #3338): the page
+// is transformed as it is for indexing (memory.WikiContent: frontmatter
+// becomes a title heading, footnotes are stripped) before the hit is
+// located and the window cut.
 func ReadWikiSection(path, snippet string, maxChars int) (Section, error) {
 	return readSection(path, snippet, maxChars, true)
 }
@@ -51,7 +52,7 @@ func readSection(path, snippet string, maxChars int, wiki bool) (Section, error)
 	}
 	content := string(data)
 	if wiki {
-		content = memory.StripFootnotes(content)
+		content = memory.WikiContent(content)
 	}
 	if strings.TrimSpace(content) == "" {
 		return Section{}, fmt.Errorf("%s is empty", path)

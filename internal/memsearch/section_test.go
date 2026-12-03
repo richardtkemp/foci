@@ -111,3 +111,52 @@ func TestReadWikiSection_FootnotesDoNotEatWindow(t *testing.T) {
 		t.Fatalf("plain read stripped footnotes: %q", plain.Text)
 	}
 }
+
+// #3338: the openings of two real wiki pages (run 1747's foci-config.md, a
+// navigation intro; projects/krevati.md, a factual intro with a footnote).
+const (
+	wikiFociConfig = "---\ntitle: foci configuration in force\naliases: [foci config, foci.toml settings]\ntags: [platform, foci]\nupdated: 2026-11-15\n---\n\n" +
+		"How the household's `foci.toml` is set up. Dick's rulings on config: [[foci-config-rulings]]. Main page: [[foci]].\n\n" +
+		"## Agents and foci.toml (as of 2026-11-01)\n\n- On the NUC, agents do not edit foci.toml by hand.[^54]\n\n[^54]: clutch:memory/2026-11-02.md § Night run\n"
+	wikiKrevati = "---\ntitle: krevati\naliases: [krevati, embed, vault search, vault semantic search]\ntags: [project]\nupdated: 2026-07-05\n---\n\n" +
+		"Krevati is Dick's Python tool for semantic search over his Obsidian vault.[^1]\n\n[^1]: scout:memory/2026-06-22.md § Krevati\n\n" +
+		"## What krevati does (as of 2026-06-22)\n\n- A watcher runs in a daemon thread.[^2]\n\n[^2]: scout:memory/2026-06-22.md § Krevati\n"
+)
+
+// #3338: a hit before a wiki page's first heading (in its intro, or on a
+// title or alias) is labelled with the page title, and its text carries no
+// frontmatter block.
+func TestReadWikiSection_PreHeadingHitNamesPageNoFrontmatter(t *testing.T) {
+	cases := []struct {
+		name, body, snippet, heading, intro, notIn string
+	}{
+		{"foci-config intro", wikiFociConfig, "How the household's `>foci.toml<` is set up.",
+			"foci configuration in force (aliases: foci config, foci.toml settings)", "How the household's", "agents do not edit"},
+		{"foci-config title line", wikiFociConfig, "…title: foci >configuration< in force…",
+			"foci configuration in force (aliases: foci config, foci.toml settings)", "How the household's", "agents do not edit"},
+		{"krevati intro", wikiKrevati, "Krevati is Dick's Python tool for >semantic< search",
+			"krevati (aliases: krevati, embed, vault search, vault semantic search)", "Python tool for semantic search", "watcher"},
+		{"krevati alias", wikiKrevati, "aliases: [krevati, embed, >vault< >semantic< >search<]",
+			"krevati (aliases: krevati, embed, vault search, vault semantic search)", "Python tool for semantic search", "watcher"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := writeNote(t, t.TempDir(), "page.md", c.body)
+			sec, err := ReadWikiSection(p, c.snippet, 1500)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sec.Heading != c.heading {
+				t.Errorf("heading = %q, want %q", sec.Heading, c.heading)
+			}
+			for _, bad := range []string{"---", "tags:", "updated:", "title:", c.notIn} {
+				if strings.Contains(sec.Text, bad) {
+					t.Errorf("section carries %q: %q", bad, sec.Text)
+				}
+			}
+			if !strings.Contains(sec.Text, c.intro) {
+				t.Errorf("section lost the intro %q: %q", c.intro, sec.Text)
+			}
+		})
+	}
+}
