@@ -788,6 +788,7 @@ bind = "127.0.0.1"
 # context_messages = 4                   # how many earlier messages (both sides)
 # top_n = 5                              # hits per query given to the judge
 # wait = "3s"                            # how long a user message waits; a later result goes as for agent messages
+# run_timeout = "60s"                    # the longest one run (queries, searches, judge) may take; raise for a local model
 # dedupe_compactions = 3                 # a section judged once in a session is not judged again for this many compactions
 # inject_max_chars = 3000                # cap on one message's injected notes
 # section_max_chars = 1200               # cap on one hit's section

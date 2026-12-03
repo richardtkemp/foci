@@ -346,6 +346,7 @@ var (
 		"jit_memory.context_messages", "agent.jit_memory.context_messages",
 		"jit_memory.top_n", "agent.jit_memory.top_n",
 		"jit_memory.wait", "agent.jit_memory.wait",
+		"jit_memory.run_timeout", "agent.jit_memory.run_timeout", // #3348
 		"jit_memory.dedupe_compactions", "agent.jit_memory.dedupe_compactions",
 		"jit_memory.inject_max_chars", "agent.jit_memory.inject_max_chars",
 		"jit_memory.section_max_chars", "agent.jit_memory.section_max_chars",

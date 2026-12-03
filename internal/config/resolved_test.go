@@ -482,3 +482,21 @@ func TestResolve_JITMemoryJudgeCall(t *testing.T) {
 		t.Fatalf("agent override = %+v", got)
 	}
 }
+
+// #3348: run_timeout. Unset, unparsable or not positive = 60s (the old fixed
+// limit); a global value is overridden per agent.
+func TestResolve_JITMemoryRunTimeout(t *testing.T) {
+	for _, v := range []*string{nil, Ptr("bogus"), Ptr("0"), Ptr("-5s")} {
+		if got := resolveJITMemory(JITMemoryConfig{RunTimeout: v}).RunTimeout; got != 60*time.Second {
+			t.Fatalf("run_timeout %v resolved to %s, want 60s", v, got)
+		}
+	}
+	cfg := &Config{JITMemory: JITMemoryConfig{RunTimeout: Ptr("2m")}}
+	if got := Resolve(cfg, AgentConfig{}).JITMemory.RunTimeout; got != 2*time.Minute {
+		t.Fatalf("global = %s", got)
+	}
+	acfg := AgentConfig{JITMemory: JITMemoryConfig{RunTimeout: Ptr("3m")}}
+	if got := Resolve(cfg, acfg).JITMemory.RunTimeout; got != 3*time.Minute {
+		t.Fatalf("agent override = %s", got)
+	}
+}

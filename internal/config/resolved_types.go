@@ -529,7 +529,8 @@ func resolveDepth(m DepthConfig) ResolvedDepth {
 }
 
 // ResolvedJITMemory is the resolved [jit_memory] section (#3175). Wait is
-// the parsed duration (3s when unset or unparsable).
+// the parsed duration (3s when unset or unparsable); RunTimeout likewise
+// (60s when unset, unparsable or not positive).
 type ResolvedJITMemory struct {
 	Enabled           bool
 	SkipChars         int
@@ -537,6 +538,7 @@ type ResolvedJITMemory struct {
 	ContextMessages   int
 	TopN              int
 	Wait              time.Duration
+	RunTimeout        time.Duration // bounds one whole run (#3348)
 	DedupeCompactions int
 	InjectMaxChars    int
 	SectionMaxChars   int
@@ -565,10 +567,18 @@ const DefaultJITJudgeMaxTokens = 40
 // DefaultJITMemoryWait is [jit_memory] wait's default.
 const DefaultJITMemoryWait = 3 * time.Second
 
+// DefaultJITRunTimeout is [jit_memory] run_timeout's default: the whole-run
+// limit that was hardcoded before the key existed (#3348).
+const DefaultJITRunTimeout = 60 * time.Second
+
 func resolveJITMemory(m JITMemoryConfig) ResolvedJITMemory {
 	wait := DefaultJITMemoryWait
 	if d, err := time.ParseDuration(DerefStr(m.Wait)); err == nil && d >= 0 {
 		wait = d
+	}
+	runTimeout := DefaultJITRunTimeout
+	if d, err := time.ParseDuration(DerefStr(m.RunTimeout)); err == nil && d > 0 {
+		runTimeout = d
 	}
 	return ResolvedJITMemory{
 		Enabled:           DerefBool(m.Enabled),
@@ -577,6 +587,7 @@ func resolveJITMemory(m JITMemoryConfig) ResolvedJITMemory {
 		ContextMessages:   intOr(m.ContextMessages, 4),
 		TopN:              positiveOr(m.TopN, 5),
 		Wait:              wait,
+		RunTimeout:        runTimeout,
 		DedupeCompactions: intOr(m.DedupeCompactions, 3),
 		InjectMaxChars:    positiveOr(m.InjectMaxChars, 3000),
 		SectionMaxChars:   positiveOr(m.SectionMaxChars, 1200),

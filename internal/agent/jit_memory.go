@@ -32,6 +32,7 @@ import (
 	"sync"
 	"time"
 
+	"foci/internal/config"
 	"foci/internal/jitmemory"
 	"foci/internal/platform"
 	"foci/internal/provider"
@@ -41,8 +42,16 @@ import (
 // TriggerJITMemory is the trigger of a JIT memory result sent to the agent.
 const TriggerJITMemory = "jit_memory"
 
-// jitRunTimeout bounds one run (two model calls and the searches).
-const jitRunTimeout = 60 * time.Second
+// jitRunCtx is the context of one run: bounded by [jit_memory] run_timeout
+// (two model calls, the searches, and any wait behind other calls to the
+// endpoint; #3348), or config's default when the settings carry none.
+func jitRunCtx(s jitmemory.Settings) (context.Context, context.CancelFunc) {
+	d := s.RunTimeout
+	if d <= 0 {
+		d = config.DefaultJITRunTimeout
+	}
+	return context.WithTimeout(context.Background(), d)
+}
 
 // jitSettings returns the live [jit_memory] settings and whether the
 // feature is on for this agent.
@@ -53,7 +62,7 @@ func (a *Agent) jitSettings() (jitmemory.Settings, bool) {
 	r := a.LiveConfigFn().JITMemory
 	s := jitmemory.Settings{
 		Enabled: r.Enabled, SkipChars: r.SkipChars, ContextChars: r.ContextChars, ContextMessages: r.ContextMessages,
-		TopN: r.TopN, Wait: r.Wait, DedupeCompactions: r.DedupeCompactions, InjectMaxChars: r.InjectMaxChars,
+		TopN: r.TopN, Wait: r.Wait, RunTimeout: r.RunTimeout, DedupeCompactions: r.DedupeCompactions, InjectMaxChars: r.InjectMaxChars,
 		SectionMaxChars: r.SectionMaxChars, QueryStrategy: r.QueryStrategy, QueryModel: r.QueryModel, JudgeModel: r.JudgeModel,
 		JudgeReasoningEffort: r.JudgeReasoningEffort, JudgeMaxTokens: r.JudgeMaxTokens, JudgeProvider: r.JudgeProvider,
 		JudgeNoFallbacks: !r.JudgeAllowFallbacks, RecentDatedDays: r.RecentDatedDays,
@@ -94,7 +103,7 @@ func (a *Agent) startUserJIT(ts *TurnState) *jitPending {
 	}
 	p := &jitPending{a: a, sk: ts.SessionKey, done: make(chan struct{})}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), jitRunTimeout)
+		ctx, cancel := jitRunCtx(s)
 		defer cancel()
 		out := a.JIT.Run(ctx, jitmemory.Request{SessionKey: ts.SessionKey, Role: jitmemory.RoleUser, Text: text, Settings: s})
 		p.mu.Lock()
@@ -207,7 +216,7 @@ func (a *Agent) jitOnSteeredUserMessage(sk, text string) {
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), jitRunTimeout)
+		ctx, cancel := jitRunCtx(s)
 		defer cancel()
 		out := a.JIT.Run(ctx, jitmemory.Request{SessionKey: sk, Role: jitmemory.RoleUser, Text: text, Settings: s})
 		a.deliverLateJIT(sk, out)
@@ -226,7 +235,7 @@ func (a *Agent) jitOnAgentMessage(sk, text string, delivers bool, trigger string
 		return
 	}
 	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), jitRunTimeout)
+		ctx, cancel := jitRunCtx(s)
 		defer cancel()
 		out := a.JIT.Run(ctx, jitmemory.Request{SessionKey: sk, Role: jitmemory.RoleAgent, Text: text, Settings: s})
 		if out.Injection == "" {

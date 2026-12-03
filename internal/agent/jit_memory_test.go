@@ -337,3 +337,61 @@ func TestJITSettings_JudgeCall(t *testing.T) {
 		t.Fatalf("pinned settings = %+v", s)
 	}
 }
+
+// jitWithRunTimeout sets [jit_memory] run_timeout on the harness's live config.
+func (h *jitHarness) jitWithRunTimeout(d time.Duration) {
+	rc := *h.a.LiveConfigFn()
+	rc.JITMemory.RunTimeout = d
+	h.a.LiveConfigFn = func() *config.ResolvedAgentConfig { return &rc }
+}
+
+// #3348: [jit_memory] run_timeout bounds the whole run. A judge that answers
+// after the limit gives no notes; the same judge inside a longer limit does.
+// (On a local-model host the judge needs far more than the old fixed 60 s.)
+func TestJIT_RunTimeout_FromConfig(t *testing.T) {
+	const judgeTakes = 400 * time.Millisecond
+	cases := []struct {
+		name      string
+		limit     time.Duration
+		delivered bool
+	}{
+		{"limit shorter than the judge: cut", 100 * time.Millisecond, false},
+		{"limit longer than the judge: notes delivered", 5 * time.Second, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := newJITHarness(t, true, time.Second)
+			h.jitWithRunTimeout(c.limit)
+			time.AfterFunc(judgeTakes, func() { close(h.release) })
+			h.a.jitOnSteeredUserMessage("test/c1", "what about Plex2Shell web search?")
+			if c.delivered {
+				if !waitFor(5*time.Second, func() bool { return len(h.deliveries()) == 1 }) {
+					t.Fatalf("no delivery inside run_timeout %s: runs=%v", c.limit, h.rows(t))
+				}
+				return
+			}
+			time.Sleep(judgeTakes + 300*time.Millisecond)
+			if d := h.deliveries(); len(d) != 0 {
+				t.Fatalf("run_timeout %s did not cut a %s judge: deliveries=%v", c.limit, judgeTakes, d)
+			}
+		})
+	}
+}
+
+// #3348: run_timeout reaches the engine's Settings, and unset falls back to
+// the old fixed 60 s.
+func TestJITRunCtx_Default(t *testing.T) {
+	ctx, cancel := jitRunCtx(jitmemory.Settings{})
+	defer cancel()
+	dl, ok := ctx.Deadline()
+	if left := time.Until(dl); !ok || left < 59*time.Second || left > 60*time.Second {
+		t.Fatalf("unset run_timeout deadline in %s, want 60s", left)
+	}
+	a := newTestAgent(t)
+	a.JIT = jitmemory.New(jitmemory.Deps{AgentID: "test"})
+	rc := &config.ResolvedAgentConfig{JITMemory: config.ResolvedJITMemory{Enabled: true, RunTimeout: 3 * time.Minute}}
+	a.LiveConfigFn = func() *config.ResolvedAgentConfig { return rc }
+	if s, _ := a.jitSettings(); s.RunTimeout != 3*time.Minute {
+		t.Fatalf("settings RunTimeout = %s", s.RunTimeout)
+	}
+}

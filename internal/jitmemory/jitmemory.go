@@ -44,6 +44,7 @@ package jitmemory
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"regexp"
@@ -84,6 +85,7 @@ type Settings struct {
 	ContextMessages   int           // how many previous messages that is
 	TopN              int           // hits per query given to the judge
 	Wait              time.Duration // how long a user message waits for the result
+	RunTimeout        time.Duration // the caller bounds the run's ctx with it (#3348); Run does not read it
 	DedupeCompactions int           // compactions before a hit may be judged again in a session
 	InjectMaxChars    int           // the most characters one injection carries
 	SectionMaxChars   int           // the most characters of one hit's section
@@ -353,7 +355,7 @@ func (e *Engine) Run(ctx context.Context, req Request) Outcome {
 			System: querySystemPrompt, User: prompt, MaxTokens: 80})
 		rec.addCall("query", rep, err)
 		if err != nil {
-			jitLog.Warnf("session=%s query model failed (no retry): %v", req.SessionKey, err)
+			jitLog.Warnf("session=%s query model failed (no retry): %v%s", req.SessionKey, err, runTimeoutHint(ctx))
 			if strategy == QueryModel {
 				return finish(Outcome{Err: fmt.Errorf("query model: %w", err)})
 			}
@@ -396,7 +398,7 @@ func (e *Engine) Run(ctx context.Context, req Request) Outcome {
 	answer, rep, err := e.deps.Model(ctx, judgeCall(s, judgePrompt(prompt, cands), len(wiki) > 0))
 	rec.addCall("judge", rep, err)
 	if err != nil {
-		jitLog.Warnf("session=%s judge model failed (no retry): %v", req.SessionKey, err)
+		jitLog.Warnf("session=%s judge model failed (no retry): %v%s", req.SessionKey, err, runTimeoutHint(ctx))
 		for _, c := range cands {
 			c.Verdict = "unjudged"
 		}
@@ -916,4 +918,14 @@ func dedupeStrings(in []string) []string {
 		out = append(out, s)
 	}
 	return out
+}
+
+// runTimeoutHint names the key to raise when a model call failed because the
+// run's own deadline ([jit_memory] run_timeout, set by the caller) passed
+// (#3348): the call's error says only "context deadline exceeded".
+func runTimeoutHint(ctx context.Context) string {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return " (the run passed [jit_memory] run_timeout)"
+	}
+	return ""
 }
