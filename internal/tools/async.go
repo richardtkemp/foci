@@ -69,7 +69,7 @@ func UnavailableHeldNote(target, reason string, replyToCaller bool) string {
 	if replyToCaller {
 		where = "you"
 	}
-	return fmt.Sprintf("Session %s cannot reply now: %s. Your message is kept and will be delivered when it is back. The reply then goes to %s.", target, reason, where)
+	return fmt.Sprintf("Session %s cannot reply now: %s. Your message is kept and will be delivered when it is back, so no reply can come before then. The reply then goes to %s.", target, reason, where)
 }
 
 // DeliverThenFunc delivers message to targetSession as an injected turn, like

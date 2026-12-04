@@ -179,10 +179,28 @@ func (s *Spawner) messageFromSpawn(parent, id string, direct bool, from, text st
 	// A spawner that is itself a background spawn takes the message as its
 	// own input, and is resumed by it when its run has ended; a stopped one
 	// passes it up to its own spawner (#3163). Any other goes as before.
-	s.deliverChild(owner, messageReport(info, direct, from, text))
+	to := s.deliverChild(owner, messageReport(info, direct, from, text))
 	tr.appendLog(parent, id, "to-spawner", text)
-	spawnLog.Infof("spawn=%s message to spawner %s delivered (%d chars)", id, owner, len(text))
-	return TextResult("Sent to your spawner (" + owner + ")."), nil
+	// A spawner that cannot run a turn now (its account is on a usage hold,
+	// or owes a login) takes the message only when that ends: the spawn is
+	// told so, and when, as a send_to_session caller is (#3360, #2892).
+	if why, _ := s.deps.Notifier.CheckTarget(to); why != "" {
+		spawnLog.Infof("spawn=%s message to spawner %s queued: %s (%d chars)", id, to, why, len(text))
+		return TextResult(SpawnerHeldNote(to, why)), nil
+	}
+	spawnLog.Infof("spawn=%s message to spawner %s delivered (%d chars)", id, to, len(text))
+	return TextResult("Sent to your spawner (" + to + ")."), nil
+}
+
+// SpawnerHeldNote is send_to_spawner's result when the spawner's session,
+// to, cannot run a turn now and the message waits for it (#3360, Dick
+// 2026-12-04: the sender is told the message is queued behind the hold,
+// when the session will receive it, and that no reply comes before then).
+// why is the agent's reason, which names the hold's lift time
+// (Agent.Unavailable).
+func SpawnerHeldNote(to, why string) string {
+	return fmt.Sprintf("Queued, not yet received: your spawner (%s) cannot run a turn now: %s. "+
+		"It receives your message when that ends, and no reply or instruction from it can reach you before then.", to, why)
 }
 
 // spawnOrigin is the sender a spawn's message to its spawner carries: the

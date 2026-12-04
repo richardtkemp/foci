@@ -75,6 +75,9 @@ type usageHoldState struct {
 	// The lists are worker-confined; the mirror is what other goroutines read.
 	mirrorMu      sync.Mutex
 	heldBySession map[string]int
+	// lateNotes holds, per session, the one-shot note the next turn there
+	// reads when it runs input the hold held (#3360, usage_hold_late.go).
+	lateNotes sync.Map // session key -> string
 }
 
 // Accounts is the agent's pool of accounts (nil for an API agent, or no
@@ -313,6 +316,9 @@ func (a *Agent) parkUsageHeld(inb *sessionInbox, env Envelope) {
 	// It leaves the queued-input store for the held one (#2999). A restart's
 	// resume line is not stored at all: its cut_turn record brings it back.
 	a.forgetQueuedInput(env)
+	if !env.usageResume && !env.restartResume {
+		stampUsageHeld(&env)
+	}
 	if !env.restartResume {
 		a.storeUsageHeld(&env)
 	}
@@ -392,6 +398,10 @@ func (a *Agent) releaseUsageHeld(ctx context.Context, inb *sessionInbox) bool {
 		}
 	}
 	a.logger().Infof("inbox: usage hold lifted, running %d held input(s) as one turn sk=%s (resume=%v)", len(held), inb.sk, held[0].usageResume)
+	// The turn is told its messages are late (#3360).
+	if note := a.lateNoteForBatch(inb.sk, held, time.Now()); note != "" {
+		defer a.setLateNote(inb.sk, note)()
+	}
 	inb.usageRelease = held[1:]
 	return a.runUserBatch(ctx, inb, held[0])
 }

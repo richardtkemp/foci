@@ -14,6 +14,7 @@ import (
 // separately via TurnContract.InjectNudges.
 type turnTextParts struct {
 	MetaPrefix      string
+	LateNote        string // input a usage hold held is delivered late (#3360)
 	Reminders       string
 	StateDashboard  string
 	AttachmentPaths string
@@ -50,6 +51,7 @@ func (a *Agent) composeTurnText(ctx context.Context, sessionKey string, turnMode
 		agent:      a,
 		sessionKey: sessionKey,
 	})
+	p.LateNote = a.takeLateNote(sessionKey)
 	p.Reminders = a.collectReminders(sessionKey)
 
 	p.AttachmentPaths = attachmentPathNotes(attachments)
@@ -98,6 +100,9 @@ func (p turnTextParts) JoinPrompt() string {
 	var parts []string
 	if p.MetaPrefix != "" {
 		parts = append(parts, p.MetaPrefix)
+	}
+	if p.LateNote != "" {
+		parts = append(parts, p.LateNote)
 	}
 	if p.Reminders != "" {
 		parts = append(parts, p.Reminders)

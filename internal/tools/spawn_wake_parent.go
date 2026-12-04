@@ -108,8 +108,9 @@ func messageReport(info RunningSpawn, direct bool, from, text string) childRepor
 
 // deliverChild delivers r to owner: past any stopped spawn (to that spawn's
 // own spawner), then to a background spawn as its input (feedSpawn), or
-// else to the session as before.
-func (s *Spawner) deliverChild(owner string, r childReport) {
+// else to the session as before. It returns the session r went to (a
+// stopped spawn's report goes on to that spawn's spawner).
+func (s *Spawner) deliverChild(owner string, r childReport) string {
 	for range maxPassUp {
 		up, note, ok := s.passUpStopped(owner, r)
 		if !ok {
@@ -120,9 +121,10 @@ func (s *Spawner) deliverChild(owner string, r childReport) {
 		owner = up
 	}
 	if s.toSpawnSession(owner, r) {
-		return
+		return owner
 	}
 	s.deliverToSession(owner, r)
+	return owner
 }
 
 // deliverToSession is the delivery to an owner that is not a tracked

@@ -447,6 +447,7 @@ func (a *Agent) dispatchInject(ctx context.Context, inb *sessionInbox, env Envel
 		return true
 	}
 	if injectGateApplies(env.Inject) && (a.injectHeld(env) || (pinned && !a.usageHoldPassesPast(env))) {
+		a.stampIfUsageHeld(&env)
 		// An injection a usage hold parks is stored when it has a
 		// serialisable form, so it survives a restart (#2491).
 		if env.Inject.Durable != nil && a.usageHoldPhase(inb.sk) != usagehold.Open {
@@ -479,6 +480,7 @@ func (a *Agent) dispatchInject(ctx context.Context, inb *sessionInbox, env Envel
 // (LimitBreakHeld). Otherwise it waits out the other user gates and runs.
 func (a *Agent) dispatchUserInject(ctx context.Context, inb *sessionInbox, env Envelope) bool {
 	if a.injectHeld(env) || heldSiblingPins(inb.held, env) {
+		a.stampIfUsageHeld(&env)
 		if env.Inject.Durable != nil && a.usageHoldPhase(inb.sk) != usagehold.Open {
 			a.storeUsageHeld(&env)
 		}
@@ -594,6 +596,7 @@ func (a *Agent) releaseHeldBefore(ctx context.Context, inb *sessionInbox, bound 
 	ok := true
 	for i, env := range inb.held {
 		if !bound.passes(env) {
+			a.stampIfUsageHeld(&env)
 			kept = append(kept, env)
 			continue
 		}
@@ -602,6 +605,7 @@ func (a *Agent) releaseHeldBefore(ctx context.Context, inb *sessionInbox, bound 
 			continue
 		}
 		if a.injectHeld(env) || (pinned && !a.usageHoldPassesPast(env)) {
+			a.stampIfUsageHeld(&env)
 			kept = append(kept, env)
 			continue
 		}

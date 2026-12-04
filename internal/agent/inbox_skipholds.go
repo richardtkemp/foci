@@ -34,6 +34,8 @@
 package agent
 
 import (
+	"time"
+
 	"foci/internal/delegator"
 	"foci/internal/platform"
 )
@@ -89,6 +91,11 @@ func (a *Agent) steerPeerInject(inb *sessionInbox, env Envelope) bool {
 	}
 	env.Steer = platform.SteerAlways
 	env.Automated = true
+	// One the usage hold held carries its late note in its own text
+	// (#3360): it folds into a turn whose header was written without it.
+	if heldAt := a.usageHeldSince(env); !heldAt.IsZero() {
+		env.Text = a.lateDeliveryNote(env.SessionKey, heldAt, 1, time.Now()) + "\n\n" + env.Text
+	}
 	if !a.trySteer(inb, env, a.sessionTurnActive(inb, env.SessionKey), a.IsCompacting(env.SessionKey)) {
 		return false
 	}

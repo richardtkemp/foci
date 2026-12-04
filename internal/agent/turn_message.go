@@ -78,6 +78,9 @@ func (a *Agent) prepareUserMessage(ctx context.Context, sessionKey string, texts
 
 	// Common text parts as separate content blocks.
 	contentBlocks = append(contentBlocks, provider.ContentBlock{Type: "text", Text: tp.MetaPrefix})
+	if tp.LateNote != "" {
+		contentBlocks = append(contentBlocks, provider.ContentBlock{Type: "text", Text: tp.LateNote})
+	}
 	if tp.Reminders != "" {
 		contentBlocks = append(contentBlocks, provider.ContentBlock{Type: "text", Text: tp.Reminders})
 	}

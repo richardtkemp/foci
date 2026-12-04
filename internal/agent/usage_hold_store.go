@@ -76,6 +76,9 @@ type usageHeldRecord struct {
 	Automated   bool                     `json:"automated,omitempty"`
 	Ref         delegator.InputRef       `json:"ref"`
 	Inject      *DurableInject           `json:"inject,omitempty"`
+	// HeldAt is when the usage hold first held it (Envelope.usageHeldAt,
+	// #3360); zero in a record stored before that, or before the hold.
+	HeldAt time.Time `json:"held_at,omitempty"`
 }
 
 var usageHeldSeq atomic.Uint64
@@ -96,7 +99,7 @@ func usageHeldRecordOf(env Envelope) usageHeldRecord {
 		ID: env.usageHeldID, Kind: usageHeldUser, Text: env.Text, Attachments: env.Attachments,
 		UserID: env.UserID, Username: env.Username, SenderName: env.SenderName, ChatID: env.ChatID,
 		IsGroupChat: env.IsGroupChat, ReceivedAt: env.ReceivedAt, Voice: env.Voice, Steer: env.Steer,
-		Human: env.Human, Automated: env.Automated, Ref: env.Ref,
+		Human: env.Human, Automated: env.Automated, Ref: env.Ref, HeldAt: env.usageHeldAt,
 	}
 	switch {
 	case env.usageResume:
@@ -115,7 +118,7 @@ func (rec usageHeldRecord) envelope(sk string, driver Driver) Envelope {
 		Username: rec.Username, SenderName: rec.SenderName, ChatID: rec.ChatID, IsGroupChat: rec.IsGroupChat,
 		ReceivedAt: rec.ReceivedAt, Voice: rec.Voice, Steer: rec.Steer, Human: rec.Human,
 		Automated: rec.Automated, Ref: rec.Ref, Driver: driver,
-		usageHeldID: rec.ID, usageResume: rec.Kind == usageHeldResume,
+		usageHeldID: rec.ID, usageResume: rec.Kind == usageHeldResume, usageHeldAt: rec.HeldAt,
 	}
 }
 
@@ -134,7 +137,14 @@ func (a *Agent) storeUsageHeld(env *Envelope) {
 	list := a.loadUsageHeldLocked(env.SessionKey)
 	for i := range list {
 		if list[i].ID == rec.ID {
-			return // already stored (a restored copy parked again)
+			// Already stored (a restored copy parked again, or a user
+			// injection stored as it was queued, #3197): only the time the
+			// hold first held it is added, when the record lacks it.
+			if list[i].HeldAt.IsZero() && !rec.HeldAt.IsZero() {
+				list[i].HeldAt = rec.HeldAt
+				a.saveUsageHeldLocked(env.SessionKey, list)
+			}
+			return
 		}
 	}
 	if rec.Kind == usageHeldResume {

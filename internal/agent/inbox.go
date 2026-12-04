@@ -163,6 +163,10 @@ type Envelope struct {
 	// folded turn at lift and no client shows it.
 	usageHeldID string
 	usageResume bool
+	// usageHeldAt is when the usage hold first held this input; zero when
+	// it never did. Its delivery then tells the session it is late (#3360,
+	// usage_hold_late.go).
+	usageHeldAt time.Time
 
 	// queuedID names this user message in the session's queued-input store
 	// (#2999, queued_input_store.go) from the moment Enqueue queues it until
@@ -2249,8 +2253,14 @@ func (a *Agent) runInject(inb *sessionInbox, env Envelope) {
 			a.logger().Errorf("inbox: inject panic sk=%s trigger=%s: %v", inb.sk, env.Inject.Trigger, r)
 		}
 	}()
+	// One the usage hold held is told it is late (#3360); read before its
+	// stored record goes.
+	heldAt := a.usageHeldSince(env)
 	// A stored held injection runs now: it leaves the restart store (#2491).
 	a.forgetUsageHeld(env)
+	if !heldAt.IsZero() && env.Inject.Run != nil {
+		defer a.setLateNote(inb.sk, a.lateDeliveryNote(inb.sk, heldAt, 1, time.Now()))()
+	}
 	if env.Inject.Run != nil {
 		// busy marks the injected turn itself (see sessionInbox.busy): the
 		// Run closure drives a whole HandleMessage turn synchronously.
