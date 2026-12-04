@@ -53,6 +53,9 @@ func TestShellJobRules_Check(t *testing.T) {
 		{"nohup ./server", tools.ShellJobDeny, "shell_job_bash_detach"},
 		{"setsid --fork ./server", tools.ShellJobDeny, "shell_job_bash_detach"},
 		{"gh pr merge 42", tools.ShellJobDeny, "no_merge"},
+		// bash on a script file is never approved (#2241); the prompt says
+		// why and what to type, without claiming a rule matched (#3346).
+		{"bash /tmp/merge.sh --x", tools.ShellJobAsk, "run it by its path"},
 	}
 	for _, c := range cases {
 		got := r.check("main/c1/b1", c.cmd)
@@ -62,6 +65,9 @@ func TestShellJobRules_Check(t *testing.T) {
 		}
 		if c.why != "" && !strings.Contains(got.Reason, c.why) {
 			t.Errorf("%q: reason %q lacks %q", c.cmd, got.Reason, c.why)
+		}
+		if strings.Contains(got.Reason, "a rule matched") && strings.Contains(got.Reason, "no auto-approve rule") {
+			t.Errorf("%q: reason %q contradicts itself", c.cmd, got.Reason)
 		}
 	}
 }

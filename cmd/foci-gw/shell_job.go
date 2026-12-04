@@ -68,7 +68,9 @@ func (r shellJobRules) check(_, command string) tools.ShellJobCheck {
 	}
 	why := "no auto-approve rule of this agent allows the command"
 	if veto != "" {
-		why += " (a rule matched, but " + veto + ")"
+		// veto says itself whether a rule matched: a substitutability veto
+		// does, a hint (e.g. bash <script-file>, #3346) does not.
+		why = veto
 	}
 	return tools.ShellJobCheck{Verdict: tools.ShellJobAsk, Reason: why}
 }

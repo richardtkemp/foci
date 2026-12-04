@@ -499,7 +499,21 @@ func validateParsedStmt(rules []Rule, stmt *syntax.Stmt, depth int, vc *varCtx) 
 			// unknown option) refuses (#2241).
 			if interceptorWord(n) {
 				scriptWord, ok := extractShellScript(n)
-				if !ok || scriptWordUnsafe(scriptWord, vc) {
+				if !ok {
+					// `bash <file> …`: say why, so the agent (or Dick
+					// reading the prompt) learns the form that does
+					// match (#3346). Other refused forms get no hint.
+					if len(n.Args) > 1 {
+						if first, lit := literalWordText(n.Args[1]); lit && first != "" && first[0] != '-' && first[0] != '+' {
+							vc.noteHint(callExprCmdString(pr, n), "a script file run by a shell (`bash <file>`) is never "+
+								"auto-approved, because its contents cannot be checked. "+
+								"Make the script executable and run it by its path")
+						}
+					}
+					safe = false
+					return false
+				}
+				if scriptWordUnsafe(scriptWord, vc) {
 					safe = false
 					return false
 				}
