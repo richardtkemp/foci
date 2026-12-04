@@ -1001,6 +1001,7 @@ func (h *Hub) routeCommand(client *wsClient, f fap.Command, echoID string) {
 		UserID:     deviceID,
 		ChatID:     b.chatID,
 		Source:     "app",
+		QuotedText: f.QuotedText,
 	}
 	safeGo("dispatch-command", func() { h.dispatchCommand(client, conn, b, req, echoID) })
 }

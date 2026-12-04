@@ -1728,9 +1728,13 @@ func (h *Hub) openSessionConversation(agentID, sessionKey string) (convID string
 // the way routeUserTurn delivers a typed message: a durable user-role echo (so
 // every device shows it as the user's message), a user-activity stamp, and a
 // turn enqueued on b's session with conn as its driver.
+//
+// The echo shows first.DisplayText(): a quote's whole source message above the
+// text (#3359). The turn gets first.Text alone; the source is display only.
 func (h *Hub) sendFirstMessage(conn *appConn, b *convBinding, first command.FirstMessage) {
 	msgID := fap.NewULID()
-	b.send(fap.ServerMessage{ConversationID: b.convID, MessageID: msgID, Role: "user", Text: first.Text, RunnableWords: conn.runnableWordsIn(first.Text)})
+	shown := first.DisplayText()
+	b.send(fap.ServerMessage{ConversationID: b.convID, MessageID: msgID, Role: "user", Text: shown, RunnableWords: conn.runnableWordsIn(shown)})
 	if conn.OnUserMessage != nil {
 		conn.OnUserMessage()
 	}

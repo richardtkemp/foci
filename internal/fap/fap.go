@@ -1412,6 +1412,11 @@ type Command struct {
 	AgentID        string `json:"agentId,omitempty"`
 	Name           string `json:"name"`
 	Args           string `json:"args,omitempty"`
+	// QuotedText is the full text of the message that the first quote in Args
+	// was taken from (#3359). Only /facet and /fork read it: the new chat
+	// shows it above the first message, for display only. The agent never
+	// receives it (it already holds that message in context).
+	QuotedText string `json:"quotedText,omitempty"`
 }
 
 // ShellCancel asks the server to kill a running "!cmd" shell command (#2812).

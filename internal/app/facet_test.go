@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"foci/internal/command"
 	"foci/internal/fap"
@@ -440,5 +441,64 @@ func TestOpenSessionConversation_ReadableNameTitle(t *testing.T) {
 	}
 	if !landed {
 		t.Error("reply did not reach the new chat")
+	}
+}
+
+// TestMintFacetConversation_QuotedSource (#3359): a first message whose quote
+// came with its source shows the whole source above the text, between rules,
+// while the turn the agent gets is the text alone (display only; the agent
+// already holds the quoted message).
+func TestMintFacetConversation_QuotedSource(t *testing.T) {
+	idx := newTestIndex(t)
+	h := newTestHub()
+	h.deps = platform.ProviderDeps{SessionIndex: idx}
+	fa := registerFakeAgent(h, "ag")
+
+	const text = "> quoting a previous\n\nWhat does this mean?"
+	const source = "This is quoting a previous message in full."
+	if _, err := h.mintFacetConversation("ag", "ag/cbranch", command.FirstMessage{Text: text, UserID: "dev1", QuotedText: source}); err != nil {
+		t.Fatalf("mint: %v", err)
+	}
+	if fa.env == nil || fa.env.Text != text {
+		t.Fatalf("turn = %+v, want text %q only (no quoted source)", fa.env, text)
+	}
+	msgs := bufferedUserMessages(t, h.bindingForSession("ag/cbranch"))
+	if len(msgs) != 1 {
+		t.Fatalf("user messages in the new conversation = %v, want 1", msgs)
+	}
+	want := "---\n\n" + source + "\n\n---\n\n" + text
+	if msgs[0]["text"] != want {
+		t.Errorf("echo text = %q, want %q", msgs[0]["text"], want)
+	}
+	if msgs[0]["messageId"] != fa.env.Ref.MessageID {
+		t.Errorf("echo id %v is not the turn's ref %q", msgs[0]["messageId"], fa.env.Ref.MessageID)
+	}
+}
+
+// TestRouteCommand_CarriesQuotedText (#3359): the app's quotedText on a
+// Command frame reaches the command's Request.
+func TestRouteCommand_CarriesQuotedText(t *testing.T) {
+	h := newTestHub()
+	got := make(chan command.Request, 1)
+	reg := command.NewRegistry()
+	reg.Register(&command.Command{
+		Name: "facet",
+		Execute: func(_ context.Context, req command.Request, _ command.CommandContext) (command.Response, error) {
+			got <- req
+			return command.Response{}, nil
+		},
+	})
+	h.agents["ag"] = &appConn{hub: h, agentID: "ag", commands: reg}
+	c := fakeClient()
+	c.hub = h
+
+	h.routeCommand(c, fap.Command{ConversationID: "c1", AgentID: "ag", Name: "facet", Args: "> q\n\nwhy?", QuotedText: "the q message"}, "")
+	select {
+	case req := <-got:
+		if req.QuotedText != "the q message" || req.Args != "> q\n\nwhy?" {
+			t.Errorf("request = %+v, want QuotedText %q and the args unchanged", req, "the q message")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("command never dispatched")
 	}
 }

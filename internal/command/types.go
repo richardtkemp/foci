@@ -32,6 +32,10 @@ type Request struct {
 	// commands (/repeat) answer for nobody — but the presser is who is asking,
 	// so Caller() reports the presser to the operator gate (#2279).
 	PressedBy string
+	// QuotedText is the full text of the message the first quote in Args was
+	// taken from, as the app sent it (fap.Command.QuotedText, #3359). Only
+	// /facet and /fork read it, for display in the chat they create.
+	QuotedText string
 }
 
 // Source values for Request.Source — the transport a command arrived on.
@@ -250,6 +254,11 @@ type FirstMessage struct {
 	// requesting device for an app request, "" when the command came from
 	// another transport (its user id means nothing to the app).
 	UserID string
+	// QuotedText is the full message that the first quote in Text was taken
+	// from (#3359). The new chat shows it above Text, set off by rules. It
+	// is display only: the turn gets Text alone, because the agent already
+	// holds the quoted message in its context.
+	QuotedText string
 }
 
 // firstMessageFrom reads the first message a /fork or /facet request carries:
@@ -259,11 +268,21 @@ func firstMessageFrom(req Request) FirstMessage {
 	if text == "" {
 		return FirstMessage{}
 	}
-	first := FirstMessage{Text: text}
+	first := FirstMessage{Text: text, QuotedText: strings.TrimSpace(req.QuotedText)}
 	if req.Source == "app" {
 		first.UserID = req.UserID
 	}
 	return first
+}
+
+// DisplayText is what the new chat shows as the user's first message: Text,
+// and above it, when a quote's source came with it, the whole quoted message
+// between two rules (#3359, Dick 2026-12-04).
+func (f FirstMessage) DisplayText() string {
+	if f.QuotedText == "" {
+		return f.Text
+	}
+	return "---\n\n" + f.QuotedText + "\n\n---\n\n" + f.Text
 }
 
 // TokenCountCache caches token counting results so /context doesn't re-count every call.

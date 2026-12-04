@@ -285,6 +285,20 @@ func TestFacetFirstMessage(t *testing.T) {
 			t.Errorf("first messages = %+v, want [%+v]", firsts, want)
 		}
 	})
+	t.Run("app with quoted source", func(t *testing.T) {
+		var minted []string
+		var firsts []FirstMessage
+		cc := forkCC(t, nil, &minted, &firsts)
+		ctx := tools.WithSessionKey(context.Background(), "test/c1")
+		req := Request{Source: "app", UserID: "dev1", Args: "> q\n\nwhy?", QuotedText: " the whole q message \n"}
+		if _, err := FacetCommand().Execute(ctx, req, cc); err != nil {
+			t.Fatalf("execute: %v", err)
+		}
+		want := FirstMessage{Text: "> q\n\nwhy?", UserID: "dev1", QuotedText: "the whole q message"}
+		if len(firsts) != 1 || firsts[0] != want {
+			t.Errorf("first messages = %+v, want [%+v]", firsts, want)
+		}
+	})
 	for _, src := range []string{SourceTelegram, SourceDiscord} {
 		t.Run(src, func(t *testing.T) {
 			var minted []string
@@ -304,5 +318,17 @@ func TestFacetFirstMessage(t *testing.T) {
 				t.Errorf("refused facet created session files: before %v after %v", before, after)
 			}
 		})
+	}
+}
+
+// TestFirstMessageDisplayText (#3359): with a quoted source the new chat shows
+// the source between two rules, then the text; without one, the text alone.
+func TestFirstMessageDisplayText(t *testing.T) {
+	if got := (FirstMessage{Text: "hi"}).DisplayText(); got != "hi" {
+		t.Errorf("no source: %q, want %q", got, "hi")
+	}
+	got := (FirstMessage{Text: "> q\n\nwhy?", QuotedText: "the q message"}).DisplayText()
+	if want := "---\n\nthe q message\n\n---\n\n> q\n\nwhy?"; got != want {
+		t.Errorf("with source: %q, want %q", got, want)
 	}
 }
