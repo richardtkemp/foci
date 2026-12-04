@@ -289,7 +289,7 @@ func runningRecord(id string) spawnRecord {
 		ID: id, Parent: "test/imain", BranchKey: "test/imain/b" + id,
 		Description: "count the stars", Prompt: "count the stars",
 		Started: time.Now().Add(-time.Minute),
-		Running: true, Pending: []string{spawnMessagePrefix + "also the moons"},
+		Running: true, Pending: []string{spawnMessageLabel("test/imain") + "also the moons"},
 	}
 }
 

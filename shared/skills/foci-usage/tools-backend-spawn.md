@@ -25,6 +25,7 @@ Per-tool reference for the Claude Code (shell) backend. How `foci_*` shell funct
 
 ### `foci_spawn_send --id <name|spawn-id> "<message>"`
 - Tell a spawn more. A running spawn gets it folded into its current turn. A finished one resumes on its branch with its earlier context and reports a new `[SPAWN RESULT]`. A finished spawn is kept 1 h after it ends (at most 200 per session); after that, or once its cache is cold, start a new one; the error says which.
+- The spawn sees your message, and its first prompt, after a first line foci adds: `[MESSAGE FROM YOUR PARENT AGENT: <your agent id>]` (#3357).
 
 ### `foci_spawn_status [<name|spawn-id>] [--last N]`
 - With no id: the list of running and recently finished spawns of every mode, with their names (a direct spawn is listed while it runs too) and any the 1 h limit dropped. With a name or id: its state and its last N activity entries (what it was told, its text, its tool calls).

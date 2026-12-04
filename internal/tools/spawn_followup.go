@@ -9,9 +9,21 @@ import (
 	"time"
 )
 
-// spawnMessagePrefix heads a parent's message to its spawn, so the spawn can
-// tell it from its own task text.
-const spawnMessagePrefix = "[MESSAGE FROM YOUR PARENT AGENT]\n"
+// spawnMessageLabel is the first line foci puts on every input a parent gives
+// its spawn: its first prompt, each spawn_send message and the restated task
+// after a restart. It names the parent's agent (#3357), the first segment of
+// the session the spawn is keyed under, so a spawn's approval reviewer (Codex
+// auto_review) can trust one named parent and not others. Its format is an
+// external interface (Cam's Codex reviewer policy matches it): change it only
+// with that policy. Only foci writes it, always as the first line; what the
+// parent wrote follows, so a parent cannot put another agent's name first.
+// A parent key that does not parse gets the unnamed label.
+func spawnMessageLabel(parentSession string) string {
+	if agent := agentIDOf(parentSession); agent != "" {
+		return "[MESSAGE FROM YOUR PARENT AGENT: " + agent + "]\n"
+	}
+	return "[MESSAGE FROM YOUR PARENT AGENT]\n"
+}
 
 // spawnStatusDefaultLast is how many activity entries spawn_status shows for
 // one spawn when the caller does not say.
@@ -77,7 +89,7 @@ func (s *Spawner) send(ctx context.Context, idOrBranch, message string) (ToolRes
 	if snap.Mode == spawnModeShell {
 		return ToolResult{}, fmt.Errorf("%s is a shell job (#3286): it runs a command, with no model, so it takes no messages; spawn_stop stops it", snap.ID)
 	}
-	text := spawnMessagePrefix + message
+	text := spawnMessageLabel(parent) + message
 	agent := s.agentOf(snap.RunningSpawn)
 	if agent == nil {
 		return ToolResult{}, fmt.Errorf("spawn_send: agent not available")
@@ -120,7 +132,7 @@ func (s *Spawner) send(ctx context.Context, idOrBranch, message string) (ToolRes
 // showFollowup shows the parent's message to a running spawn in the app's
 // view of that spawn, after its first prompt and the text it has sent so far
 // (#2822). The message is shown as the parent wrote it, without
-// spawnMessagePrefix, like the first prompt and a resume's message.
+// spawnMessageLabel, like the first prompt and a resume's message.
 func (s *Spawner) showFollowup(parent, id, message string) {
 	if s.deps.Observer != nil {
 		s.deps.Observer.SpawnPrompt(parent, id, message)

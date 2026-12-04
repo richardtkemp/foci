@@ -134,8 +134,15 @@ func crossAgentChatSession(ctx context.Context, sessionKey string) (string, bool
 
 // runDirectAs runs a direct (non-background) spawn of mode on host: the
 // caller's own agent, or the target of a cross-agent spawn.
+//
+// A character spawn's prompt reaches its model as user input, so it starts
+// with the parent's label (#3357), as a background spawn's task does. Raw
+// (the prompt is its system prompt) and explore (read-only) take none.
 func (s *Spawner) runDirectAs(ctx context.Context, host *Spawner, mode, prompt, model, effort string) (ToolResult, error) {
 	owner := SessionKeyFromContext(ctx)
+	if mode == spawnModeCharacter {
+		prompt = spawnMessageLabel(owner) + prompt
+	}
 	if host != s {
 		ctx = crossAgentContext(ctx, host.deps.AgentID, owner)
 		owner = session.CrossAgentSpawnRoot(host.deps.AgentID)

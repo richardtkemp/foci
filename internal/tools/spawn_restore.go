@@ -235,7 +235,7 @@ func (s *Spawner) adoptSpawns() *spawnRestorePlan {
 			continue
 		}
 		p.resumes = append(p.resumes, pendingResume{rec: rec, host: host, agent: agent, base: base, stop: stop,
-			notice: host.withSteerNotice(spawnRestartNotice(rec.Prompt))})
+			notice: spawnMessageLabel(rec.Parent) + host.withSteerNotice(spawnRestartNotice(rec.Prompt))})
 	}
 	return p
 }
@@ -340,7 +340,8 @@ func (s *Spawner) resumeAfterRestart(host *Spawner, agent SpawnAgent, rec spawnR
 		shown := running
 		// The prefix goes in front of its name, which the app shows.
 		shown.Name = "(resumed after restart) " + running.Label()
-		s.deps.Observer.SpawnStarted(rec.Parent, shown, texts[0])
+		// The app shows it without the label (#3357), as a first prompt is.
+		s.deps.Observer.SpawnStarted(rec.Parent, shown, strings.TrimPrefix(texts[0], spawnMessageLabel(rec.Parent)))
 	}
 	_, _ = s.runBackground(context.Background(), agent, rec.Parent, running, texts, spawnCtx, cancel, "")
 }

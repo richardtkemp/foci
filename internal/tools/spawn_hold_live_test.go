@@ -269,7 +269,7 @@ func TestSpawnBranchTurn_RunOutlivingSpawnTakesItOver(t *testing.T) {
 	sink := hl.branchRun(t, nil)
 	close(agent.gates[0])
 
-	if msg := hl.spawnResult(t); !strings.Contains(msg, "result 0: run the suite") {
+	if msg := hl.spawnResult(t); !strings.Contains(msg, "result 0: "+testParentLabel+"run the suite") {
 		t.Errorf("first result = %q, want the spawn's own answer", msg)
 	}
 	waitUntil(t, "the run to take the spawn over", func() bool { return hl.logHas(tookOverNote) })

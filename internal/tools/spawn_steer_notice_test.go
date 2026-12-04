@@ -73,9 +73,9 @@ func TestSpawnSteerNoticeInFirstMessage(t *testing.T) {
 			if _, err := h.spawner.SpawnTool().Execute(h.ctx, json.RawMessage(tc.params)); err != nil {
 				t.Fatalf("spawn: %v", err)
 			}
-			want := "the task"
+			want := testParentLabel + "the task"
 			if tc.want {
-				want = "the task\n\n" + testSteerNotice
+				want = testParentLabel + "the task\n\n" + testSteerNotice
 			}
 			if got := agent.firstText(t); got != want {
 				t.Fatalf("first message = %q, want %q", got, want)

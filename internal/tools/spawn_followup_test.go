@@ -195,6 +195,10 @@ func waitStarted(t *testing.T, a *scriptedSpawnAgent, want int) {
 
 const branch = "test/imain/b1000000000"
 
+// testParentLabel is the label foci puts on a test/imain spawn's inputs
+// (#3357), written out so a change to its format fails here.
+const testParentLabel = "[MESSAGE FROM YOUR PARENT AGENT: test]\n"
+
 func TestSpawnSend_QueuedMessageRunsAsFollowUpTurn(t *testing.T) {
 	// A backend that cannot fold the message into the running turn gets it as a
 	// follow-up turn on the same branch, and the parent still hears ONE result:
@@ -211,7 +215,7 @@ func TestSpawnSend_QueuedMessageRunsAsFollowUpTurn(t *testing.T) {
 	close(agent.gates[0])
 	waitStarted(t, agent, 1)
 	msg := h.result(t)
-	if !strings.Contains(msg, "completed") || !strings.Contains(msg, "result 1: "+spawnMessagePrefix+"also tail the log") {
+	if !strings.Contains(msg, "completed") || !strings.Contains(msg, "result 1: "+testParentLabel+"also tail the log") {
 		t.Errorf("result = %q, want the follow-up turn's answer", msg)
 	}
 	calls, keys := agent.turns()
@@ -236,11 +240,11 @@ func TestSpawnSend_SteersRunningTurn(t *testing.T) {
 		t.Fatalf("send = %q, want it delivered into the running turn", got)
 	}
 	st := <-agent.steered
-	if st[0] != branch || st[1] != spawnMessagePrefix+"stop at the first error" {
+	if st[0] != branch || st[1] != testParentLabel+"stop at the first error" {
 		t.Errorf("steered %q into %q, want the prefixed message into %q", st[1], st[0], branch)
 	}
 	close(agent.gates[0])
-	if msg := h.result(t); !strings.Contains(msg, "result 0: watch the build") {
+	if msg := h.result(t); !strings.Contains(msg, "result 0: "+testParentLabel+"watch the build") {
 		t.Errorf("result = %q, want the one turn's answer", msg)
 	}
 	if calls, _ := agent.turns(); len(calls) != 1 {
@@ -331,7 +335,7 @@ func TestSpawnSend_ResumesFinishedSpawnAndStatusShowsActivity(t *testing.T) {
 	h := newFollowupHarness(agent)
 	id := h.start(t, "find the bug")
 	waitStarted(t, agent, 0)
-	if msg := h.result(t); !strings.Contains(msg, "result 0: find the bug") || !strings.Contains(msg, id) {
+	if msg := h.result(t); !strings.Contains(msg, "result 0: "+testParentLabel+"find the bug") || !strings.Contains(msg, id) {
 		t.Fatalf("first result = %q", msg)
 	}
 
@@ -345,7 +349,7 @@ func TestSpawnSend_ResumesFinishedSpawnAndStatusShowsActivity(t *testing.T) {
 		t.Fatalf("send to a finished spawn = %q, want it resumed", got)
 	}
 	waitStarted(t, agent, 1)
-	if msg := h.result(t); !strings.Contains(msg, "result 1: "+spawnMessagePrefix+"now fix it") {
+	if msg := h.result(t); !strings.Contains(msg, "result 1: "+testParentLabel+"now fix it") {
 		t.Errorf("second result = %q, want the resumed turn's answer", msg)
 	}
 	if _, keys := agent.turns(); len(keys) != 2 || keys[1] != branch {
@@ -361,7 +365,7 @@ func TestSpawnSend_ResumesFinishedSpawnAndStatusShowsActivity(t *testing.T) {
 		}
 	}
 	// The answer a backend already logged as a text block is not logged twice.
-	if n := strings.Count(st, "result 0: find the bug"); n > 1 {
+	if n := strings.Count(st, "result 0: "+testParentLabel+"find the bug"); n > 1 {
 		t.Errorf("first answer logged %d times:\n%s", n, st)
 	}
 }

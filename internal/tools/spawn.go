@@ -1768,7 +1768,9 @@ func (s *Spawner) launchBackground(ctx context.Context, agent SpawnAgent, parent
 	if running.Agent != "" {
 		kind += " as " + running.Agent
 	}
-	texts := []string{s.hostOf(running).withSteerNotice(prompt)}
+	// The model gets the label first (#3357), then the task; the tracker,
+	// log and app keep what the parent wrote.
+	texts := []string{spawnMessageLabel(parent) + s.hostOf(running).withSteerNotice(prompt)}
 	if wait != nil {
 		held, waiting, limit := s.slots.counts()
 		spawnLog.Infof("spawn=%s branch=%s parent=%s queued: %d running, limit %d, %d queued (itself included)",

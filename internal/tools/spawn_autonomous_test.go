@@ -65,7 +65,7 @@ func TestSpawnBranchTurn_FinishedSpawnReportsToSpawner(t *testing.T) {
 	h, parent := newAutonomousHarness(t, "auto2729a", agent)
 	id := h.start(t, "run the suite")
 	waitStarted(t, agent, 0)
-	if msg := h.resultFor(t, parent); !strings.Contains(msg, "result 0: run the suite") {
+	if msg := h.resultFor(t, parent); !strings.Contains(msg, "result 0: "+spawnMessageLabel(parent)+"run the suite") {
 		t.Fatalf("first result = %q", msg)
 	}
 	branchKey := parent + "/b1000000000"
@@ -158,7 +158,7 @@ func TestSpawnBranchTurn_QueuedMessageRunsAsFollowUp(t *testing.T) {
 		t.Errorf("autonomous run's result = %q", msg)
 	}
 	waitStarted(t, agent, 1)
-	if msg := h.resultFor(t, parent); !strings.Contains(msg, "result 1: "+spawnMessagePrefix+"also lint it") {
+	if msg := h.resultFor(t, parent); !strings.Contains(msg, "result 1: "+spawnMessageLabel(parent)+"also lint it") {
 		t.Errorf("follow-up result = %q, want the queued message's turn", msg)
 	}
 	if _, keys := agent.turns(); len(keys) != 2 || keys[1] != branchKey {
@@ -184,7 +184,7 @@ func TestSpawnBranchTurn_RunningSpawnKeepsItsRun(t *testing.T) {
 	sink.Emit(context.Background(), turnevent.TurnComplete{FinalText: "side note"})
 	h.noResult(t)
 	close(agent.gates[0])
-	if msg := h.resultFor(t, parent); !strings.Contains(msg, "result 0: run the suite") {
+	if msg := h.resultFor(t, parent); !strings.Contains(msg, "result 0: "+spawnMessageLabel(parent)+"run the suite") {
 		t.Errorf("result = %q, want the spawn's own run's", msg)
 	}
 	h.noResult(t)

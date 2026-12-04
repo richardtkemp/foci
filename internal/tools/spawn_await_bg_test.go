@@ -151,7 +151,7 @@ func TestSpawnAwait_WorkEndsWithoutWake(t *testing.T) {
 
 	h.setWork("")
 	msg := h.resultFor(t, parent)
-	if !strings.Contains(msg, "result 0: run the suite") || !strings.Contains(msg, spawnAwaitEndedNote) {
+	if !strings.Contains(msg, "result 0: "+spawnMessageLabel(parent)+"run the suite") || !strings.Contains(msg, spawnAwaitEndedNote) {
 		t.Errorf("result = %q, want the kept text and the no-answer note", msg)
 	}
 	if st := h.status(t, id); !strings.Contains(st, "completed") {
@@ -208,7 +208,7 @@ func TestSpawnAwait_SendTakesOverAndWaitsAgain(t *testing.T) {
 
 	h.setWork("")
 	msg := h.resultFor(t, parent)
-	if !strings.Contains(msg, "result 1: "+spawnMessagePrefix+"also lint it") {
+	if !strings.Contains(msg, "result 1: "+spawnMessageLabel(parent)+"also lint it") {
 		t.Errorf("result = %q, want the follow-up turn's text", msg)
 	}
 	if strings.Contains(msg, "result 0:") {
@@ -255,7 +255,7 @@ func TestSpawnAwait_NoWorkDeliversAtOnce(t *testing.T) {
 	h, parent := newAwaitHarness(t, "await2728f", agent)
 	h.start(t, "run the suite")
 	waitStarted(t, agent, 0)
-	if msg := h.resultFor(t, parent); !strings.Contains(msg, "result 0: run the suite") || strings.Contains(msg, spawnAwaitEndedNote) {
+	if msg := h.resultFor(t, parent); !strings.Contains(msg, "result 0: "+spawnMessageLabel(parent)+"run the suite") || strings.Contains(msg, spawnAwaitEndedNote) {
 		t.Errorf("result = %q, want the turn's text alone", msg)
 	}
 }
@@ -276,7 +276,7 @@ func TestSpawnAwait_FociBackgroundToolCall(t *testing.T) {
 	}
 	h.noResult(t)
 	h.spawner.deps.Notifier.MarkDone(branchKey)
-	if msg := h.resultFor(t, parent); !strings.Contains(msg, "result 0: fetch it") {
+	if msg := h.resultFor(t, parent); !strings.Contains(msg, "result 0: "+spawnMessageLabel(parent)+"fetch it") {
 		t.Errorf("result = %q", msg)
 	}
 }

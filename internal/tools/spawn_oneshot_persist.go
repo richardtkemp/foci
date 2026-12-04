@@ -363,6 +363,9 @@ func (s *Spawner) resumeOneShotAfterRestart(host *Spawner, rec spawnRecord, base
 			w.written = len(saved)
 		default:
 			p.prompt = spawnRestartNotice(rec.Prompt)
+			if rec.OneShot.Mode == spawnModeCharacter {
+				p.prompt = spawnMessageLabel(parent) + p.prompt // #3357, as its first prompt
+			}
 			if unreadable {
 				// Set the file aside for an empty one under the same key,
 				// rather than append to it: its session stays the spawn's
