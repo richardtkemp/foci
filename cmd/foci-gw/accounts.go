@@ -62,8 +62,10 @@ func accountFor(cfg *config.Config, spec delegator.Spec, as delegator.AccountSpe
 		o.Spend = backendSpend(spec.Name)
 	case as.Dir != "":
 		// The calls whose transcript is in the login's folder (#3291): what
-		// its cap in its agents' usage pace is learned from.
+		// its cap in its agents' usage pace is learned from. Its sessions per
+		// hour are the load the pick counts on it (#3362).
 		o.Spend = folderSpend(as.Dir)
+		o.Activity = folderActivity(as.Dir)
 	}
 	if spec.Supports(delegator.CapRelogin) {
 		if as.Host {
@@ -94,6 +96,25 @@ func folderSpend(dir string) func(from, to time.Time) ([]account.Spend, error) {
 	return ledgerSpend(func(l *accounting.Ledger, from, to time.Time) ([]accounting.CallCost, error) {
 		return l.FolderCosts(dir, from, to)
 	})
+}
+
+// folderActivity is the account.Options.Activity of the Claude Code login
+// whose config folder is dir: the sessions with a call whose transcript is in
+// it, per hour (#3362). With no ledger there are none, so the pick counts only
+// the sessions the pool itself bound.
+func folderActivity(dir string) func(from, to time.Time) ([]account.SessionHour, error) {
+	return func(from, to time.Time) ([]account.SessionHour, error) {
+		l := accounting.Live()
+		if l == nil {
+			return nil, nil
+		}
+		rows, err := l.FolderSessionHours(dir, from, to)
+		out := make([]account.SessionHour, len(rows))
+		for i, r := range rows {
+			out[i] = account.SessionHour{Session: r.Session, Hour: r.Hour, Last: r.Last}
+		}
+		return out, err
+	}
 }
 
 // ledgerSpend is an account.Options.Spend of the calls read reads from the

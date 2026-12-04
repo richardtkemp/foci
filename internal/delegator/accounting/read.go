@@ -207,6 +207,50 @@ func (l *Ledger) FolderCosts(dir string, from, to time.Time) ([]CallCost, error)
 	return scanCallCosts(rows, dir)
 }
 
+// SessionHour is one session's calls in one clock hour (UTC): the session
+// key, the hour's start and when its last call in the hour was billed.
+type SessionHour struct {
+	Session string
+	Hour    time.Time
+	Last    time.Time
+}
+
+// FolderSessionHours lists, per session and clock hour, the calls billed in
+// (from, to] whose session file is in dir (FolderCosts' rule), ordered by
+// hour then session: which sessions ran on the Claude Code login whose
+// config folder is dir, and when (#3362: the load each session puts on its
+// login in the account pick).
+func (l *Ledger) FolderSessionHours(dir string, from, to time.Time) ([]SessionHour, error) {
+	prefix := strings.TrimSuffix(dir, "/") + "/"
+	rows, err := l.db.Query(`SELECT session, substr(billed_at, 1, 13) AS hour, MAX(billed_at)
+		FROM api_calls
+		WHERE billed_at > ? AND billed_at <= ? AND substr(session_file, 1, ?) = ?
+		GROUP BY session, hour
+		ORDER BY hour, session`, formatTime(from), formatTime(to), len(prefix), prefix)
+	if err != nil {
+		return nil, fmt.Errorf("ledger: read the sessions in %s: %w", dir, err)
+	}
+	defer func() { _ = rows.Close() }()
+	var out []SessionHour
+	for rows.Next() {
+		var (
+			s          SessionHour
+			hour, last string
+		)
+		if err := rows.Scan(&s.Session, &hour, &last); err != nil {
+			return nil, fmt.Errorf("ledger: scan a session hour in %s: %w", dir, err)
+		}
+		if s.Hour, err = time.Parse("2006-01-02T15", hour); err != nil {
+			return nil, fmt.Errorf("ledger: session hour %q in %s: %w", hour, dir, err)
+		}
+		if s.Last, err = time.Parse(timeLayout, last); err != nil {
+			return nil, fmt.Errorf("ledger: session call billed_at %q in %s: %w", last, dir, err)
+		}
+		out = append(out, s)
+	}
+	return out, rows.Err()
+}
+
 // SessionStats is one session's totals, for /status and /context.
 type SessionStats struct {
 	// TurnCount counts the session's own turns: not compactions, nor the

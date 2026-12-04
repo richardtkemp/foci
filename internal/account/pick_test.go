@@ -2,6 +2,7 @@ package account
 
 import (
 	"errors"
+	"math"
 	"path/filepath"
 	"testing"
 	"time"
@@ -146,14 +147,14 @@ func TestPick_SkipsAccountsOwingALogin(t *testing.T) {
 }
 
 // TestScore_ReachedAndOldPeriods: a window reached in its current period
-// scores 0; a figure from before its window reset does not count (the
-// account scores as unused).
+// scores lowest (-Inf, below a loaded account, #3362); a figure from before
+// its window reset does not count (the account scores as unused).
 func TestScore_ReachedAndOldPeriods(t *testing.T) {
 	f, _ := newPickFixture(t, "a")
 	a := f.accts["a"]
 	now := time.Now()
 	d := buildDemand([]*Account{a}, now)
-	unused := d.score(a, now)
+	unused := d.score(a, now, 0)
 	if unused <= 0 {
 		t.Fatalf("unused score = %v", unused)
 	}
@@ -162,15 +163,15 @@ func TestScore_ReachedAndOldPeriods(t *testing.T) {
 		Windows: []delegator.UsageReportWindow{{Window: "seven_day", Used: &old, UsedUnit: delegator.UsageUnitPercent, ResetsAt: now.Add(-time.Hour)}}}); err != nil {
 		t.Fatal(err)
 	}
-	if s := d.score(a, now); s != unused {
+	if s := d.score(a, now, 0); s != unused {
 		t.Errorf("score = %v, want %v; a figure from before the reset must not count", s, unused)
 	}
 	if err := f.hist.Save(delegator.UsageReport{Source: "t", ReceivedAt: now, Backend: "claude-code", Account: "a", AgentID: "x",
 		Windows: []delegator.UsageReportWindow{{Window: "seven_day", Status: "rejected", LimitReached: true, ResetsAt: now.Add(time.Hour)}}}); err != nil {
 		t.Fatal(err)
 	}
-	if s := d.score(a, now); s != 0 {
-		t.Errorf("score = %v; want 0 for a reached window", s)
+	if s := d.score(a, now, 0); !math.IsInf(s, -1) {
+		t.Errorf("score = %v; want -Inf for a reached window", s)
 	}
 }
 
@@ -182,6 +183,9 @@ func TestPool_ChildKeepsItsAccountWhenTheRootIsReset(t *testing.T) {
 	st := memStore{}
 	p := NewPool(st, accts...)
 	const root, child = "agent/c1", "agent/c1/b1709596800"
+	// b more used, so the child's pick is a even with root's load on a (#3362).
+	f.report("a", map[string]float64{"seven_day": 10})
+	f.report("b", map[string]float64{"five_hour": 50, "seven_day": 10})
 	p.For(root)
 	if got := p.For(child); got != f.accts["a"] {
 		t.Fatalf("child on %s, want its root's a", got.Key())

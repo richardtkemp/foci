@@ -351,6 +351,9 @@ type demand struct {
 	ratio   map[string]float64 // by account key; missing = defaultShortRatio
 	// spendRate is by account key; missing = not learned (learnSpendRate).
 	spendRate map[string]float64
+	// sessionLoad is one active session's weight in the pick, in 7d percent
+	// per loadWindow (learnSessionLoad, else defaultSessionLoad; load.go).
+	sessionLoad float64
 }
 
 func (d *demand) shortRatio(key string) float64 {
@@ -365,7 +368,7 @@ func (d *demand) shortRatio(key string) float64 {
 // first figure) and the ratios. An account with no store, or whose figures
 // cannot be read, adds nothing.
 func buildDemand(accounts []*Account, now time.Time) *demand {
-	d := &demand{hour: hourOf(now), ratio: map[string]float64{}, spendRate: map[string]float64{}}
+	d := &demand{hour: hourOf(now), ratio: map[string]float64{}, spendRate: map[string]float64{}, sessionLoad: defaultSessionLoad}
 	hourly := map[int64]float64{}
 	start := int64(math.MaxInt64)
 	seen := map[*usagelog.Store]map[string]bool{}
@@ -409,15 +412,23 @@ func buildDemand(accounts []*Account, now time.Time) *demand {
 	}
 	if start < d.hour {
 		d.profile = newDemandProfile(hourly, start, d.hour)
+		from := max(start, d.hour-int64(loadLearnSpan/time.Hour))
+		active := activeHours(accounts, time.Unix(from*3600, 0).Add(-loadWindow), time.Unix(d.hour*3600, 0))
+		if w, ok := learnSessionLoad(hourly, active, from, d.hour); ok {
+			d.sessionLoad = w
+		}
 	}
 	return d
 }
 
-// score is a's T-profile score at now (see the file comment); larger is
-// better. An account with no stored figure counts as unused. A window whose
-// limit is reached in its current period (any window, as the #3186 rule
-// counts it) scores 0.
-func (d *demand) score(a *Account, now time.Time) float64 {
+// score is a's T-profile score at now (see the file comment) with sessions
+// sessions active on it (load.go: each takes d.sessionLoad from what is left
+// in each window, pro rata when the window resets within loadWindow, so a
+// loaded account can score below 0); larger is better. An account with no
+// stored figure counts as unused. A window whose limit is reached in its
+// current period (any window, as the #3186 rule counts it) scores lowest
+// (-Inf), below any loaded account.
+func (d *demand) score(a *Account, now time.Time, sessions int) float64 {
 	shortLeft, shortEnd := 100.0, now.Add(5*time.Hour)
 	longLeft, longEnd := 100.0, now.Add(7*24*time.Hour)
 	if a != nil && a.history != nil {
@@ -429,7 +440,7 @@ func (d *demand) score(a *Account, now time.Time) float64 {
 			for _, w := range cur.Windows {
 				live := w.ResetsAt.IsZero() || w.ResetsAt.After(now)
 				if w.LimitReached && live {
-					return 0
+					return math.Inf(-1)
 				}
 				short, long := isShort(w.Window), isLong(w.Window)
 				if (!short && !long) || !w.HasPercent {
@@ -448,8 +459,20 @@ func (d *demand) score(a *Account, now time.Time) float64 {
 			}
 		}
 	}
-	shortLeft *= d.shortRatio(a.Key())
+	shortLeft = shortLeft*d.shortRatio(a.Key()) - d.load(sessions, now, shortEnd)
+	longLeft -= d.load(sessions, now, longEnd)
 	return min(shortLeft/d.expect(now, shortEnd), longLeft/d.expect(now, longEnd))
+}
+
+// load is the use, in 7d percent, that sessions active sessions are expected
+// to add from now to end: d.sessionLoad each, pro rata when end is within
+// loadWindow.
+func (d *demand) load(sessions int, now, end time.Time) float64 {
+	if sessions <= 0 {
+		return 0
+	}
+	share := min(1, end.Sub(now).Hours()/loadWindow.Hours())
+	return float64(sessions) * d.sessionLoad * share
 }
 
 func (d *demand) expect(now, end time.Time) float64 {

@@ -42,6 +42,8 @@ type Account struct {
 	holds   *usagehold.Registry
 	history func() *usagelog.Store
 	spend   func(from, to time.Time) ([]Spend, error)
+	// activity: see Options.Activity.
+	activity func(from, to time.Time) ([]SessionHour, error)
 }
 
 // Options is what New builds an Account from.
@@ -66,6 +68,11 @@ type Options struct {
 	// login's cap in its pool's usage pace, #3291); nil when the calls of this
 	// one account are not known.
 	Spend func(from, to time.Time) ([]Spend, error)
+	// Activity lists, per session and clock hour, the sessions with a call
+	// on this login billed in (from, to] (load.go: the load sessions put on
+	// the login in the pick, #3362); nil when the calls of this one login are
+	// not known.
+	Activity func(from, to time.Time) ([]SessionHour, error)
 }
 
 // New returns the account o describes.
@@ -73,7 +80,7 @@ func New(o Options) *Account {
 	a := &Account{
 		spec: o.Spec, backend: o.Backend,
 		login: o.Login, session: o.LoginSession, warner: o.ExpiryWarner,
-		holds: o.Holds, history: o.History, spend: o.Spend,
+		holds: o.Holds, history: o.History, spend: o.Spend, activity: o.Activity,
 	}
 	if a.login == nil {
 		a.login = &relogin.Gate{}

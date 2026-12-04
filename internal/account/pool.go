@@ -52,6 +52,10 @@ type Pool struct {
 
 	mu    sync.Mutex
 	bound map[string]*Account // by session key
+	// placed is each binding the pool made in the last loadWindow, by
+	// session key: the session counts as load on that account in the pick
+	// from the moment it is bound, before it has made a call (load.go).
+	placed map[string]placement
 
 	// dmu guards dem, the pick's demand profile and ratios, rebuilt in the
 	// first pick of each clock hour (demandAt).
@@ -62,7 +66,7 @@ type Pool struct {
 // NewPool returns the pool of accounts (in the agent's configured order),
 // keeping its bindings in store; a nil store keeps them in memory only.
 func NewPool(store BindingStore, accounts ...*Account) *Pool {
-	return &Pool{accounts: accounts, store: store, bound: map[string]*Account{}}
+	return &Pool{accounts: accounts, store: store, bound: map[string]*Account{}, placed: map[string]placement{}}
 }
 
 // ForAgent sets the id of the agent whose pool p is and returns p. Call it
@@ -147,6 +151,9 @@ func (p *Pool) bind(sessionKey string, a *Account, store bool) *Account {
 		return prev
 	}
 	p.bound[sessionKey] = a
+	if store {
+		p.placed[sessionKey] = placement{acct: a, at: time.Now()}
+	}
 	if store && p.store != nil && sessionKey != "" {
 		if err := p.store.SetSessionMetadata(sessionKey, session.MetaKeyAccount, a.Key()); err != nil {
 			poolLog.Warnf("store the account of session %s: %v", sessionKey, err)
@@ -223,7 +230,8 @@ func (p *Pool) Next() *Account {
 //     another is open; of the open ones the one with the largest T-profile
 //     score wins (demand.score: the smaller of its 5h and 7d allowance left
 //     per expected demand until that window resets, from the last figures
-//     its sessions reported; an account with no figure counts as unused);
+//     its sessions reported, less the load of the sessions active on it now,
+//     #3362 load.go; an account with no figure counts as unused);
 //   - when every one holds or stops, the one whose hold lifts first wins
 //     (#3186 Q4; a hold with no known lift time comes last);
 //   - a tie goes to the first in the agent's list.
@@ -246,6 +254,7 @@ func (p *Pool) pick(now time.Time) *Account {
 		bestScore float64
 		bestLift  time.Time
 		d         *demand
+		active    map[string]int
 	)
 	for _, a := range cands {
 		st := a.Hold()
@@ -253,9 +262,9 @@ func (p *Pool) pick(now time.Time) *Account {
 		var score float64
 		if open {
 			if d == nil {
-				d = p.demandAt(now)
+				d, active = p.demandAt(now), p.activeSessions(now)
 			}
-			score = d.score(a, now)
+			score = d.score(a, now, active[a.Key()])
 		}
 		if best != nil {
 			switch {
@@ -329,6 +338,7 @@ func (p *Pool) Forget(sessionKey string) {
 	}
 	p.mu.Lock()
 	delete(p.bound, sessionKey)
+	delete(p.placed, sessionKey)
 	p.mu.Unlock()
 }
 

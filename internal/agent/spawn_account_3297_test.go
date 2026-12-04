@@ -260,8 +260,14 @@ func TestCrossAgentSpawn_ReserveReadsTheAccountItRunsOn(t *testing.T) {
 		t.Errorf("tgt2 batches ran on %v, want one on T1", keys(got))
 	}
 
+	// A fresh target: the spawn above is load on T1 now, which moves the
+	// next pick to T2 (#3362).
+	x = crossAgentPickSetup(t, "T2")
+	if got := x.tgt.Accounts().Next(); got != x.t1 {
+		t.Fatalf("setup: the pick is %s, want T1", got.Key())
+	}
 	x.mu.Lock()
-	x.low[x.t2], x.low[x.t1] = false, true
+	x.low[x.t1] = true
 	x.mu.Unlock()
 	res, err = x.spawn(false)
 	if err == nil {
@@ -270,7 +276,7 @@ func TestCrossAgentSpawn_ReserveReadsTheAccountItRunsOn(t *testing.T) {
 	if msg := err.Error(); !strings.Contains(msg, "allowance is running low") || !strings.Contains(msg, "tgt2") {
 		t.Errorf("refusal = %q, want tgt2's allowance running low", msg)
 	}
-	if n := len(x.runner.ran()); n != 1 {
-		t.Errorf("tgt2 batches run = %d, want still 1", n)
+	if n := len(x.runner.ran()); n != 0 {
+		t.Errorf("tgt2 batches run = %d, want none", n)
 	}
 }

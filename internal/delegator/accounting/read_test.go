@@ -244,7 +244,47 @@ func TestFolderCosts(t *testing.T) {
 	}
 }
 
-// TestLatestCallFill (#3333): the fill of the session's newest main-thread
+// TestFolderSessionHours (#3362): per session and clock hour, the calls
+// billed in (from, to] whose session file is in the folder, with the hour's
+// last call; FolderCosts' folder rule.
+func TestFolderSessionHours(t *testing.T) {
+	l, _ := openLedger(t)
+	mustUpdate(t, l, func(tx *Tx) error { return tx.RecordTurn(turn("T")) })
+	at := func(key, session, file string, m int) Call {
+		c := call(key, modelinfo.Tokens{modelinfo.ClassInput: 1000})
+		c.Session, c.SessionFile, c.BilledAt = session, file, t0.Add(time.Duration(m)*time.Minute)
+		return c
+	}
+	book(t, l,
+		at("a", "agent/c1", "/u/.claude/projects/p/s1.jsonl", 0), // at from: excluded
+		at("b", "agent/c1", "/u/.claude/projects/p/s1.jsonl", 5),
+		at("c", "agent/c1", "/u/.claude/projects/p/s1/subagents/x.jsonl", 20),
+		at("d", "agent/c2", "/u/.claude/projects/p/s2.jsonl", 30),
+		at("e", "agent/c1", "/u/.claude/projects/p/s1.jsonl", 70),
+		at("s", "agent/c3", "/u/.claude-stuart/projects/p/s3.jsonl", 10),
+		at("n", "agent/c4", "", 10),
+		at("z", "agent/c1", "/u/.claude/projects/p/s1.jsonl", 200), // after to
+	)
+	got, err := l.FolderSessionHours("/u/.claude", t0, t0.Add(2*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []SessionHour{
+		{Session: "agent/c1", Hour: t0, Last: t0.Add(20 * time.Minute)},
+		{Session: "agent/c2", Hour: t0, Last: t0.Add(30 * time.Minute)},
+		{Session: "agent/c1", Hour: t0.Add(time.Hour), Last: t0.Add(70 * time.Minute)},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("session hours = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i].Session != want[i].Session || !got[i].Hour.Equal(want[i].Hour) || !got[i].Last.Equal(want[i].Last) {
+			t.Errorf("row %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}
+
+// TestLatestCallFill (#3333):the fill of the session's newest main-thread
 // call, by billed_at, as every backend books it. A compaction booked after
 // that call makes it unknown (0): a compaction call (ccstream, the direct
 // API) or a compaction turn with no call (codex). A call billed after the

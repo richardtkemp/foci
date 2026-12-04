@@ -19,11 +19,13 @@ func TestPool_FreshChildTakesThePick(t *testing.T) {
 	a, b := testAccount("a"), testAccount("b")
 	const root = "agent/c1"
 	st := memStore{root + "\x00" + session.MetaKeyAccount: "b"}
-	p := NewPool(st, a, b)
-	if got := p.For(root); got != b {
-		t.Fatalf("setup: root on %v, want b", got.Key())
-	}
 	for _, child := range []string{root + "/b1709596800", root + "/i1709596801"} {
+		// A pool each: a child the pool binds counts as load on its account
+		// in the next pick (#3362), which would move the second child.
+		p := NewPool(st, a, b)
+		if got := p.For(root); got != b {
+			t.Fatalf("setup: root on %v, want b", got.Key())
+		}
 		if got := p.For(child); got != a {
 			t.Errorf("fresh child %s on %v, want the pick (a), not its root's b", child, got.Key())
 		}
