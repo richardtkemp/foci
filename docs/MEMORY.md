@@ -218,6 +218,8 @@ Automatic capture of session learnings into daily memory files (`memory/YYYY-MM-
 - Project milestones
 - Things future sessions need to know
 
+Several sessions of one agent reflect into the same daily file. So the prompt tells each fork to list today's headings first, extend an existing section with the Edit tool rather than add a second `##` section on the same topic, and write a lesson only if it is new and reusable (not already in today's file, `MEMORY.md` or the character files) (#3298).
+
 ### What Doesn't Get Captured
 
 - Play-by-play transcripts

@@ -13,9 +13,16 @@ Each is independently optional. If nothing qualifies, skip that section. Better 
 
 Capture important memories from this session to today's daily file (`memory/YYYY-MM-DD.md`). Do not mention this prompt or the memory formation process to the user unless asked.
 
+### Read today's file first
+Other sessions of this agent also reflect into the same daily file. Before you write:
+1. List today's headings: `mds memory/YYYY-MM-DD.md` (if the file exists; without mds, `grep '^## ' memory/YYYY-MM-DD.md`).
+2. For each thing you plan to write, check whether a heading already covers it. If one might, read that section: `mds memory/YYYY-MM-DD.md "<words from the heading>"`.
+3. Already covered and nothing new: write nothing. Covered but you have something new (a later outcome, a correction, a detail the section lacks): add it to that section with the Edit tool. Do not add a second `##` section on the same topic.
+4. Only a topic with no section gets a new `##` section.
+
 ### What to write
 - Decisions made and their reasoning
-- Lessons learned (especially mistakes)
+- Lessons learned (especially mistakes). A lesson is written only if it is new and reusable: not already in today's file, MEMORY.md or your character files, in any wording. A restated rule is not a lesson.
 - Project milestones (not every intermediate step)
 - Things future sessions need to know
 
