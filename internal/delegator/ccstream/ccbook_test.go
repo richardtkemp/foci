@@ -174,6 +174,7 @@ func replay(t *testing.T, name string) (*testBook, map[string]ModelUsage, replay
 	t.Helper()
 	fx := loadReplay(t, name)
 	tb := newTestBook(t, fx.Baseline)
+	tb.setVersion("2.1.280") // the captures predate CC 2.1.326, which counts interrupted calls (#3264)
 	start := tb.clock
 	var final map[string]ModelUsage
 	for _, e := range fx.Events {
@@ -517,6 +518,7 @@ func TestRemainderOnlyAtQuietPoints(t *testing.T) {
 // exact; swapping either would make it wrong.
 func TestInterruptedVersusStopless(t *testing.T) {
 	tb := newTestBook(t, nil)
+	tb.setVersion("2.1.325") // a CC that counts an interrupted call nowhere (#3264)
 	tb.streamNamed("m1", "", "T1", tb.clock)
 	tb.mainLine(line("m1", opus, tb.clock, "", 300, 1, 0, 0, 0)) // interrupted: never completes
 	tb.tailOpened("agent-a", "T1")
@@ -557,6 +559,7 @@ func TestInterruptedVersusStopless(t *testing.T) {
 // IS counted by CC, as the Oct 2 and Oct 5 captures show.
 func TestSubagentAbortedMidStreamIsInterrupted(t *testing.T) {
 	tb := newTestBook(t, nil)
+	tb.setVersion("2.1.325") // a CC that counts an interrupted call nowhere (#3264)
 	tb.tailOpened("agent-a", "T1")
 	tb.subLine("agent-a", "T1", line("ran", opus, tb.clock, "", 2, 4, 1000, 100, 0))
 	tb.subSignal("agent-a", ccSignalToolResult)
@@ -591,6 +594,7 @@ func TestSubagentAbortedMidStreamIsInterrupted(t *testing.T) {
 // probe in notes/2584.md reproduced it and the counted control below.
 func TestSubagentStoppedAfterToolRanIsInterrupted(t *testing.T) {
 	tb := newTestBook(t, nil)
+	tb.setVersion("2.1.325") // a CC that counts an interrupted call nowhere (#3264)
 	tb.tailOpened("agent-a", "T1")
 	tb.subSignal("agent-a", ccSignalRequest)
 	tb.subLine("agent-a", "T1", line("done", opus, tb.clock, "", 2, 3, 47347, 4302, 0))

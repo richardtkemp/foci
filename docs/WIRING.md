@@ -2291,13 +2291,18 @@ transcript line on the turn that named it, only if the stream named it — a lin
 is a history copy (F1b: re-appended after every 2nd compaction, batch writes) and is dropped,
 as is a re-append of a call already booked; a named call seen only at a stopless line is
 `interrupted` — booked and priced from it at the result's settle, excluded from the
-remainder; a subagent call books on its spawning turn, `completed` on its stop_reason line or
+remainder before CC 2.1.326 (see below); a subagent call books on its spawning turn, `completed` on its stop_reason line or
 `stopless` at the next id in its file or its tail's close — or `interrupted`, excluded from the
 remainder, when a bare `[Request interrupted by user]` record aborts its own request: in a
 transcript that records each request (`api-request`, CC 2.1.300+), when no `api-request`
 came after its line (#2584: CC runs a tool while the response still streams, so a tool_result
 does not prove the request finished); in an older one, when no tool_result came between
-(#2399). CC counts such a request nowhere. The transcript's user and `api-request` records
+(#2399). A CC before 2.1.326 counts such a request nowhere. From 2.1.326 (`ccCountsAbortedFrom`,
+`ccBook.countsAborted`, #3264) CC's modelUsage counts an aborted request (input and cache as on
+the line, output as an estimate), so an `interrupted` call is subtracted from the remainder like
+any call, its detail carries `cc_counted`, and the output CC estimated beyond the line's
+placeholder lands in the remainder as output-only overhead; an unreported or unparsed version
+counts as current. The transcript's user and `api-request` records
 reach the book as `ccSubSignal` — billed at its own line's time (so a
 subagent running past midnight books each call to its own day), and a subagent line billed
 before the process launched is skipped — which is also why a reactivation tail, re-reading
@@ -2334,7 +2339,9 @@ just settled join the process total, and `checkDivergence` compares, per model, 
 since launch (`modelUsage.costUSD` less the launch baseline's) with the ledger's price of
 everything booked in the process that CC counts: beyond `delegator.CostDivergenceTolerance`
 (3%, both sides under $0.01 skipped, a model with an unpriced call skipped) it alarms
-`invCostDivergence`, the interrupted calls' price shown beside (CC counts them nowhere). A
+`invCostDivergence`, the interrupted calls' price shown beside where CC counts them nowhere (before CC
+2.1.326; from 2.1.326 CC counts them and they are subtracted and checked like any call, detail
+`cc_counted`, `ccCountsAbortedFrom`, #3264). A
 remainder's TTL solve makes its own window match CC's cost exactly, so the check bites on
 the counted calls' rates and on an unsolved remainder. `checkOverhead` alarms
 `invOverheadBounded` when one remainder's overhead (not a compaction) exceeds both $0.50 and

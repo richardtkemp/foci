@@ -28,7 +28,8 @@ import (
 //   - per CC process: CC's OWN cumulative cost (a report − the baseline it
 //     started from) against the adapter's price of the calls that report
 //     counts — the design's divergence check, interrupted calls excluded
-//     because CC counts them nowhere (shadowProcesses);
+//     where CC counts them nowhere (before CC 2.1.326; from it the book
+//     marks them cc_counted, #3264) (shadowProcesses);
 //   - totals and per UTC day, with the adapter's remainder (overhead and
 //     compaction) and interrupted spend broken out.
 //
@@ -269,7 +270,7 @@ type shadowUsage struct {
 	tokens modelinfo.Tokens
 }
 
-// shadowCall is one booked, non-interrupted call of a process.
+// shadowCall is one booked call of a process that CC counts.
 type shadowCall struct {
 	model  string
 	window int64 // the result window it was booked in; a remainder's through_window
@@ -396,15 +397,17 @@ func shadowProcessReports(db *sql.DB, from string) (map[string][]shadowReportAt,
 	return out, order, rows.Err()
 }
 
-// shadowProcessCalls reads the booked, non-interrupted calls of the given
-// processes, with their counts folded onto the reports' classes.
+// shadowProcessCalls reads the booked calls of the given processes that CC
+// counts (an interrupted call only where the book marked it cc_counted, CC
+// 2.1.326+, #3264), with their counts folded onto the reports' classes.
 func shadowProcessCalls(db *sql.DB, scopes map[string][]shadowReportAt, ttl map[int64]shadowTTLCall) (map[string][]shadowCall, error) {
 	rows, err := db.Query(`SELECT a.id, json_extract(a.detail, '$.scope'), a.model,
 			COALESCE(json_extract(a.detail, '$.window'), json_extract(a.detail, '$.through_window')),
 			c.cost_usd, t.class, t.count
 		FROM shadow.api_calls a JOIN shadow.call_costs c ON c.id = a.id
 		LEFT JOIN shadow.call_tokens t ON t.call_id = a.id
-		WHERE a.backend = 'ccstream' AND a.finality <> 'interrupted' AND json_extract(a.detail, '$.scope') IS NOT NULL
+		WHERE a.backend = 'ccstream' AND (a.finality <> 'interrupted' OR json_extract(a.detail, '$.cc_counted') = 1)
+			AND json_extract(a.detail, '$.scope') IS NOT NULL
 		ORDER BY a.id`)
 	if err != nil {
 		return nil, err

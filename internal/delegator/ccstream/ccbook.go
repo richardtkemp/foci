@@ -13,8 +13,12 @@
 //     stream named it.
 //   - Finality (F1): a main line with a stop_reason is final. A named call seen
 //     only without one was INTERRUPTED (P0-e): it is booked from its line at the
-//     run's result, PRICED (Dick, 2026-09-29 12:08), and kept out of the
-//     remainder subtraction, because CC counts it nowhere.
+//     run's result, PRICED (Dick, 2026-09-29 12:08). Before CC 2.1.326 CC counts
+//     it nowhere, so it is kept out of the remainder subtraction; from 2.1.326
+//     CC's modelUsage counts it (input and cache as on the line, output as an
+//     estimate), so it is subtracted like any call, and the output CC credited
+//     beyond the line's placeholder lands in the remainder as output-only
+//     overhead (ccCountsAbortedFrom, #3264).
 //   - A SUBAGENT call is booked from its own transcript on the turn that
 //     spawned the subagent, completed on its stop_reason line, or — never
 //     completed — as `stopless` at its last-seen counts when a later id appears
@@ -23,8 +27,9 @@
 //     aborted mid-stream: a bare "[Request interrupted by user]" record after
 //     its line, with no api-request record between (#2584; CC 2.1.300+ writes
 //     one per request) — or, in an older transcript with none, no tool_result
-//     between (#2399) — means CC never finished the request and counts it
-//     nowhere, so it books `interrupted` like a main call. A tool_result alone
+//     between (#2399) — means CC never finished the request, so it books
+//     `interrupted` like a main call, under the same version rule: counted
+//     nowhere before CC 2.1.326, counted from it (#3264). A tool_result alone
 //     proves nothing: CC runs the tool while the response still streams.
 //     A Workflow run's agents are subagents of the turn that invoked the Workflow (#2130): the run is
 //     opened as an agent on that turn, and each of its agents under it.
@@ -82,7 +87,8 @@
 //   - CHECKS (#2111 §8), once the booked set is what CC counted — at each
 //     quiet point's remainder and at exit: per model, CC's own cost since
 //     launch against the ledger's price of the process's counted calls and
-//     remainders (invCostDivergence, interrupted calls on neither side); and
+//     remainders (invCostDivergence, interrupted calls CC does not count on
+//     neither side); and
 //     an overhead remainder larger than both $0.50 and 2% of its window's
 //     cost (invOverheadBounded): a WARN when every overhead model's spend has a
 //     known cause (output only, CC bug #84223; Haiku input/output in a window
@@ -577,6 +583,54 @@ func (c *ccBook) setVersion(v string) {
 	}
 }
 
+// ccCountsAbortedFrom is the first CC version whose modelUsage counts an
+// aborted request (#3264). From 2.1.326 the stream attempt's `finally` credits
+// any request whose message_start arrived and that did not end in an API
+// error: input and cache as reported, output at the greatest of the reported
+// count, message_start's and an estimate from the partial blocks. Probed with
+// a fake API (notes/3264): an interrupted main-thread call and a subagent call
+// aborted mid-stream (interrupt or stop_task) are in modelUsage on 2.1.326 and
+// 2.1.335, and in neither on 2.1.325.
+var ccCountsAbortedFrom = [3]int{2, 1, 326}
+
+// countsAborted reports whether this process's CC counts an aborted request in
+// modelUsage. A version not reported or not parsed counts as a current one:
+// if it is in fact older, the subtraction goes negative and alarms, where the
+// other guess would double-book silently.
+func (c *ccBook) countsAborted() bool {
+	v := c.version.Load()
+	if v == nil {
+		return true
+	}
+	got, ok := parseCCVersion(*v)
+	if !ok {
+		return true
+	}
+	return slices.Compare(got[:], ccCountsAbortedFrom[:]) >= 0
+}
+
+// parseCCVersion reads "major.minor.patch" from the front of a CC version
+// string ("2.1.335", "2.1.335 (Claude Code)").
+func parseCCVersion(s string) ([3]int, bool) {
+	var v [3]int
+	s = strings.TrimSpace(s)
+	if i := strings.IndexAny(s, " -+"); i >= 0 {
+		s = s[:i]
+	}
+	parts := strings.Split(s, ".")
+	if len(parts) != 3 {
+		return v, false
+	}
+	for i, p := range parts {
+		n, err := strconv.Atoi(p)
+		if err != nil || n < 0 {
+			return v, false
+		}
+		v[i] = n
+	}
+	return v, true
+}
+
 // alarm raises an invariant violation on this process, tagged with its CC
 // version.
 func (c *ccBook) alarm(inv, detail string) {
@@ -905,9 +959,10 @@ func (c *ccBook) subLine(agent, turn string, l *ccLine) {
 
 // subSignal handles a tool_result, api-request or interrupt record of a
 // subagent's transcript. A bare interrupt aborts the request in flight. When
-// that is the pending call's own request, CC never finished it, so modelUsage
-// counts it nowhere, like an interrupted main-thread call: it is booked
-// priced and kept out of the remainder subtraction (#2399).
+// that is the pending call's own request, CC never finished it: it books
+// `interrupted` like an interrupted main-thread call, priced, and (before CC
+// 2.1.326, which counts it nowhere) kept out of the remainder subtraction
+// (#2399, #3264).
 //
 // Whose request was in flight: in a transcript that records each request
 // (CC 2.1.300+), pending's own unless an api-request came after its line
@@ -1235,10 +1290,20 @@ func (c *ccBook) closeWindows(w int) {
 	clear(c.held)
 }
 
-// bookCall books one call and, unless CC counts it nowhere (interrupted),
-// adds it to its window's counted sums.
+// bookCall books one call and, unless CC counts it nowhere (interrupted, on a
+// CC before ccCountsAbortedFrom), adds it to its window's counted sums. From
+// that version an interrupted call is counted like any other: its counts are
+// subtracted from the remainder and it is on the ledger's side of the
+// divergence check. Its line holds placeholder output and CC credits an
+// estimate, so the difference lands in the window's remainder as output-only
+// overhead. Its detail says "cc_counted" so a reader of the ledger can tell.
 func (c *ccBook) bookCall(l *ccLine, turn, actor string, window int, finality string) {
 	c.done[l.id] = true
+	uncounted := finality == accounting.FinalityInterrupted && !c.countsAborted()
+	detail := map[string]any{"scope": c.scope, "window": window}
+	if finality == accounting.FinalityInterrupted && !uncounted {
+		detail["cc_counted"] = true
+	}
 	b, err := c.l.RecordCall(accounting.Turn{
 		TurnID: turn, Session: c.session, AgentID: c.agentID, Backend: accounting.BackendCCStream,
 		Source: c.turnSource(turn), StartedAt: c.billedAt(l.at),
@@ -1247,7 +1312,7 @@ func (c *ccBook) bookCall(l *ccLine, turn, actor string, window int, finality st
 		Session: c.session, AgentID: c.agentID, TurnID: turn, Actor: actor,
 		Kind: accounting.KindCall, Finality: finality, ClassMethod: l.method,
 		BilledAt: c.billedAt(l.at), Tokens: l.tokens, StopReason: l.stopReason, SessionFile: c.sessionFile,
-		Detail: l.cache.Detail(map[string]any{"scope": c.scope, "window": window}), Cache: l.cache,
+		Detail: l.cache.Detail(detail), Cache: l.cache,
 	}, nil)
 	if err != nil {
 		c.lg.Warnf("ledger: book %s: %v", l.id, err)
@@ -1261,7 +1326,7 @@ func (c *ccBook) bookCall(l *ccLine, turn, actor string, window int, finality st
 	}
 	// Priced as the call_costs view prices it: its counts at its billing time.
 	usd, priced := modelinfo.CostAsOf(l.model, c.billedAt(l.at), l.tokens)
-	if finality == accounting.FinalityInterrupted {
+	if uncounted {
 		c.interrupted[l.model] += usd
 		return
 	}
@@ -1634,8 +1699,10 @@ func onlyOutput(t modelinfo.Tokens) bool {
 // checkDivergence compares, per model, CC's own cost since this process
 // launched with the ledger's price of everything booked in the process that CC
 // counts (#2111 §8.1). Run once the booked set is exactly what CC counted: at
-// a quiet point's remainder and at exit. Interrupted calls are in neither
-// side (CC counts them nowhere) and are shown beside; an unbilled refused
+// a quiet point's remainder and at exit. Interrupted calls a CC before
+// 2.1.326 counts nowhere are in neither side and are shown beside (from
+// 2.1.326 CC counts them, and they are booked on the ledger's side, #3264);
+// an unbilled refused
 // attempt (#2200) is taken off CC's side, which counts it though it was not
 // billed, and shown beside too. A model with an
 // unpriced booking is skipped: invClassNoRate / invModelNotInTable already

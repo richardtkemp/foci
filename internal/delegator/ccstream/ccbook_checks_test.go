@@ -100,6 +100,7 @@ func TestCostDivergenceAlarm(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tb := newTestBook(t, map[string]ModelUsage{tc.model: {InputTokens: 5000, CostUSD: 3}})
+			tb.setVersion("2.1.325") // a CC that counts an interrupted call nowhere (#3264)
 			tb.streamNamed("m0", "", "T1", tb.clock)
 			tb.mainLine(line("m0", tc.model, tb.clock, "", 300, 1, 0, 0, 0)) // interrupted
 			tb.streamNamed("m1", "", "T1", tb.clock)

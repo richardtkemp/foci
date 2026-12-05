@@ -53,10 +53,11 @@ const (
 	// FinalityStopless is a subagent message with no completed line: final
 	// input and cache counts, placeholder output (#2111 §4).
 	FinalityStopless = "stopless"
-	// FinalityInterrupted is a CC main-thread call that was interrupted: sent
-	// and billed, but counted nowhere by CC itself (#2112 P0-e). Booked AND
-	// priced like any call (Dick, 2026-09-29 12:08, #2111 §13.8), and kept out
-	// of the remainder subtraction.
+	// FinalityInterrupted is a CC call that was interrupted mid-stream: sent
+	// and billed. Booked AND priced like any call (Dick, 2026-09-29 12:08,
+	// #2111 §13.8). A CC before 2.1.326 counts it nowhere (#2112 P0-e), so it
+	// is kept out of the remainder subtraction; from 2.1.326 CC counts it, it
+	// is subtracted, and its detail carries cc_counted (#3264).
 	FinalityInterrupted = "interrupted"
 	// FinalityDerived is a remainder: overhead or a compaction.
 	FinalityDerived = "derived"
