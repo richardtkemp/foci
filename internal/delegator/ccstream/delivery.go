@@ -224,6 +224,22 @@ func (b *Backend) handBackPending() {
 	if len(pending) == 0 {
 		return
 	}
+	b.mu.Lock()
+	killing := b.killing
+	b.mu.Unlock()
+	if killing {
+		// Killed for a stopped spawn (#3303): what the process had not
+		// consumed was meant for the run that was stopped.
+		// OnDropped also takes each off the persisted undelivered store, so
+		// a restart does not redeliver it.
+		b.logger().Infof("%s: %d pending, dropped (the process was killed for a stop)", handBackDoneLog, len(pending))
+		if h := b.hooks(); h.OnDropped != nil {
+			for _, p := range pending {
+				h.OnDropped(p)
+			}
+		}
+		return
+	}
 	handedBack := 0
 	defer func() {
 		b.logger().Infof("%s: %d pending, %d handed back for redelivery", handBackDoneLog, len(pending), handedBack)

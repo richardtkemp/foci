@@ -65,6 +65,7 @@ var spec = delegator.Spec{
 		delegator.CapStopSubagents:  delegator.Yes(),
 		delegator.CapStopCommands:   delegator.Yes(),
 		delegator.CapStopTask:       delegator.Yes(),
+		delegator.CapKill:           delegator.Yes(),
 		delegator.CapSubagentStatus: delegator.Yes(),
 
 		delegator.CapPermissionResponse: delegator.Yes(),

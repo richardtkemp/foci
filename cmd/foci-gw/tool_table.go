@@ -790,6 +790,14 @@ func (d *toolDeps) getSpawner() *tools.Spawner {
 				ag.CloseSpawnBranchNow(bk)
 			}
 		},
+		KillBranch: func(bk string) {
+			if d.agLazy == nil {
+				return
+			}
+			if ag := d.agLazy(); ag != nil {
+				ag.KillSpawnBranch(bk)
+			}
+		},
 		// #3286: a depth leaf's shell jobs; set on the agent once its
 		// rules are built (configureDelegated), so read per call.
 		ShellJobs: func() *tools.ShellJobEnv {

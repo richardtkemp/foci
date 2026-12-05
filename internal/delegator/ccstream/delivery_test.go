@@ -483,3 +483,29 @@ func TestFinalizeExit_ReaderDrainsAcksBeforeHandBack(t *testing.T) {
 		t.Fatalf("consumed = %v, want [U0 U1]", consumed)
 	}
 }
+
+// #3303: a backend killed for a stopped spawn hands nothing back for
+// redelivery: the unconsumed input (a message steered in before the stop)
+// is dropped, off the persisted store too (OnDropped). Fail-arm: without the
+// killing check both inputs are handed back and run after the stop.
+func TestHandBackPending_KilledDropsAll(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	b := newTestBackend(&bytes.Buffer{})
+	b.workDir = "/work/agent"
+	b.sessionID = "sess-killed"
+	rec := &hookRecorder{}
+	b.SetDeliveryHooks(rec.hooks())
+	for _, id := range []string{"x", "y"} {
+		_ = b.trackWrite(trackedInput{id: id}, func(string) error { return nil })
+	}
+	b.mu.Lock()
+	b.killing = true
+	b.mu.Unlock()
+	b.handBackPending()
+	if len(rec.undelivered) != 0 {
+		t.Fatalf("undelivered = %v, want nothing handed back after a kill", rec.undelivered)
+	}
+	if got := strings.Join(ids(rec.dropped), ","); got != "x,y" {
+		t.Fatalf("dropped = %q, want x,y", got)
+	}
+}

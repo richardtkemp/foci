@@ -101,6 +101,11 @@ func (s *Spawner) send(ctx context.Context, idOrBranch, message string) (ToolRes
 	if msg := usageHoldRefusal(agent, snap.BranchKey); msg != "" {
 		return ToolResult{}, fmt.Errorf("NOT delivered to spawn %s: %s", snap.ID, msg)
 	}
+	if snap.Stopping {
+		// A stopped spawn takes no more input (#3303): steered in, the
+		// message would start its work again after the stop.
+		return ToolResult{}, fmt.Errorf("NOT delivered: spawn %s is being stopped (%s). Once it has ended, spawn_send resumes it", snap.ID, spawnState(snap, time.Now()))
+	}
 	if snap.Running {
 		if st, ok := agent.(SpawnSteerer); ok && st.SteerTurn(ctx, snap.BranchKey, text) {
 			tr.appendLog(parent, snap.ID, "message", "(steered into the running turn) "+message)
@@ -418,10 +423,11 @@ func (s *Spawner) stop(caller, id string) (ToolResult, error) {
 	if err != nil {
 		return ToolResult{}, err
 	}
-	if _, stopped := tr.stopOne(parent, snap.ID); !stopped {
-		if snap.Running {
-			// Stopped already, and its run has not ended yet (#3166).
-			return TextResult(fmt.Sprintf("Spawn %s is already being stopped; its run has not ended yet (%s).", snap.ID, spawnState(snap, time.Now()))), nil
+	if _, stopped, again := tr.stopOne(parent, snap.ID); !stopped {
+		if again {
+			// Stopped already, and its run has not ended yet (#3166): it
+			// is stopped again (#3303).
+			return TextResult(fmt.Sprintf("Spawn %s was already being stopped and its run had not ended yet (%s): stopped it again, ending its backend now.", snap.ID, spawnState(snap, time.Now()))), nil
 		}
 		return TextResult(fmt.Sprintf("Spawn %s is not running (%s).", snap.ID, spawnState(snap, time.Now()))), nil
 	}

@@ -340,6 +340,16 @@ type SubagentStopper interface {
 	StopSubagents(ctx context.Context) (int, error)
 }
 
+// Killer is optionally implemented by backends that can end their process at
+// once, for a stopped spawn (#3303). Unlike Close it gives the process no
+// grace to finish: Claude Code, closed gracefully, first runs the input it
+// already queued (a message steered in before the stop), tool calls included.
+// The input the process never consumed is dropped, not handed back for
+// redelivery. The conversation stays resumable.
+type Killer interface {
+	Kill() error
+}
+
 // CommandStopper is optionally implemented by backends that can stop their
 // background shell commands. Returns how many it stopped.
 type CommandStopper interface {

@@ -333,6 +333,16 @@ func (a *Agent) CloseSpawnBranchNow(branchKey string) {
 	}
 }
 
+// KillSpawnBranch ends the backend of a stopped spawn's branch at once
+// (DelegatedManager.KillSession, #3303): no tool call runs after the stop,
+// and the input it had queued is dropped. A no-op for an API agent, whose
+// spawn turns end with their ctx.
+func (a *Agent) KillSpawnBranch(branchKey string) {
+	if a.DelegatedManager != nil {
+		a.DelegatedManager.KillSession(branchKey, "its spawn was stopped")
+	}
+}
+
 // SessionLiveWork reports whether sessionKey has work in flight: a turn
 // running (foci's or one its backend runs) or input waiting for it, held
 // by the usage hold included. Background work alone (a subagent, a

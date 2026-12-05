@@ -23,6 +23,7 @@ type capMock struct {
 	inFlight  atomic.Bool
 	subagents atomic.Bool
 	awaiting  atomic.Bool
+	killed    atomic.Bool
 }
 
 func (c *capMock) IsTurnInFlight() bool { return c.inFlight.Load() }
@@ -688,5 +689,43 @@ func TestCloseSessionNow_ClosesWithBackgroundWorkKeepsResume(t *testing.T) {
 	}
 	if r.m.CloseSessionNow(k, "test") {
 		t.Fatal("second CloseSessionNow reported a close")
+	}
+}
+
+// Kill records a kill, as delegator.Killer (#3303), and closes like Close.
+func (m *capMock) Kill() error {
+	m.killed.Store(true)
+	return m.Close()
+}
+
+// TestKillSession_KillsAndKeepsResume is #3303: a stopped spawn's backend is
+// ended through delegator.Killer (no grace for queued input), although it
+// still runs a turn, and its resume ID is kept for a later spawn_send.
+// Fail-arm: CloseSessionNow closes without Kill.
+func TestKillSession_KillsAndKeepsResume(t *testing.T) {
+	idx := newTestSessionIndex(t)
+	r := newCapRig(t, idx, 0, nil)
+	const k = "test-agent/stopped"
+	mustGet(t, r.m.Get, k)
+	mb := r.mock(t, k)
+	mb.inFlight.Store(true)
+	mb.mu.Lock()
+	mb.sessionID = "thread-stopped"
+	mb.mu.Unlock()
+
+	if !r.m.KillSession(k, "test") {
+		t.Fatal("KillSession = false for a mapped backend")
+	}
+	if !mb.killed.Load() {
+		t.Fatal("the backend was not killed")
+	}
+	if _, ok := r.m.getManaged(k); ok {
+		t.Fatal("the killed backend is still mapped")
+	}
+	if v, _ := idx.GetSessionMetadata(k, session.MetaKeyCCResumeID); v != "thread-stopped" {
+		t.Fatalf("resume ID after kill = %q, want thread-stopped (kept)", v)
+	}
+	if r.m.KillSession(k, "test") {
+		t.Fatal("second KillSession reported a kill")
 	}
 }

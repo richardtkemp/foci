@@ -399,6 +399,21 @@ func (b *Backend) Close() error {
 	return nil
 }
 
+// Kill ends the CC process at once, for a stopped spawn (#3303,
+// delegator.Killer): it interrupts the turn, closes stdin and sends SIGTERM
+// without Close's grace wait. Verified live on CC 2.1.325 (probe in the
+// #3303 notes): after an interrupt, and after stdin is closed, CC still runs
+// a user message it had queued (it made a Bash call 1.5 s later); SIGTERM
+// right away stops it, and --resume of the session works after it and does
+// not replay the queued message. Input CC never consumed is dropped
+// (handBackPending), so foci does not redeliver it either.
+func (b *Backend) Kill() error {
+	b.mu.Lock()
+	b.killing = true
+	b.mu.Unlock()
+	return b.Close()
+}
+
 // closeInner runs the shutdown kill-ladder exactly once (guarded by closeOnce).
 // It is gated on the subprocess having been started — NOT on `running` — so a
 // backend that a finalize path already marked dead (running=false) while its
@@ -442,6 +457,15 @@ func (b *Backend) closeInner() {
 		_ = b.writer.TrySendInterrupt()
 	}
 	_ = b.writer.Close()
+
+	// Kill (#3303): no grace, so CC cannot run the input it has queued.
+	b.mu.Lock()
+	killing := b.killing
+	b.mu.Unlock()
+	if killing && b.cmd.Process != nil {
+		b.logger().Infof("killing CC subprocess (pid=%d): SIGTERM without a grace wait", pid)
+		_ = b.cmd.Process.Signal(syscall.SIGTERM)
+	}
 
 	// Wait for process exit with timeout. The waiter goroutine (launched in
 	// Start) calls cmd.Wait() and sends the result to waitCh. If the process

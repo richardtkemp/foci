@@ -569,6 +569,32 @@ func (m *DelegatedManager) CloseSessionNow(sessionKey, reason string) bool {
 	return true
 }
 
+// KillSession ends sessionKey's backend at once, for a stopped spawn
+// (#3303): like CloseSessionNow, but through delegator.Killer where the
+// backend has it, so the process gets no grace to run input it has queued,
+// and that input is dropped. It keeps the resume ID. Reports whether it
+// ended one.
+func (m *DelegatedManager) KillSession(sessionKey, reason string) bool {
+	m.mu.Lock()
+	mb, ok := m.backends[sessionKey]
+	if !ok || mb.creating.Load() {
+		m.mu.Unlock()
+		return false
+	}
+	delete(m.backends, sessionKey)
+	m.saveResumeID(sessionKey, mb.be.SessionID())
+	m.mu.Unlock()
+
+	if k, ok := delegator.As[delegator.Killer](mb.be); ok {
+		m.logger().Infof("killing session %s (%s; session %s)", sessionKey, reason, mb.be.SessionID())
+		_ = k.Kill()
+	} else {
+		m.logger().Infof("closing session %s now (%s; session %s; its backend cannot be killed at once)", sessionKey, reason, mb.be.SessionID())
+	}
+	m.closeRemoved(sessionKey, mb)
+	return true
+}
+
 // closeRemoved tears down a backend that has already been removed from the
 // map: clears its permission state, closes the process and bridge, takes down
 // its prompts and frees its live-session place. Never called with m.mu held.

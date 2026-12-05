@@ -78,9 +78,12 @@ type Backend struct {
 	exitErr error              // set by waiter goroutine when process exits
 
 	// State
-	mu        sync.Mutex
-	running   bool
-	closing   bool          // set by Close() before shutdown; tells OnReaderStopped this is expected
+	mu      sync.Mutex
+	running bool
+	closing bool // set by Close() before shutdown; tells OnReaderStopped this is expected
+	// killing is set by Kill (#3303): Close skips its grace wait, and the
+	// input CC never consumed is dropped, not handed back for redelivery.
+	killing   bool
 	sessionID string        // from init message
 	initMsg   *InitMessage  // from init message
 	permMode  string        // permission mode (from init, updated on /mode)

@@ -37,5 +37,5 @@ Per-tool reference for the Claude Code (shell) backend. How `foci_*` shell funct
 - A raw or explore spawn on Claude Code has no shell, so it cannot call this.
 
 ### `foci_spawn_stop <name|spawn-id|all>`
-- Stop a running spawn of any mode. A background one reports `[SPAWN RESULT]` as stopped; a direct one ends its call as stopped.
+- Stop a running spawn of any mode. A background one reports `[SPAWN RESULT]` as stopped; a direct one ends its call as stopped. Its process ends at once: no tool call runs after the stop, and messages it had not read yet are dropped. Stopping it again acts again; `foci_spawn_send` refuses it until it has ended.
 - A direct spawn is also stopped when its call ends without its result (the `foci_spawn` process is killed, or its Bash call is stopped).

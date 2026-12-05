@@ -160,6 +160,9 @@ type SpawnTracker struct {
 	routes map[string]SpawnRoute
 	// resolvers computes an agent's routes (setRouteResolver), by agent id.
 	resolvers map[string]func(parent string) SpawnRoute
+	// stopKillers end the backend of a stopped spawn (setStopKiller,
+	// #3303), by the agent id of its parent.
+	stopKillers map[string]func(parent string, info RunningSpawn)
 	// obsMu orders the app events of spawns (ownedObserver) with the moves
 	// of Spawner.Reown, so none is shown in a chat the spawn has left.
 	obsMu sync.Mutex
@@ -256,6 +259,8 @@ type SpawnSnapshot struct {
 	// was listed for (SpawnRoute.Via); "" otherwise.
 	Via     string
 	Running bool
+	// Stopping: running, but stopped already; its run has not ended yet.
+	Stopping bool
 	// Queued: running, but its run waits for a free spawn slot: its first
 	// (#3235), or one spawn_send resumes it for (#3244). QueuedSince: when
 	// it began to wait.
@@ -512,7 +517,7 @@ func (t *SpawnTracker) spawnInfo(parent, id string) (RunningSpawn, bool) {
 
 func (s *trackedSpawn) snapshot(n int) SpawnSnapshot {
 	snap := SpawnSnapshot{
-		RunningSpawn: s.info, Running: s.running, Queued: s.queued, QueuedSince: s.queuedAt, Ended: s.ended,
+		RunningSpawn: s.info, Running: s.running, Stopping: s.running && s.stopped, Queued: s.queued, QueuedSince: s.queuedAt, Ended: s.ended,
 		Pending: len(s.pending), Resumes: s.resumes,
 	}
 	if !s.running {
@@ -920,28 +925,36 @@ func (t *SpawnTracker) endDirect(parent, id, outcome, detail string) (stoppedBy 
 const stoppedBySpawnStop = "its parent agent (spawn_stop)"
 
 // stopOne cancels parent's running spawn idOrBranch for spawn_stop. It
-// reports whether the spawn is known, and whether it was running (and is now
-// being stopped).
-func (t *SpawnTracker) stopOne(parent, idOrBranch string) (known, stopped bool) {
+// reports whether the spawn is known, whether it was running (and is now
+// being stopped), and whether it was being stopped already, its run not
+// ended yet: then it is stopped again (#3303). Either way its backend is
+// ended at once (killStopped).
+func (t *SpawnTracker) stopOne(parent, idOrBranch string) (known, stopped, again bool) {
 	if t == nil {
-		return false, false
+		return false, false, false
 	}
 	t.mu.Lock()
 	s := t.find(parent, idOrBranch)
 	if s == nil {
 		t.mu.Unlock()
-		return false, false
+		return false, false, false
 	}
-	if !s.running || s.stopped {
+	if !s.running {
 		t.mu.Unlock()
-		return true, false
+		return true, false, false
 	}
-	s.stopped, s.stoppedBy = true, stoppedBySpawnStop
+	again = s.stopped
+	if !again {
+		s.stopped, s.stoppedBy = true, stoppedBySpawnStop
+	}
 	s.cancel()
-	id := s.info.ID
+	info := s.info
 	t.mu.Unlock()
-	t.persistStopped([]spawnRef{{parent, id}})
-	return true, true
+	if !again {
+		t.persistStopped([]spawnRef{{parent, info.ID}})
+	}
+	t.killStopped([]stoppedSpawn{{parent, info}})
+	return true, !again, again
 }
 
 // spawnRef names one tracked spawn: its parent session and its id.
@@ -978,14 +991,22 @@ func (t *SpawnTracker) StopOne(session, id string) bool {
 			found, parent = s, p
 		}
 	})
-	if found == nil || !found.running || found.stopped {
+	if found == nil || !found.running {
 		t.mu.Unlock()
 		return false
 	}
-	found.stopped, found.stoppedBy = true, "the user"
+	// One being stopped already is stopped again (#3303).
+	again := found.stopped
+	if !again {
+		found.stopped, found.stoppedBy = true, "the user"
+	}
 	found.cancel()
+	info := found.info
 	t.mu.Unlock()
-	t.persistStopped([]spawnRef{{parent, id}})
+	if !again {
+		t.persistStopped([]spawnRef{{parent, id}})
+	}
+	t.killStopped([]stoppedSpawn{{parent, info}})
 	return true
 }
 
@@ -996,24 +1017,30 @@ func (t *SpawnTracker) Stop(session string) int {
 	return t.stopAll(session, "the user")
 }
 
-// stopAll is Stop, recording who stopped the spawns.
+// stopAll is Stop, recording who stopped the spawns. A spawn being stopped
+// already, its run not ended yet, is stopped again and counted (#3303).
 func (t *SpawnTracker) stopAll(session, by string) int {
 	if t == nil {
 		return 0
 	}
 	t.mu.Lock()
 	var refs []spawnRef
+	var acted []stoppedSpawn
 	t.ownedLocked(session, func(p string, s *trackedSpawn) {
-		if !s.running || s.stopped {
+		if !s.running {
 			return
 		}
-		s.stopped, s.stoppedBy = true, by
+		if !s.stopped {
+			s.stopped, s.stoppedBy = true, by
+			refs = append(refs, spawnRef{p, s.info.ID})
+		}
 		s.cancel()
-		refs = append(refs, spawnRef{p, s.info.ID})
+		acted = append(acted, stoppedSpawn{p, s.info})
 	})
 	t.mu.Unlock()
 	t.persistStopped(refs)
-	return len(refs)
+	t.killStopped(acted)
+	return len(acted)
 }
 
 // stopper says who stopped a spawn ("the user" when unknown).

@@ -528,7 +528,7 @@ func TestSpawnStoppedBeforeRestartNotResumed(t *testing.T) {
 	id := h.spawn(t, "long task")
 	<-agent.started
 
-	if known, stopped := h.tracker.stopOne("test/imain", id); !known || !stopped {
+	if known, stopped, _ := h.tracker.stopOne("test/imain", id); !known || !stopped {
 		t.Fatalf("stopOne = known %v, stopped %v, want the running spawn stopped", known, stopped)
 	}
 	rec, ok := h.store.record(t, id)

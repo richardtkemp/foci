@@ -47,6 +47,7 @@ var spec = delegator.Spec{
 		delegator.CapStopSubagents:  delegator.No("no API to stop a running subagent"),
 		delegator.CapStopCommands:   delegator.No("no API to stop a background command"),
 		delegator.CapStopTask:       delegator.No("no API to stop one running task"),
+		delegator.CapKill:           delegator.No("a stop closes its server session gracefully (#3303 covers Claude Code)"),
 		delegator.CapSubagentStatus: delegator.Yes(),
 
 		delegator.CapPermissionResponse: delegator.Yes(),
