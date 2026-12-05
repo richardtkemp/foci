@@ -7,6 +7,8 @@ import (
 	"sort"
 	"strings"
 	"unicode/utf8"
+
+	"foci/internal/memory"
 )
 
 // MinLineRunes is the shortest line the own-note index records or probes
@@ -33,13 +35,22 @@ var quoted = regexp.MustCompile(`"((?:[^"\\]|\\.)*)"|'([^']*)'`)
 // new_string, a Write's content), else from text itself (a tool result, a
 // codex command line). A quoted string of MinLineRunes or more inside a line
 // is added as well (an `echo "…" >>` write), and so is a unified diff's added
-// line without its "+" (a codex fileChange result). Order is kept,
-// duplicates are not removed.
+// line without its "+" (a codex fileChange result). A line with wiki
+// footnote markers ("[^1]") is added a second time without them (#3367): a
+// wiki section is read with its markers stripped (memory.WikiContent), so
+// its probe lines are the stripped form. Order is kept, duplicates are not
+// removed.
 func ExtractLines(text string) []string {
 	if len(text) > maxTextBytes {
 		text = text[:maxTextBytes]
 	}
 	var out []string
+	add := func(l string) {
+		out = append(out, l)
+		if bare := strings.TrimSpace(memory.StripFootnoteMarkers(l)); bare != l && utf8.RuneCountInString(bare) >= MinLineRunes {
+			out = append(out, bare)
+		}
+	}
 	for _, s := range jsonStrings(text) {
 		for _, l := range strings.Split(s, "\n") {
 			if len(out) >= maxLinesPerText {
@@ -50,13 +61,13 @@ func ExtractLines(text string) []string {
 			// header) wrote "text": a codex fileChange result is the diff.
 			if strings.HasPrefix(l, "+") && !strings.HasPrefix(l, "+++") {
 				if a := strings.TrimSpace(l[1:]); utf8.RuneCountInString(a) >= MinLineRunes {
-					out = append(out, a)
+					add(a)
 				}
 			}
 			if utf8.RuneCountInString(l) < MinLineRunes {
 				continue
 			}
-			out = append(out, l)
+			add(l)
 			for _, m := range quoted.FindAllStringSubmatch(l, -1) {
 				q := m[1]
 				if q == "" {
@@ -66,7 +77,7 @@ func ExtractLines(text string) []string {
 				}
 				q = strings.TrimSpace(q)
 				if q != l && utf8.RuneCountInString(q) >= MinLineRunes {
-					out = append(out, q)
+					add(q)
 				}
 			}
 		}

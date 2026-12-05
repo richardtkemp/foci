@@ -48,9 +48,14 @@ func StripFootnotes(text string) string {
 		if footnoteDef.MatchString(l) {
 			continue
 		}
-		out = append(out, footnoteRef.ReplaceAllString(l, ""))
+		out = append(out, StripFootnoteMarkers(l))
 	}
 	return strings.TrimRight(strings.Join(out, "\n"), " \t\n")
+}
+
+// StripFootnoteMarkers removes the inline footnote markers of one line.
+func StripFootnoteMarkers(line string) string {
+	return footnoteRef.ReplaceAllString(line, "")
 }
 
 // WikiContent is a wiki page's text as it is indexed and as its sections

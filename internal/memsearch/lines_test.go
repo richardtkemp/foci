@@ -1,6 +1,7 @@
 package memsearch
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -86,5 +87,17 @@ func TestExtractLines_UnifiedDiffAddedLines(t *testing.T) {
 	}
 	if has(got, "/w/memory/a.md/with/a/long/enough/path/to/pass/forty") || has(got, "- an old line that was removed from the file today") {
 		t.Fatalf("header or removed line taken as written: %q", got)
+	}
+}
+
+// #3367: a line with wiki footnote markers is recorded as written and
+// without the markers; a line with none is recorded once.
+func TestExtractLines_FootnoteMarkersAlsoBare(t *testing.T) {
+	marked := "- Home broadband measured 912 Mbit/s down on the NUC.[^1] [^2]"
+	plain := "- A line long enough to be recorded, with no footnote marker."
+	got := ExtractLines(`{"content":"` + marked + `\n` + plain + `"}`)
+	want := []string{marked, "- Home broadband measured 912 Mbit/s down on the NUC.", plain}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ExtractLines = %q, want %q", got, want)
 	}
 }

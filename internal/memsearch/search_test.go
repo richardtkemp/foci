@@ -352,3 +352,33 @@ type wikiBackend []memory.Result
 func (b wikiBackend) Search(_, _ string, _ *memory.SearchOptions) ([]memory.Result, error) {
 	return append([]memory.Result(nil), b...), nil
 }
+
+// #3367: a wiki section is read with its footnote markers stripped, but the
+// session wrote its lines with the markers. The family's own wiki edit must
+// still be dropped as own; another family keeps it.
+func TestSearch_OwnNoteWikiFootnotes(t *testing.T) {
+	dir := t.TempDir()
+	l1 := "- Home broadband measured 912 Mbit/s down on the NUC wired port.[^1]"
+	l2 := "- Upload on the same test was 110 Mbit/s, latency 4 ms to London.[^1] [^2]"
+	l3 := "- The router is the ISP's own hub in modem mode since November.[^3]"
+	page := "---\ntitle: Devices\n---\n\n## Home broadband speed\n\n" + l1 + "\n" + l2 + "\n" + l3 +
+		"\n\n[^1]: speedtest-cli on the NUC, 2026-12-05\n[^2]: Dick, 2026-12-05\n[^3]: Dick, 2026-11-10\n"
+	writeNote(t, dir, "devices.md", page)
+	x := openTestIndex(t)
+	be := wikiBackend{{Path: "devices.md", Source: "agent/wiki", Snippet: "Home >broadband< measured"}}
+	s := &Searcher{Backends: map[string]memory.Searcher{"b": be}, Own: x, Window: func() int { return 3 },
+		SourceDirs:  func() map[string]string { return map[string]string{"agent/wiki": dir} },
+		WikiSources: func() map[string]bool { return map[string]bool{"agent/wiki": true} }}
+	x.Observe("clutch/c1", `{"command":"cat >> /home/foci/wiki/household/devices.md <<'EOF'\n`+l1+`\n`+l2+`\n`+l3+`\nEOF"}`)
+	x.Flush()
+	out, err := s.Search(Request{Query: "broadband", SessionKey: "clutch/c1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Hits) != 0 || reasons(out.Dropped)["devices.md"] != DropOwnNote {
+		t.Fatalf("own wiki edit kept: hits %s dropped %+v", paths(out.Hits), out.Dropped)
+	}
+	if out, _ := s.Search(Request{Query: "broadband", SessionKey: "clutch/c2"}); len(out.Hits) != 1 {
+		t.Fatalf("another family lost the wiki note: %+v", out.Dropped)
+	}
+}
