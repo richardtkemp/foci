@@ -311,6 +311,7 @@ func ResetCommand() *Command {
 
 	cmd := &Command{
 		Name:        "reset",
+		Aliases:     []string{"clear"}, // Dick 2026-12-05: "make clear as an alias for reset"
 		Description: "Clear session history",
 		Category:    "operations",
 		Subcommands: []Subcommand{

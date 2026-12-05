@@ -262,3 +262,17 @@ func TestCompactNoticeConfirmsInApp(t *testing.T) {
 		})
 	}
 }
+
+// TestResetCommand_ClearAlias: /clear and .clear reach /reset (Dick 2026-12-05).
+func TestResetCommand_ClearAlias(t *testing.T) {
+	r := NewRegistry()
+	r.Register(ResetCommand())
+	if got := r.Get("clear"); got == nil || got.Name != "reset" {
+		t.Fatalf("Get(\"clear\") = %v, want the reset command", got)
+	}
+	for _, text := range []string{"/clear", ".clear", ".clear hard"} {
+		if !r.IsKnownCommand(text) {
+			t.Errorf("IsKnownCommand(%q) = false, want true", text)
+		}
+	}
+}
