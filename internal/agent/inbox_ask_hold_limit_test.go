@@ -93,13 +93,26 @@ func TestInbox_AskHoldLimitKeepsSameAskResult(t *testing.T) {
 }
 
 // TestInbox_AskHoldLimitCountsFromFirstDeferral: an inject released when one
-// ask resolves and deferred again by the next ask keeps its first stamp, so
-// asks together hold it for at most the limit, not the limit per ask.
+// ask resolves and deferred again by the next keeps its first stamp, so asks
+// together hold it for at most the limit, not the limit per ask.
+//
+// The assertion is measured from the ask switch, not from the enqueue, so the
+// regression side is a hard bound: if ask-2 restarted the limit, its release
+// timer is armed after switched and cannot fire before switched+limit. With
+// the stamp kept, the release is due chainHoldSleepFrac of the limit earlier,
+// which is the slack left for scheduler delay under load (#3287: the old
+// enqueue-relative 1.25x bound left 75 ms and failed at 440 ms on a loaded
+// host).
 func TestInbox_AskHoldLimitCountsFromFirstDeferral(t *testing.T) {
 	t.Parallel()
+	// A longer limit than testAskHoldLimit buys slack in absolute time:
+	// 700 ms for scheduler delay on the pass side, and 300 ms of sleep
+	// overshoot before the first hold expires under ask-1 alone.
+	const limit = time.Second
+	const chainHoldSleepFrac = 0.7
 	a, cancel := startedAgent(t)
 	defer cancel()
-	a.askHoldMax = testAskHoldLimit
+	a.askHoldMax = limit
 
 	var cur atomic.Value
 	cur.Store("ask-1")
@@ -107,7 +120,6 @@ func TestInbox_AskHoldLimitCountsFromFirstDeferral(t *testing.T) {
 
 	sk := "test/c2828chain"
 	ranAt := make(chan time.Time, 1)
-	enqueued := time.Now()
 	a.Enqueue(Envelope{SessionKey: sk, Inject: &InjectMeta{
 		Trigger: "async_notify",
 		Run:     func() { ranAt <- time.Now() },
@@ -121,18 +133,24 @@ func TestInbox_AskHoldLimitCountsFromFirstDeferral(t *testing.T) {
 	if !waitFor(time.Second, deferred) {
 		t.Fatal("injection was not deferred by ask-1")
 	}
-	time.Sleep(testAskHoldLimit / 2)
+	time.Sleep(time.Duration(float64(limit) * chainHoldSleepFrac))
+	if !deferred() {
+		// The sleep overshot the whole limit, so ask-1 alone released the
+		// inject and there is no second deferral to test.
+		t.Skip("host too loaded: the first hold expired before ask-2 opened")
+	}
 	// ask-1 resolves and ask-2 opens at once: the drain re-enqueues the
 	// inject and ask-2 defers it again.
+	switched := time.Now()
 	cur.Store("ask-2")
 	a.DrainDeferredInjects(sk, "ask-1")
 
 	select {
 	case at := <-ranAt:
-		if held := at.Sub(enqueued); held > testAskHoldLimit+testAskHoldLimit/4 {
-			t.Errorf("injection ran after %s; the limit restarted at the second ask", held)
+		if sinceSwitch := at.Sub(switched); sinceSwitch >= limit {
+			t.Errorf("injection ran %s after ask-2 opened (limit %s); the limit restarted at the second ask", sinceSwitch, limit)
 		}
-	case <-time.After(testAskHoldLimit + 3*time.Second):
+	case <-time.After(limit + 3*time.Second):
 		t.Fatal("injection still held after the limit by the second ask")
 	}
 }
