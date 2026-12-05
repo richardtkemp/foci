@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"foci/internal/fap"
@@ -134,5 +135,29 @@ func TestPushScrolls_ReplaysStoredPositions(t *testing.T) {
 	}
 	if _, ok := got["c4"]; ok {
 		t.Error("a never-written position must not be replayed")
+	}
+}
+
+// TestHandleScroll_PutIsLoggedAtInfo: the "put from device" line is the direct
+// evidence that a device's position reached the server (#2971), and the work
+// Mac server logs INFO only, so at DEBUG every put there was invisible (#3364).
+func TestHandleScroll_PutIsLoggedAtInfo(t *testing.T) {
+	h, _ := scrollHub(t)
+	sender := fakeClient()
+	sender.deviceID = "phone-1"
+	h.clients[sender] = struct{}{}
+
+	out := captureOpenSetLog(t, func() {
+		h.handleScroll(sender, fap.ScrollPut{ConversationID: "c1", MessageID: "m7"})
+	})
+
+	var put string
+	for _, l := range strings.Split(out, "\n") {
+		if strings.Contains(l, "scroll c1: put from device=phone-1 msg=m7") {
+			put = l
+		}
+	}
+	if !strings.Contains(put, "INFO") {
+		t.Errorf("the put line is not INFO (line %q):\n%s", put, out)
 	}
 }
