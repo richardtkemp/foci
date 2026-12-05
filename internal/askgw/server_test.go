@@ -1205,8 +1205,12 @@ func TestE2E_AskSourceReachesPresent(t *testing.T) {
 		Source:    "aisudo",
 		Questions: qs,
 	})
-	if ack := readFrame(t, r); ack["type"] != TypeAck {
-		t.Fatalf("expected ack, got %v", ack)
+	// The fake present answers on its own goroutine before it returns, and the
+	// server writes the ack only after present returns, so the final answer
+	// can reach the wire before the ack (#3288). The protocol promises no
+	// order between them; the got channel below is what proves presentation.
+	if first := readFrame(t, r); first["type"] != TypeAck && first["type"] != TypeAnswer {
+		t.Fatalf("expected ack or answer, got %v", first)
 	}
 	for i := 0; i < 2; i++ {
 		select {
