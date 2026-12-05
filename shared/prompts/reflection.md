@@ -148,6 +148,8 @@ Read the conversation for two things that are still open now:
 
 These are NOT promises, and they never get a follow-up: an offer ("want me to…?"), a suggestion, or a step that waits for the user's answer. Also skip an item the conversation shows was done, cancelled or replaced.
 
+The parent's turn may still be running when this pass starts: your copy of the conversation can stop in the middle of that turn, and the reply can come after it. So never send a follow-up about the latest user message, even if your copy shows no reply to it, or shows a denied tool call or a short reply after it.
+
 If you find one or more items, send ONE message to your parent chat with `send_to_session` (the parent key is in your orientation), `reply_to` = `session`. Name each item and quote the line it comes from. For an unkept promise, tell the chat to do the thing now, or to tell the user why not. For a dropped point, tell the chat to remind the user. Put every item in the one message: you can send only one. If you find nothing, send nothing.
 
 This message is the only one you may send to another session. Never use it for a status update or a summary of this pass. If your orientation names no parent chat, skip this section.
