@@ -869,6 +869,11 @@ type RunningSubagent struct {
 	// reset) is never listed: it is in Activity.UsageWaitIDs instead.
 	RetryUntilMs int64 `json:"retryUntilMs,omitempty"`
 	RetryStatus  int   `json:"retryStatus,omitempty"`
+	// Queued, set only on a foci spawn's entry, says its run has not
+	// started: it waits for a free spawn slot ([tools]
+	// max_concurrent_spawns). The app shows it as queued, not running
+	// (#3250). False once the run starts.
+	Queued bool `json:"queued,omitempty"`
 }
 
 func (Activity) Type() string { return TypeActivity }

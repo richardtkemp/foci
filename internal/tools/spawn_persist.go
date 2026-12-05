@@ -78,6 +78,16 @@ type spawnRecord struct {
 	// command. It has no branch and is never run again: a new process
 	// reports a running one lost (Dick 2026-11-26: "Report it lost").
 	Shell bool `json:"shell,omitempty"`
+	// Queued: Running, but its run had not started: it waited for a spawn
+	// slot (#3235, #3244). QueuedFirst: the wait was for its first run, so
+	// it never ran at all. QueuedAt: when it began to wait. A new process
+	// starts such a run exactly as it would have started (#3250, Dick
+	// 2026-12-05: "it should started with the prompt it's parent provided,
+	// exactly the same as if foci did not restart"): no restart notice, no
+	// "(resumed after restart)" label, and no resume counted.
+	Queued      bool      `json:"queued,omitempty"`
+	QueuedFirst bool      `json:"queued_first,omitempty"`
+	QueuedAt    time.Time `json:"queued_at,omitzero"`
 }
 
 // keptRecord is the persisted form of one kept message to the spawner.
@@ -180,6 +190,10 @@ func (s *trackedSpawn) record(parent string, live bool) *spawnRecord {
 	if s.stopped {
 		stoppedBy = s.stoppedBy
 	}
+	var queuedAt time.Time
+	if s.running && s.queued {
+		queuedAt = s.queuedAt
+	}
 	return &spawnRecord{
 		ID: s.info.ID, Parent: parent, BranchKey: s.info.BranchKey,
 		Name: s.info.Name, Description: s.info.Description, Model: s.info.Model, Prompt: s.prompt,
@@ -189,7 +203,8 @@ func (s *trackedSpawn) record(parent string, live bool) *spawnRecord {
 		Agent: s.info.Agent, SpawnerUnattended: s.info.SpawnerUnattended, Depth: s.info.Depth,
 		Kept: keptRecords(s.kept), OneShot: s.oneShot,
 		Wake: slices.Clone(s.wake), Stopped: s.stopped, StoppedBy: stoppedBy,
-		Shell: s.info.Mode == spawnModeShell,
+		Shell:  s.info.Mode == spawnModeShell,
+		Queued: s.running && s.queued, QueuedFirst: s.running && s.queued && s.queuedFirst, QueuedAt: queuedAt,
 	}
 }
 
@@ -337,7 +352,8 @@ func (t *SpawnTracker) loadRecords(agentID string) []spawnRecord {
 
 // adopt registers a persisted spawn in a new process. running marks it as
 // about to be resumed (its resume count goes up, and is persisted before the
-// run starts, so a spawn that crashes foci is not resumed forever; its
+// run starts, so a spawn that crashes foci is not resumed forever; a queued
+// run that never started counts no resume and stays queued, #3250; its
 // rec.Pending stays pending, and persisted, until the resumed run takes it,
 // #3071); otherwise it is known as finished with outcome. cancel stops it.
 func (t *SpawnTracker) adopt(rec spawnRecord, running bool, outcome string, cancel func()) {
@@ -355,7 +371,16 @@ func (t *SpawnTracker) adopt(rec spawnRecord, running bool, outcome string, canc
 		s.stoppedBy = rec.StoppedBy
 	}
 	if running {
-		s.resumes++
+		if rec.Queued {
+			// Its run never started (#3250): it waits for a slot again,
+			// and no restart has interrupted it.
+			s.queued, s.queuedFirst, s.queuedAt = true, rec.QueuedFirst, rec.QueuedAt
+			if s.queuedAt.IsZero() {
+				s.queuedAt = time.Now()
+			}
+		} else {
+			s.resumes++
+		}
 		s.pending = slices.Clone(rec.Pending)
 	} else {
 		s.ended, s.outcome = time.Now(), outcome

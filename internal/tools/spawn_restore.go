@@ -38,14 +38,18 @@ func (s *Spawner) deliver(parent, id, msg string) {
 // the one chat notice each parent's user gets.
 type spawnRestoreReport struct {
 	resumed []string
+	queued  []string
 	lost    []string
 }
 
 // RestoreSpawns picks up this agent's spawns the last process left behind
 // (#2589): a result the parent never took is delivered; a spawn that was
 // running is resumed on its branch with a restart notice, or, when it cannot
-// be, reported to its parent as lost. Each parent's user is told in one chat
-// line which spawns were resumed and which were lost.
+// be, reported to its parent as lost. A run that was still queued for a
+// spawn slot had not started: it stays queued and starts as it would have,
+// with no restart notice (#3250). Each parent's user is told in one chat
+// line which spawns were resumed, which are still queued and which were
+// lost.
 //
 // Call it once per agent at startup, after the platforms are up (the resumed
 // runs and the deliveries need chats) and BEFORE the agent's
@@ -88,11 +92,14 @@ type spawnRestorePlan struct {
 }
 
 type pendingResume struct {
-	rec    spawnRecord
-	host   *Spawner
-	agent  SpawnAgent
-	base   context.Context //nolint:containedctx // the resumed run's base, made at adoption
-	stop   context.CancelFunc
+	rec   spawnRecord
+	host  *Spawner
+	agent SpawnAgent
+	base  context.Context //nolint:containedctx // the resumed run's base, made at adoption
+	stop  context.CancelFunc
+	// notice heads the run's inputs: the restart notice, or, for a queued
+	// first run (#3250), the task as its launch gave it. "" for a queued
+	// resume: its pending message is its whole input.
 	notice string
 }
 
@@ -176,6 +183,11 @@ func (s *Spawner) adoptSpawns() *spawnRestorePlan {
 			})
 			continue
 		}
+		if rec.Queued && !rec.QueuedFirst && len(rec.Pending) == 0 {
+			// A queued resume with no message to deliver (a record
+			// written mid-way): restored as an interrupted run.
+			rec.Queued = false
+		}
 		label := fmt.Sprintf("%s (%s)", rec.ID, recInfo(rec).Label())
 		// The agent the spawn runs as: this one, or another for a
 		// cross-agent spawn (#2662).
@@ -229,21 +241,48 @@ func (s *Spawner) adoptSpawns() *spawnRestorePlan {
 		if rec.Result != "" {
 			deliver(rec.Parent, rec.ID, rec.Result)
 		}
-		report(rec.Parent).resumed = append(report(rec.Parent).resumed, label)
+		if rec.Queued {
+			report(rec.Parent).queued = append(report(rec.Parent).queued, label)
+		} else {
+			report(rec.Parent).resumed = append(report(rec.Parent).resumed, label)
+		}
 		if rec.OneShot != nil {
 			p.resumes = append(p.resumes, pendingResume{rec: rec, host: host, base: base, stop: stop})
 			continue
 		}
 		p.resumes = append(p.resumes, pendingResume{rec: rec, host: host, agent: agent, base: base, stop: stop,
-			notice: spawnMessageLabel(rec.Parent) + host.withSteerNotice(spawnRestartNotice(rec.Prompt))})
+			notice: restoredRunNotice(host, rec)})
 	}
 	return p
 }
 
+// restoredRunNotice is the first input of a restored spawn's run. A run
+// that never started, queued for a spawn slot (#3250, Dick 2026-12-05: "it
+// should started with the prompt it's parent provided, exactly the same as
+// if foci did not restart"), gets what its launch would have given it: its
+// task as a first run (launchBackground), nothing beyond its pending message
+// as a resume (resume). A run the restart cut gets the restart notice.
+func restoredRunNotice(host *Spawner, rec spawnRecord) string {
+	switch {
+	case rec.Queued && rec.QueuedFirst:
+		return spawnMessageLabel(rec.Parent) + host.withSteerNotice(rec.Prompt)
+	case rec.Queued:
+		return ""
+	}
+	return spawnMessageLabel(rec.Parent) + host.withSteerNotice(spawnRestartNotice(rec.Prompt))
+}
+
 // startResumes runs the restored spawns' resumes, in order, as slots free up.
+// A restored queued run (#3250) is shown queued at once, as it was before the
+// restart, not only when the runs before it have their slots.
 func (s *Spawner) startResumes(resumes []pendingResume) {
 	if len(resumes) == 0 {
 		return
+	}
+	for _, r := range resumes {
+		if r.rec.Queued {
+			s.showRestoredQueued(r.rec)
+		}
 	}
 	go func() {
 		for _, r := range resumes {
@@ -288,6 +327,10 @@ func (s *Spawner) cannotResume(host *Spawner, agent SpawnAgent, rec spawnRecord)
 		return "its agent is not available"
 	case rec.Resumes >= maxSpawnRestartResumes:
 		return fmt.Sprintf("restarts had already interrupted it %d times", rec.Resumes)
+	case rec.Queued && rec.QueuedFirst:
+		// It never ran (#3250): its branch has no conversation yet, and
+		// its first run starts it as it would have.
+		return ""
 	case host.deps.CanResume != nil && !host.deps.CanResume(rec.BranchKey):
 		return "its branch session has no saved conversation to continue"
 	}
@@ -301,6 +344,9 @@ func (s *Spawner) noticeRestore(parent string, r *spawnRestoreReport) {
 	b.WriteString("↻ foci restarted.")
 	if len(r.resumed) > 0 {
 		fmt.Fprintf(&b, " Resumed %d background spawn(s): %s.", len(r.resumed), strings.Join(r.resumed, "; "))
+	}
+	if len(r.queued) > 0 {
+		fmt.Fprintf(&b, " Still queued for a spawn slot, not yet started, %d: %s.", len(r.queued), strings.Join(r.queued, "; "))
 	}
 	if len(r.lost) > 0 {
 		fmt.Fprintf(&b, " Could not resume %d (its parent has been told): %s.", len(r.lost), strings.Join(r.lost, "; "))
@@ -319,10 +365,22 @@ func (s *Spawner) noticeRestore(parent string, r *spawnRestoreReport) {
 // persisted record until it takes them here, once it has a slot (#3071). Its
 // stop handle is stop (base's cancel) from the start, so /stop reaches it
 // while it waits for a slot.
+//
+// A queued run (rec.Queued, #3250) never started: once it has its slot it
+// starts as startWhenSlotFree would have started it, with no restart notice
+// and no "(resumed after restart)" label; startResumes already showed it.
 func (s *Spawner) resumeAfterRestart(host *Spawner, agent SpawnAgent, rec spawnRecord, base context.Context, stop context.CancelFunc, notice string) {
 	tr := s.deps.Tracker
 	_ = s.slots.acquire(context.Background()) // never fails: a /stop meanwhile cancels base, so the run ends at once
-	texts := append([]string{notice}, tr.drainPending(rec.Parent, rec.ID)...)
+	var texts []string
+	if notice != "" {
+		texts = append(texts, notice)
+	}
+	if rec.Queued {
+		tr.startQueued(rec.Parent, rec.ID, rec.QueuedFirst)
+		s.showQueued(rec.Parent, rec.ID, false)
+	}
+	texts = append(texts, tr.drainPending(rec.Parent, rec.ID)...)
 	running := recInfo(rec)
 	if running.Character && host.deps.PrepareCharacterBranch != nil {
 		// Its launch settings were in the last process's memory (#2643).
@@ -332,6 +390,13 @@ func (s *Spawner) resumeAfterRestart(host *Spawner, agent SpawnAgent, rec spawnR
 	cancel := func() { cancelRun(); stop() }
 	tr.setCancel(rec.Parent, rec.ID, cancel)
 
+	if rec.Queued {
+		tr.appendLog(rec.Parent, rec.ID, "message", "(started: a spawn slot freed)")
+		spawnLog.Infof("spawn=%s name=%q branch=%s parent=%s queued before the restart got a spawn slot: starting (first run %t) inputs=%d",
+			rec.ID, oneLine(rec.Name), rec.BranchKey, rec.Parent, rec.QueuedFirst, len(texts))
+		_, _ = s.runBackground(context.Background(), agent, rec.Parent, running, texts, spawnCtx, cancel, "")
+		return
+	}
 	tr.appendLog(rec.Parent, rec.ID, "message", "(resumed after a foci restart)")
 	spawnLog.Infof("resume spawn=%s name=%q branch=%s parent=%s after restart (resume %d) inputs=%d",
 		rec.ID, oneLine(rec.Name), rec.BranchKey, rec.Parent, rec.Resumes+1, len(texts))
@@ -344,6 +409,28 @@ func (s *Spawner) resumeAfterRestart(host *Spawner, agent SpawnAgent, rec spawnR
 		s.deps.Observer.SpawnStarted(rec.Parent, shown, strings.TrimPrefix(texts[0], spawnMessageLabel(rec.Parent)))
 	}
 	_, _ = s.runBackground(context.Background(), agent, rec.Parent, running, texts, spawnCtx, cancel, "")
+}
+
+// showRestoredQueued shows a restored spawn whose run is still queued for a
+// spawn slot (#3250) in the app as it was shown before the restart: started
+// with what it was given (its task, or the message that resumes it), and
+// queued. The last process left its chit open; this opens it again.
+func (s *Spawner) showRestoredQueued(rec spawnRecord) {
+	if s.deps.Observer == nil {
+		return
+	}
+	shown := rec.Prompt
+	if !rec.QueuedFirst {
+		// The resume's own message, as resume showed it.
+		label := spawnMessageLabel(rec.Parent)
+		var msgs []string
+		for _, t := range s.deps.Tracker.pendingTexts(rec.Parent, rec.ID) {
+			msgs = append(msgs, strings.TrimPrefix(t, label))
+		}
+		shown = strings.Join(msgs, "\n\n")
+	}
+	s.deps.Observer.SpawnStarted(rec.Parent, recInfo(rec), shown)
+	s.showQueued(rec.Parent, rec.ID, true)
 }
 
 // recInfo is the RunningSpawn a persisted record describes.

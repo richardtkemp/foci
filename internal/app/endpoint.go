@@ -242,8 +242,9 @@ func SetSubagents(sessionKey string, running []delegator.RunningSubagent) {
 type SpawnObserver struct{}
 
 var (
-	_ tools.SpawnObserver     = SpawnObserver{}
-	_ tools.SpawnHoldObserver = SpawnObserver{}
+	_ tools.SpawnObserver      = SpawnObserver{}
+	_ tools.SpawnHoldObserver  = SpawnObserver{}
+	_ tools.SpawnQueueObserver = SpawnObserver{}
 )
 
 func spawnBinding(sessionKey string) *convBinding {
@@ -319,6 +320,14 @@ func (SpawnObserver) SpawnRetry(parentSession, id string, untilMs int64, status 
 func (SpawnObserver) SpawnHeld(parentSession, id string, held bool, untilMs int64) {
 	if b := spawnBinding(parentSession); b != nil {
 		b.setSpawnHeld(id, held, untilMs)
+	}
+}
+
+// SpawnQueued marks the spawn's running entry as waiting for a spawn slot,
+// or as started (#3250): the app shows a queued spawn as queued, not running.
+func (SpawnObserver) SpawnQueued(parentSession, id string, queued bool) {
+	if b := spawnBinding(parentSession); b != nil {
+		b.setSpawnQueued(id, queued)
 	}
 }
 

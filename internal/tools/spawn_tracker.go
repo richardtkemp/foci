@@ -112,6 +112,15 @@ type SpawnHoldObserver interface {
 	SpawnHeld(parentSession, id string, held bool, untilMs int64)
 }
 
+// SpawnQueueObserver is the optional SpawnObserver side of a spawn whose run
+// waits for a spawn slot ([tools] max_concurrent_spawns, #3235, #3244):
+// queued reports the wait began (after SpawnStarted), !queued that the run
+// got its slot and starts. A platform shows the waiting spawn as queued, not
+// as running (#3250).
+type SpawnQueueObserver interface {
+	SpawnQueued(parentSession, id string, queued bool)
+}
+
 // SpawnTracker holds every background spawn, keyed by parent session, so /stop
 // can stop a session's spawns on their own (#2139), the statusline can list
 // them (#2127), and the parent can steer a spawn and check on it (#2523). A
@@ -172,15 +181,19 @@ type trackedSpawn struct {
 	// queued: a background spawn started while every spawn slot was taken
 	// ([tools] max_concurrent_spawns): it is running to its parent, but its
 	// run waits for a slot (#3235): its first run, or a run spawn_send
-	// resumes it for (#3244). queuedAt: when it began to wait. In memory only.
-	queued   bool
-	queuedAt time.Time
-	ended    time.Time // when its last run ended; zero while running
-	outcome  string    // last run's end: "completed", "failed" or "stopped"
-	pending  []string  // parent messages waiting for the spawn's next step
-	log      []SpawnLogEntry
-	prompt   string // the task it was started with, repeated when a restart resumes it
-	resumes  int    // how many times a foci restart has resumed it
+	// resumes it for (#3244). queuedAt: when it began to wait. queuedFirst:
+	// the wait is for its first run, so it has never run at all. Persisted
+	// (#3250): a restart while it waits starts it as it would have started,
+	// not as an interrupted run.
+	queued      bool
+	queuedFirst bool
+	queuedAt    time.Time
+	ended       time.Time // when its last run ended; zero while running
+	outcome     string    // last run's end: "completed", "failed" or "stopped"
+	pending     []string  // parent messages waiting for the spawn's next step
+	log         []SpawnLogEntry
+	prompt      string // the task it was started with, repeated when a restart resumes it
+	resumes     int    // how many times a foci restart has resumed it
 	// result is the [SPAWN RESULT] message on its way to the parent: kept,
 	// and persisted, until the parent's turn has taken it.
 	result string
@@ -574,6 +587,19 @@ func (t *SpawnTracker) pushPending(parent, id, text string) bool {
 	return true
 }
 
+// pendingTexts is a copy of the messages waiting for a spawn, left waiting.
+func (t *SpawnTracker) pendingTexts(parent, id string) []string {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if s := t.spawns[parent][id]; s != nil {
+		return slices.Clone(s.pending)
+	}
+	return nil
+}
+
 // drainPending takes the messages waiting for a spawn. The API turn calls it
 // at each tool boundary (the spawn's turnevent.Steerer).
 func (t *SpawnTracker) drainPending(parent, id string) []string {
@@ -687,16 +713,21 @@ func (t *SpawnTracker) finishRun(parent, id string, force bool, work, answer str
 }
 
 // setQueued marks parent's spawn id as waiting for a spawn slot, from now
-// (#3235, #3244).
-func (t *SpawnTracker) setQueued(parent, id string) {
+// (#3235, #3244): for its first run (firstRun), or for a run that resumes it.
+// The mark is persisted (#3250).
+func (t *SpawnTracker) setQueued(parent, id string, firstRun bool) {
 	if t == nil {
 		return
 	}
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	if s := t.spawns[parent][id]; s != nil {
-		s.queued, s.queuedAt = true, time.Now()
+	s := t.spawns[parent][id]
+	if s == nil {
+		t.mu.Unlock()
+		return
 	}
+	s.queued, s.queuedFirst, s.queuedAt = true, firstRun, time.Now()
+	t.mu.Unlock()
+	t.persist(parent, id)
 }
 
 // startQueued records that a queued spawn got its slot and starts its run
@@ -713,7 +744,7 @@ func (t *SpawnTracker) startQueued(parent, id string, firstRun bool) {
 		t.mu.Unlock()
 		return
 	}
-	s.queued, s.queuedAt = false, time.Time{}
+	s.queued, s.queuedFirst, s.queuedAt = false, false, time.Time{}
 	if firstRun {
 		s.info.Started = time.Now()
 	}

@@ -3166,6 +3166,10 @@ func (b *convBinding) resolveActivity() (fap.ActivityKind, string) {
 				detail += ", "
 			}
 			detail += s.Description
+			if s.Queued {
+				// Its run waits for a spawn slot (#3250).
+				detail += " (queued)"
+			}
 		}
 		return fap.ActivityKindSubagents, detail
 	}
@@ -3473,6 +3477,18 @@ func (b *convBinding) setSpawnRetry(id string, untilMs int64, status int) {
 			if b.spawns[i].ID == id {
 				b.spawns[i].RetryUntilMs = untilMs
 				b.spawns[i].RetryStatus = status
+			}
+		}
+	})
+}
+
+// setSpawnQueued marks one spawn as waiting for a spawn slot, or as started
+// (#3250).
+func (b *convBinding) setSpawnQueued(id string, queued bool) {
+	b.applyActivity(func() {
+		for i := range b.spawns {
+			if b.spawns[i].ID == id {
+				b.spawns[i].Queued = queued
 			}
 		}
 	})

@@ -158,6 +158,18 @@ func (s *Spawner) showMoved(m movedSpawn) {
 		prompt = "↪ Handed over from " + m.to.Via + ".\n\n" + prompt
 	}
 	obs.SpawnStarted(m.to.Owner, m.info, prompt)
+	if qo, ok := obs.(SpawnQueueObserver); ok && m.queued {
+		// Still waiting for a slot: shown queued there too (#3250).
+		qo.SpawnQueued(m.to.Owner, m.info.ID, true)
+	}
+}
+
+// showQueued tells the observer the spawn's run waits for a spawn slot
+// (queued), or got one (#3250). A no-op without an observer that shows it.
+func (s *Spawner) showQueued(parent, id string, queued bool) {
+	if qo, ok := s.deps.Observer.(SpawnQueueObserver); ok {
+		qo.SpawnQueued(parent, id, queued)
+	}
 }
 
 // ownedObserver is the SpawnObserver a Spawner reports through (NewSpawner,
@@ -172,8 +184,9 @@ type ownedObserver struct {
 }
 
 var (
-	_ SpawnObserver     = ownedObserver{}
-	_ SpawnHoldObserver = ownedObserver{}
+	_ SpawnObserver      = ownedObserver{}
+	_ SpawnHoldObserver  = ownedObserver{}
+	_ SpawnQueueObserver = ownedObserver{}
 )
 
 // owned runs fn with the owner of parent's spawns, under obsMu.
@@ -212,6 +225,14 @@ func (o ownedObserver) SpawnRetry(parent, id string, untilMs int64, status int) 
 func (o ownedObserver) SpawnHeld(parent, id string, held bool, untilMs int64) {
 	if ho, ok := o.inner.(SpawnHoldObserver); ok {
 		o.owned(parent, func(owner string) { ho.SpawnHeld(owner, id, held, untilMs) })
+	}
+}
+
+// SpawnQueued forwards a spawn's wait for a spawn slot to the owner, when
+// the inner observer shows one (#3250).
+func (o ownedObserver) SpawnQueued(parent, id string, queued bool) {
+	if qo, ok := o.inner.(SpawnQueueObserver); ok {
+		o.owned(parent, func(owner string) { qo.SpawnQueued(owner, id, queued) })
 	}
 }
 
@@ -474,6 +495,7 @@ type movedSpawn struct {
 	from, to SpawnRoute
 	info     RunningSpawn
 	prompt   string
+	queued   bool // its run still waits for a spawn slot (#3250)
 }
 
 // reroute asks agentID's resolver again for the route of every session whose
@@ -522,7 +544,7 @@ func (t *SpawnTracker) reroute(agentID string) []movedSpawn {
 		}
 		for _, s := range t.spawns[p] {
 			if s.running {
-				moved = append(moved, movedSpawn{parent: p, from: old, to: r, info: s.info, prompt: s.prompt})
+				moved = append(moved, movedSpawn{parent: p, from: old, to: r, info: s.info, prompt: s.prompt, queued: s.queued})
 			}
 		}
 	}

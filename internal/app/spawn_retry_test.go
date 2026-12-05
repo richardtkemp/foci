@@ -110,3 +110,45 @@ func anyStrings(v any) []string {
 	}
 	return out
 }
+
+// TestSpawnObserver_QueuedSpawnShownQueued proves a spawn whose run waits for
+// a spawn slot is listed with queued set, and the flattened detail says so
+// (#3250: the app showed a queued spawn as running); the flag clears when its
+// run starts.
+func TestSpawnObserver_QueuedSpawnShownQueued(t *testing.T) {
+	h := newTestHub()
+	setActiveHub(h)
+	t.Cleanup(func() { setActiveHub(nil) })
+	b := h.ensureBinding(nil, "cam", "conv-1")
+	client := fakeClient()
+	b.attach(client)
+
+	obs := SpawnObserver{}
+	obs.SpawnStarted(b.key(), tools.RunningSpawn{ID: "spawn-1", Name: "reviewer"}, "review")
+	drain(t, client)
+	last := func() map[string]any {
+		t.Helper()
+		frames := activityFrames(drain(t, client))
+		if len(frames) != 1 {
+			t.Fatalf("activity frames = %v, want exactly one", frames)
+		}
+		return frames[0]
+	}
+
+	obs.SpawnQueued(b.key(), "spawn-1", true)
+	f := last()
+	list, _ := f["subagents"].([]any)
+	if len(list) != 1 || list[0].(map[string]any)["queued"] != true || f["detail"] != "reviewer (queued)" {
+		t.Fatalf("queued frame = %v, want the spawn listed queued, detail %q", f, "reviewer (queued)")
+	}
+	if info := b.info(); len(info.Subagents) != 1 || !info.Subagents[0].Queued {
+		t.Fatalf("roster snapshot = %+v, want the spawn queued", info)
+	}
+
+	obs.SpawnQueued(b.key(), "spawn-1", false)
+	f = last()
+	list, _ = f["subagents"].([]any)
+	if len(list) != 1 || list[0].(map[string]any)["queued"] != nil || f["detail"] != "reviewer" {
+		t.Fatalf("started frame = %v, want the spawn listed, not queued", f)
+	}
+}

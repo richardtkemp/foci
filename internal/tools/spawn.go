@@ -1755,11 +1755,14 @@ func (s *Spawner) launchBackground(ctx context.Context, agent SpawnAgent, parent
 	spawnLog.Infof("background spawn=%s name=%q mode=%s agent=%q branch=%s parent=%s prompt=%d chars",
 		running.ID, oneLine(running.Name), running.Mode, running.Agent, running.BranchKey, parent, len(prompt))
 	if wait != nil {
-		deps.Tracker.setQueued(parent, running.ID)
+		deps.Tracker.setQueued(parent, running.ID, true)
 	}
 	deps.Tracker.appendLog(parent, running.ID, "prompt", prompt)
 	if deps.Observer != nil {
 		deps.Observer.SpawnStarted(parent, running, prompt)
+		if wait != nil {
+			s.showQueued(parent, running.ID, true)
+		}
 	}
 	kind := "Spawn"
 	if running.Character {
@@ -1823,6 +1826,7 @@ func (s *Spawner) startWhenSlotFree(wait func(context.Context) error, agent Spaw
 		return
 	}
 	tr.startQueued(parent, id, firstRun)
+	s.showQueued(parent, id, false)
 	tr.appendLog(parent, id, "message", "(started: a spawn slot freed)")
 	spawnLog.Infof("spawn=%s branch=%s parent=%s got a spawn slot: starting", id, running.BranchKey, parent)
 	// Messages sent while it was queued go with its task, in order.

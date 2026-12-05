@@ -166,7 +166,11 @@ func (s *Spawner) resume(ctx context.Context, agent SpawnAgent, parent string, r
 		return ToolResult{}, fmt.Errorf("spawn %s started running again meanwhile; send the message again to reach it", running.ID)
 	}
 	if wait != nil {
-		tr.setQueued(parent, running.ID)
+		// The message is pending before the spawn is marked queued, so a
+		// persisted queued resume always carries the message it waits to
+		// deliver (#3250).
+		tr.pushPending(parent, running.ID, text)
+		tr.setQueued(parent, running.ID, false)
 	}
 	tr.appendLog(parent, running.ID, "message", "(resumed with) "+message)
 	spawnLog.Infof("resume spawn=%s branch=%s parent=%s message=%d chars from_wait=%t queued=%t",
@@ -178,9 +182,11 @@ func (s *Spawner) resume(ctx context.Context, agent SpawnAgent, parent string, r
 		} else {
 			s.deps.Observer.SpawnStarted(parent, running, message)
 		}
+		if wait != nil {
+			s.showQueued(parent, running.ID, true)
+		}
 	}
 	if wait != nil {
-		tr.pushPending(parent, running.ID, text)
 		held, waiting, limit := s.slots.counts()
 		tr.appendLog(parent, running.ID, "message", fmt.Sprintf("(queued: %d spawn runs going, limit %d)", held, limit))
 		go s.startWhenSlotFree(wait, agent, parent, running, nil, spawnCtx, cancel, false) //nolint:gosec // G118: a background spawn is detached from the tool call by design (runContext)
