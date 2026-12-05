@@ -375,6 +375,7 @@ func (r *Registry) list(ctx context.Context, req Request, cc CommandContext, for
 			Name:        c.Name,
 			Description: c.Description,
 			Category:    c.Category,
+			Aliases:     slices.Clone(c.Aliases),
 		})
 	}
 	return out
@@ -385,6 +386,10 @@ type CommandInfo struct {
 	Name        string
 	Description string
 	Category    string
+	// Aliases are the command's other dispatch names (Command.Aliases), so
+	// the app can run the dot form of an alias (".clear" for /reset, #3370)
+	// without listing the alias as a separate palette entry.
+	Aliases []string
 }
 
 // LookupKeyboard checks if a bare command (no args) has inline keyboard options.

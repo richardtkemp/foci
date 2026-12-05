@@ -342,10 +342,16 @@ type SpeechSource struct {
 // the agent as a whole can run; in a Commands frame, those this session can run
 // in its current state. The server is authoritative for these strings; the app
 // must render what it receives rather than hardcoding its own copies.
+//
+// Aliases (#3370) are the command's other names, which dispatch also accepts
+// ("clear" for "reset"). The app treats a dot form of an alias (".clear") as a
+// command, as it does the dot form of Name; it does not list an alias as its
+// own palette entry. Omitted when the command has none; an older app ignores it.
 type CommandInfo struct {
-	Name        string `json:"name"`
-	Description string `json:"description,omitempty"`
-	Category    string `json:"category,omitempty"`
+	Name        string   `json:"name"`
+	Description string   `json:"description,omitempty"`
+	Category    string   `json:"category,omitempty"`
+	Aliases     []string `json:"aliases,omitempty"`
 }
 
 // AgentInfo is one agent the credential may talk to, with its roster.

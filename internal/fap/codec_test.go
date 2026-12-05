@@ -1131,3 +1131,25 @@ func TestEncode_Sections(t *testing.T) {
 		t.Errorf("empty wire = %s, want sections:[]", wire)
 	}
 }
+
+// TestEncode_CommandAliases pins the #3370 wire form: a command's aliases go
+// out as "aliases", and a command with none omits the key (an older app and a
+// byte-identical palette for unaliased commands).
+func TestEncode_CommandAliases(t *testing.T) {
+	wire, err := Encode(Commands{ConversationID: "c1", Commands: []CommandInfo{
+		{Name: "reset", Aliases: []string{"clear"}},
+		{Name: "status"},
+	}}, 0, 0, "X", "2026-06-25T00:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, d := wireFields(t, wire)
+	cmds := d["commands"].([]any)
+	reset := cmds[0].(map[string]any)
+	if a, ok := reset["aliases"].([]any); !ok || len(a) != 1 || a[0] != "clear" {
+		t.Errorf("reset aliases = %v, want [clear]", reset["aliases"])
+	}
+	if _, ok := cmds[1].(map[string]any)["aliases"]; ok {
+		t.Errorf("status carries aliases key: %v", cmds[1])
+	}
+}

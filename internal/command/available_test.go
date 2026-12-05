@@ -45,3 +45,22 @@ func TestAvailableList_KeepsExcludeApp(t *testing.T) {
 		t.Errorf("AvailableList = %v, want [apphidden ok]", got)
 	}
 }
+
+// TestVisibleList_CarriesAliases pins #3370: the palette entry for an aliased
+// command carries its aliases (so the app can run ".clear" for /reset), and the
+// alias is not listed as an entry of its own.
+func TestVisibleList_CarriesAliases(t *testing.T) {
+	r := NewRegistry()
+	r.Register(&Command{Name: "reset", Aliases: []string{"clear"}})
+	r.Register(&Command{Name: "status"})
+	got := r.VisibleList(context.Background(), Request{}, CommandContext{})
+	if len(got) != 2 || got[0].Name != "reset" || got[1].Name != "status" {
+		t.Fatalf("VisibleList names = %v, want [reset status]", infoNames(got))
+	}
+	if len(got[0].Aliases) != 1 || got[0].Aliases[0] != "clear" {
+		t.Errorf("reset Aliases = %v, want [clear]", got[0].Aliases)
+	}
+	if len(got[1].Aliases) != 0 {
+		t.Errorf("status Aliases = %v, want none", got[1].Aliases)
+	}
+}

@@ -3415,7 +3415,8 @@ The `hello` roster (`agentRoster` → `fap.AgentInfo`) advertises `avatarUrl`
 (`/app/avatar/<id>`) + `avatarVer` (a mtime+size fingerprint, drives client cache
 invalidation) when the file exists; `avatar` still carries the emoji fallback.
 Each `AgentInfo` also carries `commands` (`[]fap.CommandInfo`: `name`,
-`description`, `category`) — the agent's slash-command palette, built by
+`description`, `category`, `aliases` — the command's other dispatch names, so the
+app runs a dot alias like `.clear` without listing it, #3370) — the agent's slash-command palette, built by
 `commandInfos(conn)` via `command.Registry.VisibleList` with no session in
 context: the commands the agent as a whole can run (backend, default model).
 Every command listing (/help, this roster, the per-conversation `Commands` frame,

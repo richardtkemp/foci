@@ -1366,7 +1366,7 @@ func commandInfos(conn *appConn) []fap.CommandInfo {
 func toFAPCommands(infos []command.CommandInfo) []fap.CommandInfo {
 	var out []fap.CommandInfo
 	for _, c := range infos {
-		out = append(out, fap.CommandInfo{Name: c.Name, Description: c.Description, Category: c.Category})
+		out = append(out, fap.CommandInfo{Name: c.Name, Description: c.Description, Category: c.Category, Aliases: c.Aliases})
 	}
 	return out
 }
@@ -1437,6 +1437,11 @@ func commandsHash(cmds []fap.CommandInfo) uint64 {
 		// Length-prefix each field so ("ab","c") and ("a","bc") differ.
 		for _, f := range []string{c.Name, c.Description, c.Category} {
 			_, _ = fmt.Fprintf(hsh, "%d:%s", len(f), f)
+		}
+		// Aliases count too (#3370): the app runs their dot forms.
+		_, _ = fmt.Fprintf(hsh, "a%d:", len(c.Aliases))
+		for _, a := range c.Aliases {
+			_, _ = fmt.Fprintf(hsh, "%d:%s", len(a), a)
 		}
 	}
 	return hsh.Sum64()
