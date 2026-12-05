@@ -113,6 +113,12 @@ const (
 	// Re-sent to every socket on each change and after each hello, so an empty
 	// list clears a device's stale dialog.
 	TypeAskgwPrompts = "askgw.prompts"
+	// TypeLockScreen (server->app) carries the lock screen an agent or a
+	// script started (#3365), or none. Not tied to any agent or conversation:
+	// the app covers every screen with it until it ends or the user bypasses
+	// it on that device. Re-sent to every capable socket on each change and
+	// after each hello, so a device that connects mid-lock shows it too.
+	TypeLockScreen = "lockscreen"
 	// TypeToolCall (server->app) is one tool call of a turn as transcript
 	// content (#999): sent when the call starts (State "running") and again,
 	// same ToolCallID, when it completes (State "done") — the client upserts by
@@ -240,6 +246,10 @@ const (
 	// tapped choice's Data, echoed verbatim. Socket-level (no conversation),
 	// fire-and-forget; the server answers with the next askgw.prompts.
 	TypeAskgwResponse = "askgw.response"
+	// TypeLockScreenEvent (app->server) reports what a device did with a lock
+	// screen (#3365): it showed it, or the user bypassed it there after the
+	// device's owner check. Fire-and-forget; the server records it.
+	TypeLockScreenEvent = "lockscreen.event"
 )
 
 // ActivityKind enumerates the server->app agent activity states carried by the
@@ -974,6 +984,25 @@ type AskgwPrompts struct {
 }
 
 func (AskgwPrompts) Type() string { return TypeAskgwPrompts }
+
+// LockScreenInfo is one active lock screen (#3365). ID names it in the app's
+// LockScreenEvent. StartedAt and Until are Unix milliseconds on the server's
+// clock; the app hides the screen once its own clock passes Until, and the
+// server sends a LockScreen with no Lock when it ends.
+type LockScreenInfo struct {
+	ID        string `json:"id"`
+	Message   string `json:"message"`
+	StartedAt int64  `json:"startedAt"`
+	Until     int64  `json:"until"`
+}
+
+// LockScreen carries the active lock screen, or none (Lock nil, #3365). Sent
+// only to sockets whose hello advertised "lockScreen".
+type LockScreen struct {
+	Lock *LockScreenInfo `json:"lock"`
+}
+
+func (LockScreen) Type() string { return TypeLockScreen }
 
 // Media references an out-of-band blob the app fetches via GET /app/blob/<id>.
 // The bytes never travel over the WebSocket — only this reference does.
@@ -1949,6 +1978,24 @@ type AskgwResponse struct {
 	// a break, when the choice was tapped (#3156). The app takes no choice
 	// before it has held focus for 3s; nil from builds older than that.
 	FocusedMs *int64 `json:"focusedMs,omitempty"`
+}
+
+// Kinds of LockScreenEvent (#3365).
+const (
+	// LockScreenEventShown: the device put the lock screen on its display.
+	LockScreenEventShown = "shown"
+	// LockScreenEventBypassed: the user passed the device's owner check
+	// (fingerprint, Touch ID or the device credential) and the lock screen
+	// is gone on that device only.
+	LockScreenEventBypassed = "bypassed"
+)
+
+// LockScreenEvent reports what a device did with the lock screen LockID
+// (app->server, #3365). Kind is one of the LockScreenEvent* constants; the
+// server records an unknown kind as nothing.
+type LockScreenEvent struct {
+	LockID string `json:"lockId"`
+	Kind   string `json:"kind"`
 }
 
 // ViewingSync lists the conversations the user's OTHER devices are viewing

@@ -440,6 +440,7 @@ func TestEncode_AllServerFrames(t *testing.T) {
 		MessageEdit{ConversationID: "c", MessageID: "m", Text: "t"},
 		Reminders{ConversationID: "c", Reminders: []PendingReminder{{ID: 1, Text: "x", DueAtMs: 1, State: "pending"}}},
 		AskgwPrompts{Prompts: []AskgwPrompt{{PromptID: "p", Text: "t", Choices: []Choice{{Label: "Yes", Data: "y"}}}}},
+		LockScreen{Lock: &LockScreenInfo{ID: "l", Message: "m", StartedAt: 1, Until: 2}},
 		ToolCall{ConversationID: "c", ToolCallID: "tc", Name: "exec", State: ToolCallRunning, Mode: "full", Args: `{}`},
 	}
 	for _, f := range frames {
@@ -516,6 +517,40 @@ func TestDecode_AskgwResponse(t *testing.T) {
 	f, ok := in.Frame.(AskgwResponse)
 	if !ok || f.PromptID != "askgw-a1-q0" || f.Data != "opt:1" {
 		t.Fatalf("frame = %#v, want AskgwResponse{askgw-a1-q0, opt:1}", in.Frame)
+	}
+}
+
+// TestEncode_LockScreenWire pins the lockscreen field names, which the Kotlin
+// client decodes by name (#3365), and that "no lock" encodes as lock:null.
+func TestEncode_LockScreenWire(t *testing.T) {
+	wire, err := Encode(LockScreen{Lock: &LockScreenInfo{ID: "L1", Message: "Stand up", StartedAt: 1000, Until: 2000}}, 0, 0, "id", "ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"t":"lockscreen"`, `"id":"L1"`, `"message":"Stand up"`, `"startedAt":1000`, `"until":2000`} {
+		if !strings.Contains(wire, want) {
+			t.Errorf("wire %s missing %s", wire, want)
+		}
+	}
+	none, err := Encode(LockScreen{}, 0, 0, "id", "ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(none, `"lock":null`) {
+		t.Errorf("no-lock wire %s, want lock:null", none)
+	}
+}
+
+// TestDecode_LockScreenEvent pins the app->server lock screen event's field
+// names (#3365).
+func TestDecode_LockScreenEvent(t *testing.T) {
+	in, err := Decode(`{"t":"lockscreen.event","id":"i1","d":{"lockId":"L1","kind":"bypassed"}}`)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	f, ok := in.Frame.(LockScreenEvent)
+	if !ok || f.LockID != "L1" || f.Kind != LockScreenEventBypassed {
+		t.Fatalf("frame = %#v, want LockScreenEvent{L1, bypassed}", in.Frame)
 	}
 }
 

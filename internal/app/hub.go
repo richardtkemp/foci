@@ -108,6 +108,7 @@ type Hub struct {
 	replayTTL      time.Duration   // config-driven replay buffer TTL (0 = default)
 	frames         *frameStore     // durable replay-frame backstop (nil when no data_dir)
 	checkboxes     *checkboxStore  // durable checkbox-state mirror store (nil when no data_dir → live-only mirror, #1360)
+	lockScreen     lockScreenState // the agent-started lock screen and its event log (#3365); zero value = in-memory only
 	allowedDevices map[string]bool // non-empty = pairing allowlist
 
 	// Checkbox-mirror bounds (#1360), resolved from [platforms.app] in
@@ -344,6 +345,19 @@ func newHub(deps platform.ProviderDeps) *Hub {
 		}
 	}
 
+	// Lock screen store (#3365): the running lock and its event log, so a
+	// lock survives a restart and its caller can read what happened. Absent
+	// data_dir or a failed open keeps both in memory only.
+	var lockStore *lockScreenStore
+	if deps.Config != nil && deps.Config.DataDir != "" {
+		lsPath := filepath.Join(deps.Config.DataDir, defaultLockScreenStoreFile)
+		if st, err := newLockScreenStore(lsPath); err != nil {
+			appLog.Errorf("lock screen store %s: %v — a lock screen will not survive a restart", lsPath, err)
+		} else {
+			lockStore = st
+		}
+	}
+
 	h := &Hub{
 		frames:        frames,
 		checkboxes:    checkboxes,
@@ -370,6 +384,8 @@ func newHub(deps platform.ProviderDeps) *Hub {
 		wizards:       make(map[string]*wizardSession),
 		wizardByScope: make(map[string]string),
 	}
+	h.lockScreen.store = lockStore
+	h.restoreLockScreen()
 	h.pinSum.warnIfUnconfigured()
 	h.configureTrustedProxies(appCfg)
 	if appCfg != nil {
@@ -1168,6 +1184,7 @@ func (h *Hub) Close() error {
 	// path) persists every in-flight frame before exit.
 	h.frames.Close()
 	h.checkboxes.Close()
+	h.lockScreen.stop()
 	return nil
 }
 

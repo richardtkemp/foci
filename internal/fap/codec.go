@@ -170,6 +170,8 @@ func decodeClient(t string, d json.RawMessage) (any, error) {
 		dst = &DepthDismiss{}
 	case TypeAskgwResponse:
 		dst = &AskgwResponse{}
+	case TypeLockScreenEvent:
+		dst = &LockScreenEvent{}
 	default:
 		return nil, nil // unknown inbound frame — ignored upstream
 	}
@@ -199,6 +201,8 @@ func derefClient(dst any) any {
 	case *DepthDismiss:
 		return *v
 	case *AskgwResponse:
+		return *v
+	case *LockScreenEvent:
 		return *v
 	case *Command:
 		return *v

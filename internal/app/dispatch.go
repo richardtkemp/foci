@@ -141,6 +141,7 @@ func (h *Hub) dispatchInbound(client *wsClient, data []byte) {
 		h.pushOpenSet(client)
 		h.pushViewing(client)
 		h.pushAskgw(client)
+		h.pushLockScreen(client)
 		// Reconnect resume: re-attach (which recomputes the capability union across
 		// attached clients) + replay each conversation the client still has
 		// unrendered frames for.
@@ -246,6 +247,9 @@ func (h *Hub) dispatchInbound(client *wsClient, data []byte) {
 
 	case fap.AskgwResponse:
 		h.handleAskgwResponse(client, f)
+
+	case fap.LockScreenEvent:
+		h.handleLockScreenEvent(client, f)
 
 	case fap.WizardResponse:
 		// Off the socket goroutine: HandleMessage runs wizard logic that may

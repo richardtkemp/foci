@@ -391,6 +391,8 @@ var freeTextCommands = map[string]bool{
 	"send":    true,
 	"branch":  true,
 	"eval":    true,
+	// lockscreen start's message is free text the same way (cmd_lockscreen.go).
+	"lockscreen": true,
 }
 
 // flagName cuts an attached value off a flag-shaped word: "--api-key=sekret"
@@ -646,6 +648,8 @@ func runGatewayCommand(base string, allArgs []string) error {
 		err = cmdCommand(base, args)
 	case "todo":
 		err = cmdTodo(base, args)
+	case "lockscreen":
+		err = cmdLockScreen(base, args)
 	case "config":
 		// cmdConfig printed its outcome; a non-zero code exits 1 unprinted.
 		if code := cmdConfig(base, args, os.Stdout, os.Stderr); code != 0 {
@@ -697,6 +701,8 @@ Commands:
   evals list           List the loaded scoring rubrics
   eval <command>       Ask the agent to run a shell command
   command </cmd>       Dispatch a slash command (e.g. /ping, /cache)
+  lockscreen <start|status|cancel>
+                       Cover the app with a message for a set time (see foci lockscreen -h)
   todo done <id> <reason>
                        Close one todo of an agent with a reason (-a required; see
                        foci todo done -h). Used by services without an agent exec,
