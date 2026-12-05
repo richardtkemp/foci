@@ -73,6 +73,27 @@ type UsageRead struct {
 	Pending bool
 }
 
+// usageAskerKey is the context key for the session a spawn allowance check
+// asks for, when it differs from ctx's session key (withUsageAsker).
+type usageAskerKey struct{}
+
+// withUsageAsker records sessionKey as the session asking for a usage read,
+// for the read's log line (#3299). The spawn tool sets it before it moves a
+// cross-agent check's session key to the target's cross-agent root, so the
+// line names the caller's session, not the root.
+func withUsageAsker(ctx context.Context, sessionKey string) context.Context {
+	return context.WithValue(ctx, usageAskerKey{}, sessionKey)
+}
+
+// usageAskerFrom is the session asking for a usage read: the one
+// withUsageAsker recorded, else ctx's session key ("" when neither is set).
+func usageAskerFrom(ctx context.Context) string {
+	if s, ok := ctx.Value(usageAskerKey{}).(string); ok && s != "" {
+		return s
+	}
+	return SessionKeyFromContext(ctx)
+}
+
 // UsageReader returns the current allowance reading of one agent's backend.
 type UsageReader func(ctx context.Context) UsageRead
 
@@ -256,7 +277,7 @@ func (c *UsageCache) schedule(ctx context.Context, key string, e *usageEntry) {
 		}
 		if e.enabled == nil || e.enabled() {
 			c.mu.Lock()
-			running := c.startRefreshLocked(key, e, delegator.UsageSourceScheduled)
+			running := c.startRefreshLocked(key, e, delegator.UsageSourceScheduled, "")
 			c.mu.Unlock()
 			select {
 			case <-running:
@@ -292,7 +313,7 @@ func (c *UsageCache) read(ctx context.Context, key string) UsageRead {
 	recentErr := e.err != nil && now.Sub(e.errAt) < usageRetry
 	running := e.running
 	if running == nil && !recentErr && e.query != nil {
-		running = c.startRefreshLocked(key, e, delegator.UsageSourceSpawn)
+		running = c.startRefreshLocked(key, e, delegator.UsageSourceSpawn, usageAskerFrom(ctx))
 	}
 	switch {
 	case !e.infoAt.IsZero() && age < usageStale:
@@ -328,23 +349,30 @@ func (c *UsageCache) read(ctx context.Context, key string) UsageRead {
 
 // startRefreshLocked starts one read of key unless one runs, and returns the
 // channel closed when the running read ends. source names who started it,
-// for the usage history. c.mu must be held.
-func (c *UsageCache) startRefreshLocked(key string, e *usageEntry, source string) chan struct{} {
+// for the usage history and the log line; asker is the session whose spawn
+// check started it ("" for a scheduled read), for the log line only (#3299).
+// When several checks wait on one read, only the one that started it is
+// named. c.mu must be held.
+func (c *UsageCache) startRefreshLocked(key string, e *usageEntry, source, asker string) chan struct{} {
 	if e.running != nil {
 		return e.running
 	}
 	done := make(chan struct{})
 	e.running = done
-	go c.refresh(key, e, done, source)
+	go c.refresh(key, e, done, source, asker)
 	return done
 }
 
-func (c *UsageCache) refresh(key string, e *usageEntry, done chan struct{}, source string) {
+func (c *UsageCache) refresh(key string, e *usageEntry, done chan struct{}, source, asker string) {
 	ctx, cancel := context.WithTimeout(context.Background(), usageReadTimeout)
 	defer cancel()
 	start := time.Now()
 	info, err := e.query(ctx)
-	spawnLog.Infof("usage read for %s took %s (err=%v)", key, time.Since(start).Round(time.Millisecond), err)
+	who := ""
+	if asker != "" {
+		who = " asker=" + asker
+	}
+	spawnLog.Infof("usage read for %s took %s (source=%s%s err=%v)", key, time.Since(start).Round(time.Millisecond), source, who, err)
 	if err == nil && e.record != nil {
 		e.record(info, source) // a failed read stores nothing
 	}

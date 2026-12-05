@@ -857,9 +857,10 @@ func (s *Spawner) SpawnTool() *Tool {
 			// a spawn as another agent the target's cross-agent root, never
 			// the caller's session, which is in another agent's pool, where
 			// it is on no account (#3296).
-			allowCtx := ctx
+			// The usage read's log line names the caller's session (#3299).
+			allowCtx := withUsageAsker(ctx, SessionKeyFromContext(ctx))
 			if host != s {
-				allowCtx = WithSessionKey(ctx, session.CrossAgentSpawnRoot(host.deps.AgentID))
+				allowCtx = WithSessionKey(allowCtx, session.CrossAgentSpawnRoot(host.deps.AgentID))
 			}
 			note, err := host.checkAllowance(allowCtx, s.reservePercent(), p.UseReserve)
 			if err != nil {
