@@ -88,8 +88,14 @@ func TestStopItem_StopsOnlyThatSpawn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("/stop item again: %v", err)
 	}
-	if resp.Text != "That is no longer running." {
+	// Spawn-A's run has not ended (the fake cancel ends nothing), so a second
+	// stop acts again rather than calling it gone (#3303), and still leaves
+	// Spawn-B alone.
+	if resp.Text != "Stopping it." {
 		t.Errorf("second stop reply = %q", resp.Text)
+	}
+	if cancelled["Spawn-B"] {
+		t.Errorf("second stop cancelled Spawn-B")
 	}
 }
 
