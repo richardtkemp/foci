@@ -342,6 +342,7 @@ func TestDispatch_WarningsAreLoggedAtWarnLevel(t *testing.T) {
 
 	b.dispatch([]byte(`{"method":"configWarning","params":{"summary":"Invalid configuration; using defaults.","details":"/home/foci/.codex/config.toml:1:6: key with no value, expected ` + "`=`" + `","path":"/home/foci/.codex/config.toml"}}`))
 	b.dispatch([]byte(`{"method":"warning","params":{"threadId":"th_1","message":"rate limited"}}`))
+	b.dispatch([]byte(`{"method":"warning","params":{"threadId":"th_1","message":"Falling back from WebSockets to HTTPS transport. unexpected status 403 Forbidden: Unknown error, url: wss://chatgpt.com/backend-api/codex/responses"}}`))
 
 	find := func(substr string) *entry {
 		mu.Lock()
@@ -371,6 +372,10 @@ func TestDispatch_WarningsAreLoggedAtWarnLevel(t *testing.T) {
 		t.Error("runtime warning never reached log.SetWarnHook — logged below WARN")
 	} else if e.level != "WARN" {
 		t.Errorf("runtime warning level = %q, want %q", e.level, "WARN")
+	}
+	// The WebSocket-to-HTTPS fallback is dropped at every level (#3378).
+	if e := find("Falling back from WebSockets"); e != nil {
+		t.Errorf("WebSocket fallback warning reached the log at %s: %q", e.level, e.msg)
 	}
 }
 

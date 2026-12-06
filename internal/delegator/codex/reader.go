@@ -371,6 +371,13 @@ func (b *Backend) handleNotification(line []byte, method string) {
 				b.logWarnf("dropping malformed warning: %v", err)
 				return
 			}
+			// Codex's own transport fallback after the WebSocket upgrade is
+			// refused (seen under bursts of thread starts); the turn goes on
+			// over HTTPS and succeeds. Dropped entirely, not logged (Dick,
+			// 2026-12-06, #3378).
+			if strings.Contains(p.Message, wsFallbackWarning) {
+				return
+			}
 			// WARN, not Info — see onConfigWarning: the log level IS the
 			// delivery mechanism, and log.SetWarnHook ignores Info.
 			b.logWarnf("codex runtime warning: %s", p.Message)

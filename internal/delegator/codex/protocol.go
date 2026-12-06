@@ -375,6 +375,11 @@ type runtimeWarningParams struct {
 	Message  string `json:"message"`
 }
 
+// wsFallbackWarning marks the runtime warning codex sends when its WebSocket
+// upgrade is refused (403/401) and it retries over HTTPS. foci drops it
+// (#3378).
+const wsFallbackWarning = "Falling back from WebSockets to HTTPS transport"
+
 // --- Approval requests (server-initiated) ---
 
 // commandApprovalParams is the payload of item/commandExecution/requestApproval.
