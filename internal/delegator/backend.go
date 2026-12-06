@@ -350,6 +350,16 @@ type Killer interface {
 	Kill() error
 }
 
+// Quieter is optionally implemented by backends that can end their activity
+// without ending their process, for a spawn's gentle stop (#3372): Quiet
+// interrupts the turn in flight and every turn the backend starts after it
+// (Claude Code runs a message it had already queued as a new one), until the
+// backend is idle or ctx ends. Background shells and subagents keep running.
+// Without it a gentle stop interrupts once.
+type Quieter interface {
+	Quiet(ctx context.Context) error
+}
+
 // CommandStopper is optionally implemented by backends that can stop their
 // background shell commands. Returns how many it stopped.
 type CommandStopper interface {

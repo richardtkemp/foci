@@ -483,7 +483,9 @@ func (m *DelegatedManager) evictable(key string, mb *managedBackend) bool {
 	if m.SessionBusy != nil && m.SessionBusy(key) {
 		return false
 	}
-	return true
+	// A gentle stop in progress (#3372): closed now, Claude Code would run
+	// the input it has queued before it exits, with no interrupt to stop it.
+	return !m.isQuieting(key)
 }
 
 // evictExact evicts c's backend if it is still mapped, not mid-creation and

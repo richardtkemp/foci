@@ -384,11 +384,18 @@ type SpawnDeps struct {
 	// it is ended with it): a spawn paused by the usage hold that went cold
 	// (#3143). nil falls back to CloseBranch.
 	CloseBranchNow func(branchKey string)
-	// KillBranch ends the backend of a stopped spawn's branch at once: its
+	// KillBranch ends the backend of a killed spawn's branch at once: its
 	// process gets no grace to run input it had queued, and that input is
-	// dropped (#3303). Called on every stop, a repeated one included. Nil on
-	// an API agent: its spawn turns end with their ctx.
+	// dropped (#3303). Called by spawn_kill and by a stop of a spawn being
+	// stopped already (#3372). Nil on an API agent: its spawn turns end with
+	// their ctx.
 	KillBranch func(branchKey string)
+	// QuietBranch is a stopped spawn's gentle stop on its branch (#3372):
+	// it interrupts the backend's turn, and every turn the backend starts
+	// after it, until the backend is idle, and returns then. The process,
+	// its background shells and subagents keep running. Called by the
+	// first spawn_stop or /stop. Nil on an API agent.
+	QuietBranch func(branchKey string)
 	// BackgroundWork describes the work a branch's backend runs in the
 	// background (subagents, background shell commands, or the run their
 	// end is about to start), or "" when none (Agent.BackgroundWork). A
@@ -514,8 +521,10 @@ func NewSpawner(deps SpawnDeps, agentFn func() SpawnAgent) *Spawner {
 	// The tracker asks this Spawner who owns its agent's sessions' spawns
 	// (#3206, spawn_reparent.go).
 	deps.Tracker.setRouteResolver(deps.AgentID, s.liveRoute)
-	// A stop ends the backend of the stopped spawn at once (#3303).
+	// A kill ends the backend of the spawn at once (#3303); a gentle stop
+	// interrupts it until idle (#3372).
 	deps.Tracker.setStopKiller(deps.AgentID, s.killStoppedBranch)
+	deps.Tracker.setStopQuieter(deps.AgentID, s.quietStoppedBranch)
 	return s
 }
 

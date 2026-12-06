@@ -73,7 +73,7 @@ func SetMaxSpawnDepth(n int) {
 func MaxSpawnDepth() int { return int(maxSpawnDepth.Load()) }
 
 // isSpawnFamily reports whether name is one of the spawn tools (spawn,
-// spawn_send, spawn_status, spawn_stop): the tools a session that may not
+// spawn_send, spawn_status, spawn_stop, spawn_kill): the tools a session that may not
 // spawn is not offered.
 func isSpawnFamily(name string) bool { return spawnToolNames[name] }
 

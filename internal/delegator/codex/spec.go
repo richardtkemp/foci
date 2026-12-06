@@ -62,7 +62,8 @@ var spec = delegator.Spec{
 		delegator.CapStopSubagents:  delegator.NotApplicable("foci turns codex's own subagents off (agents.enabled=false)"),
 		delegator.CapStopCommands:   delegator.No("no API to stop a background command"),
 		delegator.CapStopTask:       delegator.No("no API to stop one running task"),
-		delegator.CapKill:           delegator.No("a stop closes its app-server thread gracefully (#3303 covers Claude Code)"),
+		delegator.CapKill:           delegator.No("spawn_kill closes its app-server thread gracefully (#3303 covers Claude Code)"),
+		delegator.CapQuiet:          delegator.No("a gentle stop interrupts its turn once (#3372 covers Claude Code; #3374 probes codex)"),
 		delegator.CapSubagentStatus: delegator.NotApplicable("foci turns codex's own subagents off (agents.enabled=false)"),
 
 		delegator.CapPermissionResponse: delegator.Yes(),

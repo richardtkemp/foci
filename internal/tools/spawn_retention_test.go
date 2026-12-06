@@ -88,7 +88,7 @@ func TestSpawnRetention_AgedSpawnDroppedAndReported(t *testing.T) {
 	st, _ := json.Marshal(map[string]string{"id": "spawn-old"})
 	_, err = h.spawner.StatusTool().Execute(h.ctx, st)
 	wantDropped("spawn_status by id", err)
-	_, err = h.spawner.stop(parent, "old job")
+	_, err = h.spawner.stop(parent, "old job", stopGentle)
 	wantDropped("spawn_stop by name", err)
 
 	res, err := h.spawner.StatusTool().Execute(h.ctx, json.RawMessage(`{}`))

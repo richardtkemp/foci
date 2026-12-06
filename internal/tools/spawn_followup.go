@@ -289,7 +289,14 @@ func spawnState(snap SpawnSnapshot, now time.Time) string {
 		if snap.Pending > 0 {
 			st += fmt.Sprintf(", %d message(s) waiting", snap.Pending)
 		}
+		if snap.Stopping {
+			st += ", being stopped"
+		}
 		return st + resumed
+	}
+	if snap.Stopping {
+		// #3372: its run ended, its gentle stop still interrupts its backend.
+		resumed += ", its backend still being stopped"
 	}
 	return fmt.Sprintf("%s %s ago%s", snap.Outcome, spawnAge(now.Sub(snap.Ended)), resumed)
 }
@@ -374,47 +381,90 @@ func spawnAge(d time.Duration) string {
 
 // StopTool is spawn_stop (#2656): the caller stops one of its running spawns,
 // of any mode, by id, or all of them. A background spawn then reports
-// [SPAWN RESULT] stopped; a direct one's call returns as stopped.
+// [SPAWN RESULT] stopped; a direct one's call returns as stopped. The stop is
+// gentle (#3372); a second one of a spawn still being stopped kills it.
 func (s *Spawner) StopTool() *Tool {
 	return &Tool{
 		Name:        "spawn_stop",
 		ExecExport:  true,
 		Positional:  []string{"id"},
-		Description: "Stop one of your running spawns, of any mode, by its name or id: a background one reports [SPAWN RESULT] as stopped; one that returns directly ends its call as stopped. spawn_status lists them, their names and their ids. id 'all' stops every running spawn of this session.",
-		Parameters: json.RawMessage(`{
-			"type": "object",
-			"properties": {
-				"id": {
-					"type": "string",
-					"description": "The spawn's name, or its id (spawn-...) or branch key, as spawn_status prints them (an id or branch key wins over a name it equals); 'all' for every running spawn of this session."
-				}
-			},
-			"required": ["id"]
-		}`),
+		Description: "Stop one of your running spawns, of any mode, by its name or id: a background one reports [SPAWN RESULT] as stopped; one that returns directly ends its call as stopped. The stop is gentle: it drops the messages waiting for the spawn and interrupts it until it is idle; its background shells and subagents keep running, and a message it had already queued can still run a tool call. A second spawn_stop while it is still being stopped kills it, as spawn_kill does. spawn_status lists them, their names and their ids. id 'all' stops every running spawn of this session.",
+		Parameters:  spawnStopParams,
 		Execute: func(ctx context.Context, params json.RawMessage) (ToolResult, error) {
-			p, err := UnmarshalParams[struct {
-				ID string `json:"id"`
-			}](params)
+			id, err := spawnStopID(params)
 			if err != nil {
 				return ToolResult{}, err
 			}
-			id := strings.TrimSpace(p.ID)
-			if id == "" {
-				return ToolResult{}, fmt.Errorf("id is required: a spawn's name or id (spawn_status lists your spawns)")
-			}
-			return s.stop(SessionKeyFromContext(ctx), id)
+			return s.stop(SessionKeyFromContext(ctx), id, stopGentle)
 		},
 	}
 }
 
-func (s *Spawner) stop(caller, id string) (ToolResult, error) {
-	tr := s.deps.Tracker
-	if id == "all" {
-		n := tr.stopAll(caller, stoppedBySpawnStop) // the ones it owns now, handed over included (#3206)
-		if n == 0 {
-			return TextResult("No running spawns to stop."), nil
+// KillTool is spawn_kill (#3372): the caller ends one of its running spawns,
+// or all of them, at once: its backend's process is killed (#3303), with its
+// background shells and subagents, and the input it had not consumed is
+// dropped. A background spawn then reports [SPAWN RESULT] stopped; a later
+// spawn_send resumes its conversation.
+func (s *Spawner) KillTool() *Tool {
+	return &Tool{
+		Name:        "spawn_kill",
+		ExecExport:  true,
+		Positional:  []string{"id"},
+		Description: "Kill one of your running spawns, of any mode, by its name or id: its process ends at once, with its background shells and subagents, and the messages it had not taken are dropped. Use it when spawn_stop is not enough: the spawn must make no further tool call, or it is still running after a spawn_stop. A background one reports [SPAWN RESULT] as stopped, and spawn_send can resume it later. id 'all' kills every running spawn of this session.",
+		Parameters:  spawnStopParams,
+		Execute: func(ctx context.Context, params json.RawMessage) (ToolResult, error) {
+			id, err := spawnStopID(params)
+			if err != nil {
+				return ToolResult{}, err
+			}
+			return s.stop(SessionKeyFromContext(ctx), id, stopKill)
+		},
+	}
+}
+
+// spawnStopParams are spawn_stop's and spawn_kill's parameters.
+var spawnStopParams = json.RawMessage(`{
+	"type": "object",
+	"properties": {
+		"id": {
+			"type": "string",
+			"description": "The spawn's name, or its id (spawn-...) or branch key, as spawn_status prints them (an id or branch key wins over a name it equals); 'all' for every running spawn of this session."
 		}
-		return TextResult(fmt.Sprintf("Stopping %d spawn(s).", n)), nil
+	},
+	"required": ["id"]
+}`)
+
+// spawnStopID is the spawn a spawn_stop or spawn_kill call names.
+func spawnStopID(params json.RawMessage) (string, error) {
+	p, err := UnmarshalParams[struct {
+		ID string `json:"id"`
+	}](params)
+	if err != nil {
+		return "", err
+	}
+	id := strings.TrimSpace(p.ID)
+	if id == "" {
+		return "", fmt.Errorf("id is required: a spawn's name or id (spawn_status lists your spawns)")
+	}
+	return id, nil
+}
+
+// stop is spawn_stop (mode stopGentle) and spawn_kill (stopKill).
+func (s *Spawner) stop(caller, id string, mode stopMode) (ToolResult, error) {
+	tr := s.deps.Tracker
+	by, verb := stoppedBySpawnStop, "stop"
+	if mode == stopKill {
+		by, verb = stoppedBySpawnKill, "kill"
+	}
+	if id == "all" {
+		n := tr.stopAll(caller, by, mode) // the ones it owns now, handed over included (#3206)
+		if n == 0 {
+			return TextResult(fmt.Sprintf("No running spawns to %s.", verb)), nil
+		}
+		if mode == stopKill {
+			return TextResult(fmt.Sprintf("Killing %d spawn(s): their processes end now.", n)), nil
+		}
+		return TextResult(fmt.Sprintf("Stopping %d spawn(s): each is interrupted until idle (one already being stopped is killed).", n)), nil
 	}
 	parent, snap, err := s.lookupForCaller(caller, id, 0)
 	if errors.Is(err, errNoSpawn) {
@@ -423,16 +473,21 @@ func (s *Spawner) stop(caller, id string) (ToolResult, error) {
 	if err != nil {
 		return ToolResult{}, err
 	}
-	if _, stopped, again := tr.stopOne(parent, snap.ID); !stopped {
-		if again {
-			// Stopped already, and its run has not ended yet (#3166): it
-			// is stopped again (#3303).
-			return TextResult(fmt.Sprintf("Spawn %s was already being stopped and its run had not ended yet (%s): stopped it again, ending its backend now.", snap.ID, spawnState(snap, time.Now()))), nil
-		}
+	_, act := tr.stopOne(parent, snap.ID, mode)
+	switch {
+	case act == stopNone:
 		return TextResult(fmt.Sprintf("Spawn %s is not running (%s).", snap.ID, spawnState(snap, time.Now()))), nil
+	case act == stopKilled && mode == stopGentle:
+		// Stopped already, and still being stopped (#3166): a second
+		// stop kills it (#3372).
+		return TextResult(fmt.Sprintf("Spawn %s was already being stopped (%s): killed it, ending its process now.", snap.ID, spawnState(snap, time.Now()))), nil
 	}
+	end := "its [SPAWN RESULT] will say it was stopped."
 	if snap.Direct && snap.Resumes == 0 {
-		return TextResult(fmt.Sprintf("Stopping spawn %s: its call returns as stopped.", snap.ID)), nil
+		end = "its call returns as stopped."
 	}
-	return TextResult(fmt.Sprintf("Stopping spawn %s: its [SPAWN RESULT] will say it was stopped.", snap.ID)), nil
+	if act == stopKilled {
+		return TextResult(fmt.Sprintf("Killing spawn %s: its process ends now; %s", snap.ID, end)), nil
+	}
+	return TextResult(fmt.Sprintf("Stopping spawn %s: it is interrupted until idle; %s spawn_kill ends it at once.", snap.ID, end)), nil
 }

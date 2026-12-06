@@ -16,9 +16,9 @@ foci's **own** general-purpose tools, which a CC agent gets from CC instead:
 - `clone`: a background fork of this session; the result arrives later as a message. Use it only when the task needs too much of the conversation to write down.
 - `raw`: just your prompt, the cheapest isolated call. `explore`: direct, read-only, cheap model, restricted tools.
 - **`spawn_send`** — steer a running background spawn, or resume a finished one with a new message. **`spawn_status`** — the list of your spawns, or one spawn's latest activity.
-- **`send_to_spawner`** — inside a spawn, of any mode: message the session that spawned you while you run. From a background spawn it arrives now (your spawner answers with `spawn_send`); from a spawn your spawner waits on, it is kept and heads your result.
-- **`spawn_stop`** — stop a running spawn of any mode by name or id (or `all`).
-- **`spawn` with `agent=<id>`** runs as another agent: its character, tools and model; implies character mode. The result comes back to you, and its `send_to_chat` lands in your chat.
+- **`send_to_spawner`** — inside a spawn, of any mode: message the session that spawned you while you run. From a background spawn it arrives now (your spawner answers with `spawn_send`); from one your spawner waits on, it heads your result.
+- **`spawn_stop`** / **`spawn_kill`** — stop a running spawn by name or id (or `all`): gently / at once.
+- **`spawn` with `agent=<id>`** runs as another agent: its character, tools and model; implies character mode. Its result comes to you; its `send_to_chat` lands in your chat.
 - Every spawn checks its backend's plan allowance first. It is refused with less than `[tools] spawn_reserve_percent` (default 10%) left, unless `use_reserve=true`.
 - **`scratchpad`** — working-notes store (only if configured).
 - **`task_list`** — structured task items (only if configured).

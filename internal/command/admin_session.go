@@ -182,8 +182,14 @@ var (
 func stopItem(ctx context.Context, cc CommandContext, id string) (Response, error) {
 	const stopping, gone = "Stopping it.", "That is no longer running."
 	sk := tools.SessionKeyFromContext(ctx)
-	if sk != "" && tools.Spawns.StopOne(sk, id) {
-		return Response{Text: stopping}, nil
+	if sk != "" {
+		// A spawn: the first stop is gentle, a second while it is still
+		// being stopped kills it (#3372).
+		if acted, killed := tools.Spawns.StopOne(sk, id); killed {
+			return Response{Text: "Killing it: it was still being stopped."}, nil
+		} else if acted {
+			return Response{Text: "Stopping it (stop it again to kill it)."}, nil
+		}
 	}
 	if cc.Agent == nil || cc.Agent.DelegatedManager == nil {
 		return Response{Text: gone}, nil

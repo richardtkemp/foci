@@ -81,6 +81,11 @@ type DelegatedManager struct {
 	mu       sync.Mutex
 	backends map[string]*managedBackend // sessionKey → managed backend
 
+	// quieting counts, per session, the gentle stops in progress
+	// (QuietSession, #3372): such a backend is not closed as idle meanwhile.
+	quietMu  sync.Mutex
+	quieting map[string]int
+
 	// NewBackend creates a fresh Backend instance (does not start it), on no
 	// account yet. Everything but OpenBackendCleanupScope takes its instances
 	// through NewBackendFor, which puts each on an account.

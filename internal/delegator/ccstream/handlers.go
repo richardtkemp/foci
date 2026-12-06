@@ -154,6 +154,9 @@ func usageIsZero(u TokenUsage) bool {
 func (b *Backend) OnAssistant(msg *AssistantMessage) {
 	b.touchActivity()
 	isTopLevel := msg.ParentToolUseID == nil
+	if isTopLevel {
+		b.quietOnAsk("assistant message") // a gentle stop's next ask (#3372)
+	}
 
 	// Refused credentials: start the re-login (#2863). The gate single-flights
 	// this with the OnResult and stderr sites.
@@ -463,6 +466,7 @@ func (b *Backend) OnAssistant(msg *AssistantMessage) {
 // did. See docs/WIRING.md → "Idle-keyed turn completion".
 func (b *Backend) OnResult(msg *ResultMessage) {
 	b.touchActivity()
+	b.quietOnResult() // a gentle stop's ask has ended (#3372)
 	b.dropUnregisteredShellCalls()
 	var stop string
 	if msg.StopReason != nil {
@@ -718,6 +722,7 @@ func (b *Backend) OnSystem(subtype string, raw json.RawMessage) {
 		}
 		b.turnMu.Lock()
 		b.stateEventsSeen = true
+		b.ccRunning = ss.State == "running"
 		turnActive := b.turnActive
 		autonomousOpen := false
 		var triggers []string
@@ -759,6 +764,7 @@ func (b *Backend) OnSystem(subtype string, raw json.RawMessage) {
 			b.turnMu.Unlock()
 			b.onSessionIdle()
 		}
+		b.quietOnState(ss.State) // a gentle stop (#3372)
 
 	case "task_started", "task_progress", "task_notification":
 		var task TaskEvent
@@ -1583,10 +1589,13 @@ func (b *Backend) OnStreamEvent(raw json.RawMessage) {
 			} `json:"delta"`
 		} `json:"event"`
 	}
-	if json.Unmarshal(raw, &env) != nil || env.Event.Type != "content_block_delta" {
+	if json.Unmarshal(raw, &env) != nil {
 		return
 	}
-	if env.ParentToolUseID != nil {
+	if env.Event.Type == "message_start" && env.ParentToolUseID == nil {
+		b.quietOnAsk("message_start") // a gentle stop's next ask (#3372)
+	}
+	if env.Event.Type != "content_block_delta" || env.ParentToolUseID != nil {
 		return
 	}
 	// Deltas route through SessionEvents so they survive across stacked

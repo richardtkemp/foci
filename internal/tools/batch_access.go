@@ -12,6 +12,7 @@ import (
 // start a spawn under the spawn depth limit (#3061, SessionMaySpawn).
 var spawnToolNames = map[string]bool{
 	"spawn":        true,
+	"spawn_kill":   true,
 	"spawn_send":   true,
 	"spawn_status": true,
 	"spawn_stop":   true,

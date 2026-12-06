@@ -148,10 +148,10 @@ func TestHandedOverSpawnFollowsOwnerOnEverySurface(t *testing.T) {
 	if n := tr.Stop(kids[0]); n != 0 {
 		t.Errorf("Stop(leaf) stopped %d, want 0", n)
 	}
-	if tr.StopOne(kids[0], id) {
+	if acted, _ := tr.StopOne(kids[0], id); acted {
 		t.Error("StopOne(leaf) stopped the handed-over spawn")
 	}
-	if !tr.StopOne(depthRoot, id) {
+	if acted, _ := tr.StopOne(depthRoot, id); !acted {
 		t.Fatal("StopOne(root) did not stop the spawn the root owns")
 	}
 	d := h.sp.nextDelivery(t)
@@ -186,11 +186,11 @@ func TestHandedOverSpawnStopAllAndNames(t *testing.T) {
 	} else {
 		release()
 	}
-	res, err := h.sp.spawner.stop(kids[0], "all")
+	res, err := h.sp.spawner.stop(kids[0], "all", stopGentle)
 	if err != nil || !strings.Contains(res.Text, "No running spawns") {
 		t.Errorf("spawn_stop all from the leaf = %q, %v, want nothing to stop", res.Text, err)
 	}
-	res, err = h.sp.spawner.stop(depthRoot, "all")
+	res, err = h.sp.spawner.stop(depthRoot, "all", stopGentle)
 	if err != nil || !strings.Contains(res.Text, "Stopping 1 spawn") {
 		t.Fatalf("spawn_stop all from the root = %q, %v", res.Text, err)
 	}

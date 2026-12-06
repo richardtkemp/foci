@@ -79,7 +79,7 @@ func TestDirectSpawnCallCancelledRunStuckEnds(t *testing.T) {
 	if after.Running || after.Outcome != "failed" {
 		t.Errorf("after cancel: running=%v outcome=%q, want ended, failed", after.Running, after.Outcome)
 	}
-	if r, err := s.stop(parent, snap.ID); err != nil || !strings.Contains(r.Text, "is not running (failed ") {
+	if r, err := s.stop(parent, snap.ID, stopGentle); err != nil || !strings.Contains(r.Text, "is not running (failed ") {
 		t.Errorf("spawn_stop = %q, %v; want it not running, as spawn_status says", r.Text, err)
 	}
 }
@@ -103,10 +103,10 @@ func TestDirectSpawnStoppedRunStuckEnds(t *testing.T) {
 		got <- err
 	}()
 	snap := waitRunning(t, s, parent)
-	if r, err := s.stop(parent, snap.ID); err != nil || !strings.Contains(r.Text, "its call returns as stopped") {
+	if r, err := s.stop(parent, snap.ID, stopGentle); err != nil || !strings.Contains(r.Text, "its call returns as stopped") {
 		t.Fatalf("spawn_stop = %q, %v; want stopping", r.Text, err)
 	}
-	if r, err := s.stop(parent, snap.ID); err != nil || !strings.Contains(r.Text, "already being stopped") {
+	if r, err := s.stop(parent, snap.ID, stopGentle); err != nil || !strings.Contains(r.Text, "already being stopped") {
 		t.Errorf("second spawn_stop = %q, %v; want 'already being stopped' while its run has not ended", r.Text, err)
 	}
 	select {

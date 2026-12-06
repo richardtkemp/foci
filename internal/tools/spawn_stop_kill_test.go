@@ -15,12 +15,15 @@ import (
 // #3303 (work Mac, 30 Nov): spawn_stop interrupted a CC character spawn's
 // turn (#2821), but CC then ran a message the parent had steered in before
 // the stop, with 12 more tool calls; a second spawn_stop did nothing. The
-// spawn ran on for 23 minutes. A stop must also end the branch's backend
-// (SpawnDeps.KillBranch), and a second stop must act again.
+// spawn ran on for 23 minutes. #3372 split the cure: spawn_stop and /stop
+// are gentle (SpawnDeps.QuietBranch: interrupt until idle, the process
+// lives), and spawn_kill, or a second stop of a spawn still being stopped,
+// ends the branch's backend (SpawnDeps.KillBranch).
 
 // queuedInputSpawnAgent is a delegated (CC) agent whose backend holds a
 // message queued before the stop: an interrupt does NOT end its run (CC runs
-// the queued message next). Only ending the backend (KillBranch) does.
+// the queued message next). Ending the backend (KillBranch) does, as does
+// its gentle stop when the quietRecorder says the backend went idle.
 type queuedInputSpawnAgent struct {
 	started chan string
 	release chan struct{}
@@ -100,54 +103,134 @@ func (k *killRecorder) waitKill(t *testing.T, what string) string {
 	}
 }
 
-func newKillHarness(endOn int) (*followupHarness, *queuedInputSpawnAgent, *killRecorder) {
+// quietRecorder is SpawnDeps.QuietBranch: it records each gentle stop, ends
+// the agent's run when endRun is set (the backend went idle), and returns
+// when released (the gentle stop ends).
+type quietRecorder struct {
+	agent   *queuedInputSpawnAgent
+	endRun  bool
+	quiets  chan string
+	release chan struct{}
+	once    sync.Once
+}
+
+func (q *quietRecorder) quiet(bk string) {
+	q.quiets <- bk
+	if q.endRun {
+		q.agent.end()
+	}
+	select {
+	case <-q.release:
+	case <-time.After(30 * time.Second): // a test that never releases fails, not hangs
+	}
+}
+
+func (q *quietRecorder) done() { q.once.Do(func() { close(q.release) }) }
+
+func (q *quietRecorder) waitQuiet(t *testing.T, what string) string {
+	t.Helper()
+	select {
+	case bk := <-q.quiets:
+		return bk
+	case <-time.After(10 * time.Second):
+		t.Fatalf("%s: no gentle stop ran on the spawn's backend (QuietBranch not called)", what)
+		return ""
+	}
+}
+
+// newStopHarness wires both stop paths: KillBranch (k) and QuietBranch (q).
+func newStopHarness(endOn int, quietEndsRun bool) (*followupHarness, *queuedInputSpawnAgent, *killRecorder, *quietRecorder) {
 	agent := newQueuedInputSpawnAgent()
 	h := newFollowupHarness(agent)
 	k := &killRecorder{agent: agent, endOn: endOn, kills: make(chan string, 8)}
+	q := &quietRecorder{agent: agent, endRun: quietEndsRun, quiets: make(chan string, 8), release: make(chan struct{})}
 	h.spawner.deps.KillBranch = k.kill
-	return h, agent, k
+	h.spawner.deps.QuietBranch = q.quiet
+	return h, agent, k, q
 }
 
-// spawn_stop ends the branch's backend, so a run an interrupt would not end
-// ends, and reports stopped. Fail-arm: with only the #2821 interrupt the run
-// goes on and KillBranch is never called.
-func TestSpawnStop_KillsBranchBackend(t *testing.T) {
+// noKill fails if the spawn's backend was killed.
+func (k *killRecorder) noKill(t *testing.T, what string) {
+	t.Helper()
+	select {
+	case bk := <-k.kills:
+		t.Fatalf("%s killed the backend of %q, want a gentle stop only", what, bk)
+	default:
+	}
+}
+
+// #3372: spawn_stop is gentle. It runs the gentle stop on the spawn's branch
+// (QuietBranch: interrupt until idle) and does not kill its process; the run
+// then ends and reports stopped. Fail-arm: with #3303's stop every spawn_stop
+// called KillBranch and never QuietBranch.
+func TestSpawnStop_IsGentle(t *testing.T) {
 	t.Parallel()
-	h, agent, k := newKillHarness(1)
+	h, agent, k, q := newStopHarness(0, true)
 	defer agent.end()
+	defer q.done()
 	id := h.start(t, "a long clone")
 	branchKey := <-agent.started
 	out, err := h.spawner.StopTool().Execute(h.ctx, json.RawMessage(`{"id":"`+id+`"}`))
-	if err != nil || !strings.Contains(out.Text, "Stopping spawn "+id) {
+	if err != nil || !strings.Contains(out.Text, "Stopping spawn "+id) || !strings.Contains(out.Text, "interrupted until idle") {
 		t.Fatalf("spawn_stop = %q, %v", out.Text, err)
 	}
-	if got := k.waitKill(t, "spawn_stop"); got != branchKey {
-		t.Errorf("killed %q, want the spawn's branch %q", got, branchKey)
+	if got := q.waitQuiet(t, "spawn_stop"); got != branchKey {
+		t.Errorf("gentle stop on %q, want the spawn's branch %q", got, branchKey)
 	}
 	if msg := h.result(t); !strings.Contains(msg, "was stopped by its parent agent (spawn_stop)") {
 		t.Fatalf("result = %q, want stopped by its parent agent", msg)
 	}
+	k.noKill(t, "spawn_stop")
 }
 
-// A second spawn_stop while the run has not ended acts again: it ends the
-// backend again, and says so. Fail-arm: before #3303 it only answered
-// "already being stopped" and did nothing.
-func TestSpawnStop_SecondStopActsAgain(t *testing.T) {
+// spawn_kill ends the branch's backend at once (#3303's hard kill), so a run
+// an interrupt would not end ends, and reports stopped. Fail-arm: without
+// spawn_kill's stopKill mode the first stop is gentle and never kills.
+func TestSpawnKill_KillsBranchBackend(t *testing.T) {
 	t.Parallel()
-	h, agent, k := newKillHarness(2) // the first kill does not end the run
+	h, agent, k, q := newStopHarness(1, false)
 	defer agent.end()
+	defer q.done()
+	id := h.start(t, "a long clone")
+	branchKey := <-agent.started
+	out, err := h.spawner.KillTool().Execute(h.ctx, json.RawMessage(`{"id":"`+id+`"}`))
+	if err != nil || !strings.Contains(out.Text, "Killing spawn "+id) {
+		t.Fatalf("spawn_kill = %q, %v", out.Text, err)
+	}
+	if got := k.waitKill(t, "spawn_kill"); got != branchKey {
+		t.Errorf("killed %q, want the spawn's branch %q", got, branchKey)
+	}
+	if msg := h.result(t); !strings.Contains(msg, "was stopped by its parent agent (spawn_kill)") {
+		t.Fatalf("result = %q, want stopped by spawn_kill", msg)
+	}
+	select {
+	case bk := <-q.quiets:
+		t.Errorf("spawn_kill also ran a gentle stop on %q", bk)
+	default:
+	}
+}
+
+// A second spawn_stop while the spawn is still being stopped kills it (#3372,
+// Dick's /stop ruling applied to spawn_stop too). Fail-arm: without the
+// "again" escalation in stopLocked the second stop is gentle again.
+func TestSpawnStop_SecondStopKills(t *testing.T) {
+	t.Parallel()
+	h, agent, k, q := newStopHarness(1, false) // the gentle stop does not end the run
+	defer agent.end()
+	defer q.done()
 	id := h.start(t, "a long clone")
 	branchKey := <-agent.started
 	if _, err := h.spawner.StopTool().Execute(h.ctx, json.RawMessage(`{"id":"`+id+`"}`)); err != nil {
 		t.Fatal(err)
 	}
-	k.waitKill(t, "first spawn_stop")
+	q.waitQuiet(t, "first spawn_stop")
+	k.noKill(t, "first spawn_stop")
 	out, err := h.spawner.StopTool().Execute(h.ctx, json.RawMessage(`{"id":"`+id+`"}`))
-	if err != nil || !strings.Contains(out.Text, "stopped it again") {
-		t.Fatalf("second spawn_stop = %q, %v; want it stopped again", out.Text, err)
+	if err != nil || !strings.Contains(out.Text, "killed it") {
+		t.Fatalf("second spawn_stop = %q, %v; want it killed", out.Text, err)
 	}
 	if got := k.waitKill(t, "second spawn_stop"); got != branchKey {
-		t.Errorf("second kill on %q, want %q", got, branchKey)
+		t.Errorf("second stop killed %q, want %q", got, branchKey)
 	}
 	if msg := h.result(t); !strings.Contains(msg, "was stopped by its parent agent (spawn_stop)") {
 		t.Fatalf("result = %q, want stopped", msg)
@@ -159,14 +242,15 @@ func TestSpawnStop_SecondStopActsAgain(t *testing.T) {
 // it (Cam's "STOP ... End now." was steered in at 08:42:30).
 func TestSpawnSend_RefusedWhileStopping(t *testing.T) {
 	t.Parallel()
-	h, agent, k := newKillHarness(0) // the run goes on after the stop
+	h, agent, _, q := newStopHarness(0, false) // the run goes on after the stop
 	defer agent.end()
+	defer q.done()
 	id := h.start(t, "a long clone")
 	<-agent.started
 	if _, err := h.spawner.StopTool().Execute(h.ctx, json.RawMessage(`{"id":"`+id+`"}`)); err != nil {
 		t.Fatal(err)
 	}
-	k.waitKill(t, "spawn_stop")
+	q.waitQuiet(t, "spawn_stop")
 	if msg := h.sendRefused(t, id, "add one check to your report"); !strings.Contains(msg, "is being stopped") {
 		t.Errorf("refusal = %q, want it being stopped", msg)
 	}
@@ -175,22 +259,78 @@ func TestSpawnSend_RefusedWhileStopping(t *testing.T) {
 	}
 }
 
-// The user's /stop (SpawnTracker.Stop) ends the backend too, and a repeated
-// /stop acts again on a spawn whose run has not ended.
-func TestTrackerStop_KillsBranchBackend(t *testing.T) {
+// #3372: the run can end before the gentle stop does (the interrupt ended
+// foci's turn, the backend has not gone idle yet). Until it does, spawn_send
+// is still refused (it would resume the spawn into the stop) and a second
+// stop kills. Fail-arm: without quieting in the snapshot's Stopping the send
+// resumes the spawn.
+func TestSpawnSend_RefusedWhileGentleStopOutlivesRun(t *testing.T) {
 	t.Parallel()
-	h, agent, k := newKillHarness(0)
+	h, agent, k, q := newStopHarness(0, true) // the gentle stop ends the run, then holds
 	defer agent.end()
+	defer q.done()
+	id := h.start(t, "a long clone")
+	<-agent.started
+	if _, err := h.spawner.StopTool().Execute(h.ctx, json.RawMessage(`{"id":"`+id+`"}`)); err != nil {
+		t.Fatal(err)
+	}
+	q.waitQuiet(t, "spawn_stop")
+	h.result(t) // the run has ended, stopped
+	if msg := h.sendRefused(t, id, "carry on"); !strings.Contains(msg, "is being stopped") {
+		t.Errorf("refusal = %q, want it being stopped", msg)
+	}
+	out, err := h.spawner.StopTool().Execute(h.ctx, json.RawMessage(`{"id":"`+id+`"}`))
+	if err != nil || !strings.Contains(out.Text, "killed it") {
+		t.Fatalf("stop during the gentle stop = %q, %v; want it killed", out.Text, err)
+	}
+	k.waitKill(t, "stop during the gentle stop")
+}
+
+// The user's /stop (SpawnTracker.Stop) is gentle; a repeated /stop while the
+// spawn still runs kills it (Dick 2026-12-05, Q3: "First /stop is gentle;
+// pressing it again while the spawn still runs kills it").
+func TestTrackerStop_GentleThenKill(t *testing.T) {
+	t.Parallel()
+	h, agent, k, q := newStopHarness(0, false)
+	defer agent.end()
+	defer q.done()
 	h.start(t, "a long clone")
 	branchKey := <-agent.started
 	if n := h.tracker.Stop("test/imain"); n != 1 {
 		t.Fatalf("Stop = %d, want 1", n)
 	}
-	if got := k.waitKill(t, "/stop"); got != branchKey {
-		t.Errorf("killed %q, want %q", got, branchKey)
+	if got := q.waitQuiet(t, "/stop"); got != branchKey {
+		t.Errorf("gentle stop on %q, want %q", got, branchKey)
 	}
+	k.noKill(t, "first /stop")
 	if n := h.tracker.Stop("test/imain"); n != 1 {
 		t.Fatalf("second Stop = %d, want 1: the spawn still runs", n)
 	}
-	k.waitKill(t, "second /stop")
+	if got := k.waitKill(t, "second /stop"); got != branchKey {
+		t.Errorf("second /stop killed %q, want %q", got, branchKey)
+	}
+}
+
+// A run its backend starts by itself while the spawn's gentle stop runs is
+// not the spawn's: it does not mark the spawn running again, so it reports
+// no [SPAWN RESULT] (the stop interrupts it). Fail-arm: without the quieting
+// case claimRun marks the finished spawn running (claimFinished).
+func TestClaimRun_WhileQuietingIsAdrift(t *testing.T) {
+	t.Parallel()
+	tr := NewSpawnTracker()
+	tr.Add("test/imain", RunningSpawn{ID: "spawn-q", BranchKey: "test/imain/b1"}, func() {})
+	tr.mu.Lock()
+	s := tr.spawns["test/imain"]["spawn-q"]
+	s.running, s.stopped, s.quieting = false, true, true
+	tr.mu.Unlock()
+	r := &spawnAutonomousSink{}
+	if how := tr.claimRun("test/imain", "spawn-q", r); how != claimQuieting {
+		t.Fatalf("claimRun = %v, want claimQuieting", how)
+	}
+	tr.mu.Lock()
+	running := s.running
+	tr.mu.Unlock()
+	if running || r.owned.Load() {
+		t.Errorf("running = %v, owned = %v; want the spawn left ended and the run unowned", running, r.owned.Load())
+	}
 }

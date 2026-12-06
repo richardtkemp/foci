@@ -454,6 +454,10 @@ var toolTable = []toolEntry{
 	{name: "spawn_stop", paths: pathBoth, enabled: spawnEnabled, build: func(d *toolDeps) *tools.Tool {
 		return d.getSpawner().StopTool()
 	}},
+	// spawn_kill ends a running spawn's backend process at once (#3372).
+	{name: "spawn_kill", paths: pathBoth, enabled: spawnEnabled, build: func(d *toolDeps) *tools.Tool {
+		return d.getSpawner().KillTool()
+	}},
 	// shell_job (#3286): a depth leaf runs a plain shell command in the
 	// background, in foci, with no model; tracked, stopped and reported as a
 	// spawn. Delegated agents only (pathExec): their backend refuses a
@@ -796,6 +800,14 @@ func (d *toolDeps) getSpawner() *tools.Spawner {
 			}
 			if ag := d.agLazy(); ag != nil {
 				ag.KillSpawnBranch(bk)
+			}
+		},
+		QuietBranch: func(bk string) {
+			if d.agLazy == nil {
+				return
+			}
+			if ag := d.agLazy(); ag != nil {
+				ag.QuietSpawnBranch(bk)
 			}
 		},
 		// #3286: a depth leaf's shell jobs; set on the agent once its

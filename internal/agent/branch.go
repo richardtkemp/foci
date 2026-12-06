@@ -333,9 +333,9 @@ func (a *Agent) CloseSpawnBranchNow(branchKey string) {
 	}
 }
 
-// KillSpawnBranch ends the backend of a stopped spawn's branch at once
-// (DelegatedManager.KillSession, #3303): no tool call runs after the stop,
-// and the input it had queued is dropped. A no-op for an API agent, whose
+// KillSpawnBranch ends the backend of a killed spawn's branch at once
+// (DelegatedManager.KillSession, #3303; spawn_kill or a second stop, #3372):
+// no tool call runs after it, and the input it had queued is dropped. A no-op for an API agent, whose
 // spawn turns end with their ctx.
 func (a *Agent) KillSpawnBranch(branchKey string) {
 	if a.DelegatedManager != nil {

@@ -133,7 +133,7 @@ func TestDirectSpawnStoppedDeliversNothingLate(t *testing.T) {
 	}()
 	snap := waitRunning(t, s, parent)
 	<-wrote
-	if r, err := s.stop(parent, snap.ID); err != nil || !strings.Contains(r.Text, "its call returns as stopped") {
+	if r, err := s.stop(parent, snap.ID, stopGentle); err != nil || !strings.Contains(r.Text, "its call returns as stopped") {
 		t.Fatalf("spawn_stop = %q, %v", r.Text, err)
 	}
 	if err := recv(t, ret, "runDirect's return"); err == nil || !strings.Contains(err.Error(), "was stopped by") {

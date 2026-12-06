@@ -155,7 +155,8 @@ Every delegated backend declares every capability in its `delegator.Spec` (`inte
 | `stop_subagents` | stops its running subagents (SubagentStopper) | ✓ | n/a | ✗ |
 | `stop_commands` | stops its background shell commands (CommandStopper) | ✓ | ✗ | ✗ |
 | `stop_task` | stops one running subagent or command, or only the foreground commands (TaskStopper) | ✓ | ✗ | ✗ |
-| `kill` | ends its process at once, dropping the input it had not consumed, for a stopped spawn (Killer, #3303); without it a stop closes it gracefully | ✓ | ✗ | ✗ |
+| `kill` | ends its process at once, dropping the input it had not consumed, for spawn_kill (Killer, #3303, #3372); without it spawn_kill closes it gracefully | ✓ | ✗ | ✗ |
+| `quiet` | interrupts its turn and every turn it starts after it until idle, keeping its process, for a spawn's gentle stop (Quieter, #3372); without it a gentle stop interrupts once | ✓ | ✗ | ✗ |
 | `subagent_status` | reports subagent status and the running background work (SubagentReporter) | ✓ | n/a | ✓ |
 | `permission_response` | delivers the user's answer to a permission prompt (PermissionResponder) | ✓ | ✓ | ✓ |
 | `permission_rules` | turns PermissionDecision.RulePrefix into a persistent "allow always" rule | ✓ | ✗ | ✗ |
@@ -203,7 +204,8 @@ Why not:
 - `stop_subagents`: codex (n/a): foci turns codex's own subagents off (agents.enabled=false); opencode: no API to stop a running subagent.
 - `stop_commands`: codex: no API to stop a background command; opencode: no API to stop a background command.
 - `stop_task`: codex: no API to stop one running task; opencode: no API to stop one running task.
-- `kill`: codex: a stop closes its app-server thread gracefully (#3303 covers Claude Code); opencode: a stop closes its server session gracefully (#3303 covers Claude Code).
+- `kill`: codex: spawn_kill closes its app-server thread gracefully (#3303 covers Claude Code); opencode: spawn_kill closes its server session gracefully (#3303 covers Claude Code).
+- `quiet`: codex: a gentle stop interrupts its turn once (#3372 covers Claude Code; #3374 probes codex); opencode: a gentle stop interrupts its turn once (#3372 covers Claude Code; #3374 probes opencode).
 - `subagent_status`: codex (n/a): foci turns codex's own subagents off (agents.enabled=false).
 - `permission_rules`: codex: approvals are accept or decline only; opencode: "always" is sent as opencode's own remember flag, not a foci rule.
 - `questions`: codex: the app-server has no question tool.

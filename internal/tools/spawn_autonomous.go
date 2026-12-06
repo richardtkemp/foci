@@ -134,6 +134,10 @@ func (a *spawnAutonomousSink) markDone() {
 func (a *spawnAutonomousSink) claim() {
 	s, tr, parent, id := a.s, a.s.deps.Tracker, a.parent, a.running.ID
 	switch tr.claimRun(parent, id, a) {
+	case claimQuieting:
+		spawnLog.Infof("spawn=%s branch=%s: a run began on its branch while its gentle stop runs; that stop interrupts it, and it reports nothing", id, a.running.BranchKey)
+		tr.appendLog(parent, id, "message", "(a run began while it was being stopped: interrupted)")
+		return
 	case claimAdrift:
 		spawnLog.Infof("spawn=%s branch=%s: a run it did not start began on its branch while the spawn runs; the run's text goes to its activity log", id, a.running.BranchKey)
 		tr.appendLog(parent, id, "message", spawnWokeNote)
@@ -232,6 +236,7 @@ const (
 	claimAdrift   claimHow = iota // the spawn runs (or is unknown): r is adrift, not its owner
 	claimFinished                 // the spawn was finished: marked running, r owns it
 	claimFromWait                 // the spawn waited on its background work (#2728): r owns it, the wait ends
+	claimQuieting                 // the spawn's gentle stop runs (#3372): r is adrift, interrupted by that stop
 )
 
 // claimRun marks parent's spawn id running for r's run when it is finished,
@@ -246,6 +251,13 @@ func (t *SpawnTracker) claimRun(parent, id string, r *spawnAutonomousSink) claim
 	if s == nil {
 		t.mu.Unlock()
 		return claimAdrift
+	}
+	if s.quieting {
+		// Its gentle stop interrupts this run too (#3372): it reports
+		// nothing, and does not mark the spawn running again.
+		s.adrift = append(s.adrift, r)
+		t.mu.Unlock()
+		return claimQuieting
 	}
 	if s.running && s.awaiting != nil && !s.stopped {
 		s.takeAwaitLocked()

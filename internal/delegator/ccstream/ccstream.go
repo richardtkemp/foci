@@ -199,6 +199,11 @@ type Backend struct {
 	redispatchInFlight bool // pre-answer follow-up sent at idle; hold the turn open until its result arrives
 	stateEventsSeen    bool // CC emitted ≥1 session_state_changed this session; gates the legacy complete-on-result fallback
 	fallbackWarned     bool // one-shot Warnf when falling back to complete-on-result
+	// ccRunning is CC's run loop state, from its last session_state_changed
+	// (running/idle). quiet is the gentle stop in progress (Quiet, #3372),
+	// or nil. Both guarded by turnMu.
+	ccRunning bool
+	quiet     *quietRun
 
 	// Pending control responses (request_id → channel)
 	pendingControlMu sync.Mutex

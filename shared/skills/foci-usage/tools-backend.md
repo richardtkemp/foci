@@ -20,7 +20,7 @@ foci does **not** replace CC's own tools (`Read`, `Edit`, `Bash`, ...). Use them
 foci exposes its own tools as `foci_*` **shell functions** you call through Bash (`foci_todo list --status open`). foci writes a functions file and points `BASH_ENV` at it; each function sends its arguments as JSON over the Unix socket `FOCI_SOCK`. A startup parity check gives every `--help` flag a working handler, so the help text is authoritative.
 
 **Always available:**
-`foci_ask`, `foci_send_to_chat`, `foci_send_to_session`, `foci_todo`, `foci_remind`, `foci_memory_search`, `foci_http_request`, `foci_web_fetch`, `foci_web_search`, `foci_summary`, `foci_whoami`, and the spawn tools `foci_spawn`, `foci_spawn_send`, `foci_spawn_status`, `foci_spawn_stop`, `foci_send_to_spawner` (see **tools-backend-spawn.md**).
+`foci_ask`, `foci_send_to_chat`, `foci_send_to_session`, `foci_todo`, `foci_remind`, `foci_memory_search`, `foci_http_request`, `foci_web_fetch`, `foci_web_search`, `foci_summary`, `foci_whoami`, and the spawn tools `foci_spawn`, `foci_spawn_send`, `foci_spawn_status`, `foci_spawn_stop`, `foci_spawn_kill`, `foci_send_to_spawner` (see **tools-backend-spawn.md**).
 
 There is **no `foci_tmux`** on this backend — that stays API-loop-only. For persistent terminals use `Bash` with `tmux` (see the `coding-agent` skill). foci's file/shell tools are likewise absent — use CC's `Read`/`Write`/`Edit`/`Bash` instead.
 
