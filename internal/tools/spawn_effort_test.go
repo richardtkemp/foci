@@ -70,6 +70,9 @@ func TestCheckSpawnEffort(t *testing.T) {
 		case (note != "") != c.wantNoteOn:
 			t.Errorf("%s: note = %q, want a note: %v", c.name, note, c.wantNoteOn)
 		}
+		if c.wantNoteOn && !strings.Contains(note, "effort high applied") {
+			t.Errorf("%s: note = %q, want it to say the level was applied (#3324)", c.name, note)
+		}
 	}
 }
 

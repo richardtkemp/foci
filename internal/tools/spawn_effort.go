@@ -75,5 +75,5 @@ func (s *Spawner) checkSpawnEffort(host *Spawner, mode, model, owner, effort str
 	if !slices.Contains(known, level) {
 		return "", "", fmt.Errorf("effort: %q is not an effort level (the levels are %s)", level, strings.Join(known, ", "))
 	}
-	return level, fmt.Sprintf("\n\n(effort %s was not checked against model %s: the backend's model catalogue does not list it)", level, shown), nil
+	return level, fmt.Sprintf("\n\n(effort %s applied; could not confirm model %s supports it: the model is not in the backend's model catalogue, e.g. an alias)", level, shown), nil
 }
