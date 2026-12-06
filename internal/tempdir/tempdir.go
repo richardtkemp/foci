@@ -102,8 +102,8 @@ func guardLiveRootInTest(override, resolvedRoot string) {
 }
 
 // resolveRoot walks the root ladder: the override (when set and usable),
-// then the shared Root (created setgid + group-writable, matching how it's
-// actually deployed — see rootMode), then a per-uid fallback if Root isn't
+// then the shared Root (created with rootMode; the mode that results is
+// narrower than requested — see rootMode), then a per-uid fallback if Root isn't
 // writable (created private to that uid — see privateMode, nothing else
 // legitimately needs to write there), then the OS temp dir as a last
 // resort. An unusable override falls through to the ladder rather than
@@ -127,14 +127,17 @@ func resolveRoot(override string) string {
 // rootMode is the mode requested for the shared temp root when this process
 // creates it (MkdirAll only ever applies a mode on actual creation — an
 // already-existing dir keeps whatever ops set up out-of-band, e.g. an ACL).
-// It must match live deployment reality: on a real install the root is
-// observed as setgid + group-writable, NOT world-writable
-// (`drwxrwsr-x`, i.e. 02775 — see #1501). Requesting 1777 (world-writable)
-// here was misleading to every reader and, on a fresh install where
-// MkdirAll genuinely creates the dir, handed any local user a symlink-plant
-// target against every predictable-path writer under the root. Group-write
-// is kept because a shared multi-uid root (the daemon plus other members of
-// its group) is the deployed reality; "other" only gets read+execute.
+// It is a REQUEST, not the outcome. Under the gateway's umask 0022 the 02775
+// request becomes 0755, and Linux mkdir(2) drops S_ISGID from the requested
+// mode, so the dir is created `drwxr-xr-x`, not setgid + group-writable; no
+// chmod follows. Observed on the NUC 2026-12-06: /tmp/foci, /tmp/foci/spawn
+// and /var/tmp/foci are all drwxr-xr-x foci:foci (#3309). The older claim of
+// `drwxrwsr-x` (#1501) is stale. This is safe only while every writer is the
+// same uid (the gateway and its crontab jobs all run as foci); a second uid
+// would need an explicit chmod or an ACL set out-of-band. Requesting 1777
+// (world-writable) was rejected because, on a fresh install, it handed any
+// local user a symlink-plant target against every predictable-path writer
+// under the root.
 const rootMode = 0o2775
 
 // privateMode is the mode for a temp root that is legitimately single-uid
@@ -168,9 +171,9 @@ func Dir() string {
 func SpawnDir() string {
 	root := resolve()
 	dir := root + "/spawn"
-	// Same rootMode rationale as resolveRoot: MkdirAll only applies this on
-	// actual creation, and the live spawn/ dir is likewise observed
-	// group-writable, not world-writable (#1501).
+	// Same rootMode caveat as resolveRoot: MkdirAll only applies this on
+	// actual creation, and the umask and mkdir(2) turn 02775 into 0755, so the
+	// live spawn/ dir is drwxr-xr-x (#3309).
 	_ = os.MkdirAll(dir, rootMode)
 	return dir
 }

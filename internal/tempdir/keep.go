@@ -45,7 +45,8 @@ const (
 
 // KeepRootDir returns the effective keep root after ensuring it exists:
 //   - with FOCI_TMPDIR set, <temp root>/keep, so the run stays hermetic;
-//   - else KeepRoot, created setgid + group-writable like Root;
+//   - else KeepRoot, requested with rootMode like Root (the result is 0755:
+//     umask 0022 and mkdir(2) drop the group-write and setgid bits, #3309);
 //   - else a per-uid /var/tmp/foci-<uid> when KeepRoot is not writable;
 //   - else <temp root>/keep as a last resort (lost at boot, but still kept
 //     across gateway restarts and still swept).
