@@ -79,7 +79,7 @@ func NewRemindTool(rs *memory.ReminderStore, agentID string, wakeFn ScheduleWake
 				},
 				"when": {
 					"type": "string",
-					"description": "When to surface: a duration (e.g. '2h', '30m'), 'tomorrow', a date (YYYY-MM-DD), or an ISO timestamp (e.g. '2026-02-26T12:00:00Z'). Required unless list or cancel is set."
+					"description": "When to surface: a duration (e.g. '2h', '30m', '7d', '2w'), 'tomorrow', a date (YYYY-MM-DD), or an ISO timestamp (e.g. '2026-02-26T12:00:00Z'). Required unless list or cancel is set."
 				},
 				"wake": {
 					"type": "boolean",
@@ -297,11 +297,11 @@ func truncateWakeText(s string) string {
 }
 
 // resolveWakeDuration converts a when string to a duration from now.
-// Supports Go durations ("30m", "2h"), ISO timestamps, dates, and
+// Supports Go durations ("30m", "2h") and "Nd"/"Nw" (#3306), ISO timestamps, dates, and
 // the same human tags as the passive reminder path.
 func resolveWakeDuration(when string) (time.Duration, error) {
 	// Try Go duration first (most common for wake)
-	if d, err := time.ParseDuration(when); err == nil {
+	if d, err := memory.ParseDuration(when); err == nil {
 		if d < 0 {
 			return 0, fmt.Errorf("delay must be positive")
 		}
@@ -337,8 +337,8 @@ func resolveWakeDuration(when string) (time.Duration, error) {
 	case "next_keepalive", "next_heartbeat", "next_session":
 		// Removed (Dick 2026-10-28): all three meant "due now" and surfaced on the
 		// next message to any root chat, not at a keepalive or a new session.
-		return 0, fmt.Errorf("when %q is no longer supported: use a duration (e.g. '30m'), 'tomorrow', a date (YYYY-MM-DD) or an ISO timestamp", when)
+		return 0, fmt.Errorf("when %q is no longer supported: use a duration (e.g. '30m', '7d'), 'tomorrow', a date (YYYY-MM-DD) or an ISO timestamp", when)
 	}
 
-	return 0, fmt.Errorf("cannot parse when %q: use a duration (e.g. '30m'), 'tomorrow', a date (YYYY-MM-DD) or an ISO timestamp", when)
+	return 0, fmt.Errorf("cannot parse when %q: use a duration (e.g. '30m', '7d'), 'tomorrow', a date (YYYY-MM-DD) or an ISO timestamp", when)
 }

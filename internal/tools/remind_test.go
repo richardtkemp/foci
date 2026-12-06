@@ -576,3 +576,20 @@ func TestRemindWakeTomorrow(t *testing.T) {
 		t.Errorf("duration = %v, expected 0-24h for tomorrow", gotDur)
 	}
 }
+
+func TestRemindWakeAcceptsDaysAndWeeks(t *testing.T) {
+	// Verifies a wake with when "7d" / "1w" is accepted and scheduled N*24h / N*7*24h out, not rejected as unparseable (#3306).
+	t.Parallel()
+	for when, want := range map[string]time.Duration{"7d": 7 * 24 * time.Hour, "1w": 7 * 24 * time.Hour} {
+		var got time.Duration
+		fn := func(id int64, d time.Duration, msg, sessionKey string) error { got = d; return nil }
+		tool := testRemindToolWithWake(t, fn)
+		params, _ := json.Marshal(map[string]interface{}{"text": "hello", "when": when, "wake": true})
+		if _, err := tool.Execute(context.Background(), params); err != nil {
+			t.Fatalf("when %q: %v", when, err)
+		}
+		if got != want {
+			t.Errorf("when %q scheduled %v, want %v", when, got, want)
+		}
+	}
+}

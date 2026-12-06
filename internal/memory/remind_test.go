@@ -158,6 +158,8 @@ func TestResolveWhen(t *testing.T) {
 			return t.Year() == 2030 && t.Month() == 6 && t.Day() == 15 && t.Hour() == 14 && t.Minute() == 30
 		}, "should be that RFC3339 timestamp"},
 		{"2h", func(t time.Time) bool { return t.After(time.Now().Add(time.Hour)) }, "should be ~2h from now"},
+		{"7d", func(t time.Time) bool { return t.After(time.Now().Add(7*24*time.Hour - time.Minute)) }, "should be ~7 days from now (#3306)"},
+		{"2w", func(t time.Time) bool { return t.After(time.Now().Add(14*24*time.Hour - time.Minute)) }, "should be ~2 weeks from now (#3306)"},
 		{"gibberish", func(t time.Time) bool { return time.Since(t) < 5*time.Second }, "unknown defaults to now"},
 	}
 
@@ -443,5 +445,30 @@ func TestPendingWakes_ClosedStore(t *testing.T) {
 	}
 	if _, err := rs.PendingWakes("ag"); !errors.Is(err, ErrReminderStoreClosed) {
 		t.Errorf("PendingWakes after Close: err = %v, want ErrReminderStoreClosed", err)
+	}
+}
+
+func TestParseDuration(t *testing.T) {
+	// Verifies ParseDuration accepts Go durations plus Nd (N*24h) and Nw (N*7*24h) (#3306), and rejects mixed/garbage forms.
+	ok := map[string]time.Duration{
+		"30m":  30 * time.Minute,
+		"2h":   2 * time.Hour,
+		"7d":   7 * 24 * time.Hour,
+		"1d":   24 * time.Hour,
+		"0d":   0,
+		"2w":   14 * 24 * time.Hour,
+		"1.5d": 36 * time.Hour,
+		"-1d":  -24 * time.Hour,
+	}
+	for in, want := range ok {
+		got, err := ParseDuration(in)
+		if err != nil || got != want {
+			t.Errorf("ParseDuration(%q) = %v, %v; want %v", in, got, err, want)
+		}
+	}
+	for _, in := range []string{"", "d", "w", "7days", "1d2h", "xd", "7 d", "notaduration"} {
+		if _, err := ParseDuration(in); err == nil {
+			t.Errorf("ParseDuration(%q) succeeded, want error", in)
+		}
 	}
 }

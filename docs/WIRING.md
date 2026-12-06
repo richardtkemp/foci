@@ -1598,7 +1598,7 @@ The agent can defer thoughts for later via the `remind` tool. Reminders are stor
 - `now` → immediate (`next_session`/`next_keepalive` removed 2026-10-28: they meant the same and misled; the tool rejects them, and rejects any `when` it cannot parse)
 - `tomorrow` → midnight tomorrow UTC
 - `YYYY-MM-DD` → that date at midnight UTC
-- Go duration (e.g., `2h`, `30m`) → now + duration
+- Go duration (e.g., `2h`, `30m`) or `Nd`/`Nw` (N×24h / N×7×24h, `memory.ParseDuration`, #3306) → now + duration
 
 **Injection:** At the start of each `HandleMessage`, `collectReminders()` checks for due reminders. If any exist, they're appended to the metadata line as a `[reminders]` block in the user message (past the cache breakpoint, so caching is unaffected). Due reminders are auto-dismissed after surfacing.
 

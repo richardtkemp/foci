@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -330,6 +332,34 @@ func (rs *ReminderStore) Close() error {
 	return rs.db.Close()
 }
 
+// ParseDuration parses a relative delay: any Go duration ("30m", "2h"), plus
+// "Nd" (N*24h) and "Nw" (N*7*24h) (#3306). N may be fractional or negative,
+// as in time.ParseDuration. Days are fixed 24h spans, like the other forms, so
+// a "7d" across a clock change lands an hour off the wall clock. Mixed forms
+// ("1d2h") are not accepted: use "26h".
+func ParseDuration(s string) (time.Duration, error) {
+	if d, err := time.ParseDuration(s); err == nil {
+		return d, nil
+	}
+	if len(s) < 2 {
+		return 0, fmt.Errorf("invalid duration %q", s)
+	}
+	var unit time.Duration
+	switch s[len(s)-1] {
+	case 'd':
+		unit = 24 * time.Hour
+	case 'w':
+		unit = 7 * 24 * time.Hour
+	default:
+		return 0, fmt.Errorf("invalid duration %q", s)
+	}
+	n, err := strconv.ParseFloat(s[:len(s)-1], 64)
+	if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || math.Abs(n) > float64(math.MaxInt64/unit) {
+		return 0, fmt.Errorf("invalid duration %q", s)
+	}
+	return time.Duration(n * float64(unit)), nil
+}
+
 // resolveWhen converts a human tag to a concrete time.
 func resolveWhen(when string) time.Time {
 	now := timeutil.Now()
@@ -350,7 +380,7 @@ func resolveWhen(when string) time.Time {
 			return t
 		}
 		// Try parsing as a duration
-		if d, err := time.ParseDuration(when); err == nil {
+		if d, err := ParseDuration(when); err == nil {
 			return now.Add(d)
 		}
 		// Default: immediate
