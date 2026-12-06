@@ -80,3 +80,46 @@ func TestManaCommand_LiftsOnlyWhenAvailable(t *testing.T) {
 		t.Errorf("a read at 3%%: phase %v, reply %q; want open and the lift named", a.UsageHold("").Phase, resp.Text)
 	}
 }
+
+// TestManaCommand_CodexUsageLiftsHoldOnlyOnAFreshAvailableRead (#3379): on a
+// codex agent /usage lifts the account's hold when its read is fresh with
+// every window under the threshold and no bucket at a reached limit; a read
+// showing a reached limit, or the last pushed numbers, changes nothing.
+func TestManaCommand_CodexUsageLiftsHoldOnlyOnAFreshAvailableRead(t *testing.T) {
+	a := &agent.Agent{AgentID: "cx"}
+	a.DelegatedManager = &agent.DelegatedManager{BackendType: "codex", Accounts: accounttest.Pool("codex", "", usagehold.New(), nil)}
+	hold := func() {
+		a.AccountFor("").ObserveUsage(usagehold.Event{Window: "codex codex reached", Reached: true, ResetAt: time.Now().Add(2 * time.Hour)})
+	}
+	for _, c := range []struct {
+		name    string
+		fresh   bool
+		reached string
+		lifted  bool
+	}{
+		{"stale numbers", false, "", false},
+		{"fresh, limit reached", true, "workspace out of credits", false},
+		{"fresh, available", true, "", true},
+	} {
+		hold()
+		if a.UsageHold("").Phase == usagehold.Open {
+			t.Fatalf("%s: setup: no hold", c.name)
+		}
+		read := func(context.Context, delegator.UsageTarget) (*delegator.UsageInfo, error) {
+			bk := delegator.AllowanceBucket{LimitReached: c.reached, Windows: []delegator.AllowanceWindow{{Label: "5h", Percent: 10}}}
+			return &delegator.UsageInfo{Backend: "Codex", Allowance: &delegator.Allowance{Fresh: c.fresh, Buckets: []delegator.AllowanceBucket{bk}}}, nil
+		}
+		mana := ManaCommand(read, func(CommandContext, string) delegator.UsageTarget { return delegator.UsageTarget{AgentID: "cx"} }, true)
+		resp, err := mana.Execute(context.Background(), Request{}, CommandContext{Agent: a})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if open := a.UsageHold("").Phase == usagehold.Open; open != c.lifted {
+			t.Errorf("%s: hold lifted = %v, want %v (reply %q)", c.name, open, c.lifted, resp.Text)
+		}
+		if c.lifted && !strings.Contains(resp.Text, "Usage is available") {
+			t.Errorf("%s: reply %q does not say what was lifted", c.name, resp.Text)
+		}
+		a.ResetLimits("", "cleanup")
+	}
+}

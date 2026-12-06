@@ -566,3 +566,69 @@ func TestRateLimitsNotAheadOfWindow(t *testing.T) {
 		t.Fatalf("100%% at the very end of the window: notices %q, want the used-up notice", n)
 	}
 }
+
+// TestQueryUsage_UsageAvailability is the proof for CapLimitReset (#3043,
+// codex #3379): a fresh read carries what /usage needs to decide whether
+// usage is available (every window under the threshold, no bucket at a
+// reached limit), and a read that is not fresh never shows it.
+func TestQueryUsage_UsageAvailability(t *testing.T) {
+	const clear = `{"rateLimits":{"limitId":"codex","primary":{"usedPercent":8,"windowDurationMins":300,"resetsAt":1793239774},"secondary":{"usedPercent":34,"windowDurationMins":10080,"resetsAt":1793786823},"planType":"team","rateLimitReachedType":null}}`
+	for _, c := range []struct {
+		name, payload string
+		running       bool
+		want          bool
+	}{
+		{"fresh, under the threshold", clear, true, true},
+		{"fresh, limit reached", liveRateLimitsRead, true, false},
+		{"no server: last pushed numbers", clear, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			agent := t.Name()
+			isolateRateLimits(t, agent)
+			if c.running {
+				b := newStartableBackend(t, func(string, json.RawMessage, int64) (json.RawMessage, error) {
+					return json.RawMessage(c.payload), nil
+				})
+				poolAs(t, agent, b)
+			} else {
+				var read struct {
+					RateLimits rateLimitSnapshot `json:"rateLimits"`
+				}
+				if err := json.Unmarshal([]byte(c.payload), &read); err != nil {
+					t.Fatal(err)
+				}
+				rateLimitsFor(agent).apply(read.RateLimits, nil, rlNow)
+			}
+			info, err := QueryUsage(context.Background(), agent)
+			if err != nil {
+				t.Fatalf("QueryUsage: %v", err)
+			}
+			if got := info.Available(98); got != c.want {
+				t.Errorf("Available(98) = %v, want %v (allowance %+v)", got, c.want, info.Allowance)
+			}
+		})
+	}
+}
+
+// TestBackendLimitReset_ReclosesAStillLimitedGate (#3379): after the host
+// force-lifts the gate (/limit_reset), a limit that still holds closes it
+// again at the next update, not only after the old deadline.
+func TestBackendLimitReset_ReclosesAStillLimitedGate(t *testing.T) {
+	b := newTestBackend(t)
+	b.startOpts.AgentID = t.Name()
+	isolateRateLimits(t, t.Name())
+	engaged := 0
+	b.SetHostHooks(delegator.HostHooks{EngageRateLimit: func(ratelimit.Signal) { engaged++ }})
+
+	b.dispatch([]byte(livePremiumDepleted))
+	b.dispatch([]byte(livePremiumDepleted))
+	if engaged != 1 {
+		t.Fatalf("engaged %d times for a repeated limit, want 1", engaged)
+	}
+	var _ delegator.LimitResetAcceptor = b
+	b.LimitReset()
+	b.dispatch([]byte(livePremiumDepleted))
+	if engaged != 2 {
+		t.Fatalf("engaged %d times after the host lifted the gate, want 2 (closed again)", engaged)
+	}
+}

@@ -12,7 +12,7 @@ import (
 // stored state is cleared too, so a restart does not bring the gate back. The
 // hold is account-wide, so the lift reaches every agent on the account.
 //
-// Registered only for a backend declaring CapLimitReset (Claude Code).
+// Registered only for a backend declaring CapLimitReset (Claude Code, codex).
 func LimitResetCommand() *Command {
 	return &Command{
 		Name:        "limit_reset",

@@ -98,6 +98,7 @@ var spec = delegator.Spec{
 		delegator.CapUsageQuery:               delegator.Yes(),
 		delegator.CapUsageReports:             delegator.Yes(),
 		delegator.CapLimitReset:               delegator.Yes(),
+		delegator.CapLimitResetNotice:         delegator.No("keeps no record of a closed gate: the host's lift is all there is"),
 		delegator.CapAccounts:                 delegator.Yes(),
 	},
 

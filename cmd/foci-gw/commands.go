@@ -289,7 +289,7 @@ func registerAgentCommands(p cmdRegParams, lastMsgStore *command.LastMessageStor
 	// another backend's or another login's numbers, and a backend with no
 	// usage source gets no /mana.
 	//
-	// A backend declaring CapLimitReset (claude-code, #3043) also gets
+	// A backend declaring CapLimitReset (claude-code #3043, codex #3379) also gets
 	// /limit_reset, and its /usage lifts the rate-limit gate and usage hold
 	// when the read shows usage available.
 	limitReset := false

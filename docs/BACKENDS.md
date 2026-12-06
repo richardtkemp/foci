@@ -183,7 +183,8 @@ Every delegated backend declares every capability in its `delegator.Spec` (`inte
 | `plan_mode` | has a /plan delivery (Spec.PlanDelivery) | ✓ | ✗ | ✓ |
 | `usage_query` | reports plan usage for /mana (Spec.UsageQuery) | ✓ | ✓ | ✗ |
 | `usage_reports` | hands every usage figure it receives to the host's usage store (UsageReporter, #3103); usage_query requires it | ✓ | ✓ | ✗ |
-| `limit_reset` | /limit_reset force-lifts the rate-limit gate and usage hold, and a /usage read that finds usage available lifts them (its UsageQuery reports rate-limit availability) | ✓ | ✗ | ✗ |
+| `limit_reset` | /limit_reset force-lifts the rate-limit gate and usage hold, and a /usage read that finds usage available lifts them (its UsageQuery reports availability: UsageInfo.Available) | ✓ | ✓ | ✗ |
+| `limit_reset_notice` | is told when the host force-lifts the limit gate (LimitResetAcceptor, #3379), to forget its own record of the gate it closed; without it the host's lift is all there is | ✗ | ✓ | ✗ |
 | `accounts` | an instance runs on one of several logins, each with its own folder (AccountAcceptor, Spec.Account, backend_config.accounts, #3186); without it every agent of the backend shares one login | ✓ | ✗ | ✗ |
 
 Why not:
@@ -224,7 +225,8 @@ Why not:
 - `plan_mode`: codex: no /plan delivery.
 - `usage_query`: opencode: no plan usage to report.
 - `usage_reports`: opencode: no usage figures to report.
-- `limit_reset`: codex: Dick 2026-11-11: /limit_reset and the /usage unblock are Claude Code only; opencode: no usage hold or plan usage to reset.
+- `limit_reset`: opencode: no usage hold or plan usage to reset.
+- `limit_reset_notice`: claude-code: keeps no record of a closed gate: the host's lift is all there is; opencode: no limit reset.
 - `accounts`: codex: one login for all the backend's agents; opencode: one login for all the backend's agents.
 
 <!-- END GENERATED CAPABILITIES -->
@@ -329,7 +331,7 @@ grepped for each ✗. Row IDs are not renumbered, so the gaps are the removed ro
 | U6 | Utilisation notice | Rate-limit utilisation notice to the human's chat | ✓ | ✗ | ✓ |
 | U7 | Limit gate | Usage/session limit engages `Agent.EngageRateLimit` | ✓ [49] | ✓ [49] | ✓ [34] |
 | U9 | Turn usage | Token usage on `TurnResult` | ✓ | ✓ | ✓ |
-| U10 | Forced lift | `/limit_reset`, and `/usage` when it finds usage available, lift the limit gate and usage hold (`CapLimitReset`, #3043) | ✓ [49] | ✗ | ✗ [49] |
+| U10 | Forced lift | `/limit_reset`, and `/usage` when it finds usage available, lift the limit gate and usage hold (`CapLimitReset`, #3043, codex #3379) | ✓ [49] | ✓ [49] | ✗ [49] |
 
 ### 8. Models and effort
 
@@ -629,12 +631,15 @@ Notes:
     (`HostHooks.OnUsageWindow` → `Agent.ObserveUsage` → `internal/usagehold`, #2491); opencode
     does not, as it reports no usage percentage (open gap).
     The gate and the hold clear on their own clock or a new event; in a usage stop nothing
-    runs that could bring one. On ccstream, `/limit_reset` lifts both at once, in memory and in
+    runs that could bring one. On ccstream and codex, `/limit_reset` lifts both at once, in memory and in
     the stored state, and so does `/usage` when its read shows every reported window under the
-    threshold (`Agent.ResetLimits`, `usagehold.Registry.Clear`, #3043). The hold is account-wide,
+    threshold (`Agent.ResetLimits`, `usagehold.Registry.Clear`, #3043; codex #3379: the read must
+    be fresh and no bucket at a reached limit). The hold is account-wide,
     so the lift reaches every agent on the account (a Claude Code login, #3104): each opens its own gate, and a turn whose CC is
     asleep in a rate-limit `api_retry` is interrupted and resumed with the hidden resume line
-    (#3044). codex declares No (Dick 2026-11-11: "Both ccstream only").
+    (#3044; codex reports no such retry). On codex the lift also tells the backend
+    (`delegator.LimitResetAcceptor`), which forgets the deadline of the gate it closed, so a limit
+    that still holds closes the gate again at its next update (Dick 2026-12-06: "Please extend to codex").
 
 
 ### Parity evidence
@@ -725,7 +730,7 @@ Each line is `ID: ccstream | opencode | codex`. A ✗ names the grep run in that
 - `usage_query`: `cc/usage_oneshot.go:QueryUsage`, `cc/spec.go` `UsageQuery` | ✗ `oc/spec.go` declares `usage_query` No | `cx/ratelimits.go:QueryUsage` (fresh `account/rateLimits/read` on the agent's running app-server, else the last pushed numbers), `cx/spec.go` `UsageQuery`
 - `usage_reports` (#3103): `cc/ratelimit.go:SetUsageSink`, `reportUsageEvent` (every `rate_limit_event`) | ✗ `oc/spec.go` declares `usage_reports` No | `cx/ratelimits.go:SetUsageSink`, `reportUsage` (`account/rateLimits/updated`, the start-up `account/rateLimits/read`)
 - U9: `cc/handlers.go:OnResult` | `oc/handlers.go:onMessageUpdated` | `cx/handlers.go:onTokenUsage`
-- U10: `cc/usage_oneshot.go:parseUsagePayload` (`RateLimitsAvailable`, `UsageWindow.Reported`) → `command/mana.go` and `command/limit_reset.go` → `agent/limit_reset.go:ResetLimits` | ✗ (`Spec.Caps[CapLimitReset]` = No) | ✗ (`Spec.Caps[CapLimitReset]` = No)
+- U10: `cc/usage_oneshot.go:parseUsagePayload` (`RateLimitsAvailable`, `UsageWindow.Reported`) → `command/mana.go` and `command/limit_reset.go` → `agent/limit_reset.go:ResetLimits` | `cx/ratelimits.go:QueryUsage` (`Allowance.Fresh`, buckets' windows and `LimitReached`) → `UsageInfo.Available`; `Backend.LimitReset` (`LimitResetAcceptor`) | ✗ (`Spec.Caps[CapLimitReset]` = No)
 
 **Models**
 - M1: `cc/lifecycle.go:Start` (`--model`) | `oc/backend_lifecycle.go:Start` (`resolveModelFn`) | `cx/lifecycle.go:prepareConfiguredModel`

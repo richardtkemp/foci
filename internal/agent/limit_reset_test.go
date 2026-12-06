@@ -126,3 +126,31 @@ func TestUsageAvailable_UsesHoldThreshold(t *testing.T) {
 		t.Error("96% at a 95% threshold: available, want not")
 	}
 }
+
+// limitResetBackend is a backend that takes the host's forced-lift notice
+// (delegator.LimitResetAcceptor).
+type limitResetBackend struct {
+	*mockBackendDM
+	resets int
+}
+
+func (b *limitResetBackend) LimitReset() { b.resets++ }
+
+// TestResetLimits_TellsBackends (#3379): a forced lift reaches the agent's
+// live backends that keep state about the limit (codex's gate deadline), and
+// only those.
+func TestResetLimits_TellsBackends(t *testing.T) {
+	a := holdAgent(usagehold.New(), "codex")
+	a.Endpoint = ""
+	withState := &limitResetBackend{mockBackendDM: &mockBackendDM{}}
+	plain := &mockBackendDM{}
+	a.DelegatedManager.backends = map[string]*managedBackend{
+		"codex-agent/c1": {be: withState},
+		"codex-agent/c2": {be: plain},
+	}
+
+	a.ResetLimits("", "test")
+	if withState.resets != 1 {
+		t.Errorf("LimitReset calls = %d, want 1", withState.resets)
+	}
+}

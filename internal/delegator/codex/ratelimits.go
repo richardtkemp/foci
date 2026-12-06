@@ -297,6 +297,20 @@ func (s *rateLimitState) limitCleared() bool {
 	return true
 }
 
+// forgetGate forgets the deadline of the gate the last reached limit closed,
+// when the host force-lifts that gate (#3379): a limit that still holds then
+// closes it again at the next update instead of waiting out the old deadline.
+func (s *rateLimitState) forgetGate() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gateUntil = time.Time{}
+}
+
+// LimitReset implements delegator.LimitResetAcceptor: the host force-lifted
+// the agent's rate-limit gate (/limit_reset, or /usage finding usage
+// available).
+func (b *Backend) LimitReset() { b.rateLimits().forgetGate() }
+
 // statusLine renders the current allowance for the status block, e.g.
 // "usage: 5h 100% (resets 02:09), 7d 34% (resets Wed 4 Nov 10:07) | limit
 // reached: workspace member credits depleted". Empty when nothing is known.
@@ -543,7 +557,8 @@ func (b *Backend) onRateLimitsUpdated(params json.RawMessage) {
 		// release does nothing to an open gate, and it also opens a gate
 		// whose deadline a previous foci process stored. Live updates only,
 		// as for closing: a read (startup seed, /usage) never moves the
-		// gate (Dick 2026-11-11: the /usage unblock is Claude Code only).
+		// gate by itself. /usage lifts it only through the host's forced
+		// lift, when its read shows usage available (#3379).
 		b.mu.Lock()
 		fn := b.onRateLimitReleased
 		b.mu.Unlock()

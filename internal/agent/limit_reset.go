@@ -12,9 +12,10 @@ import (
 
 // The forced lift of the usage gates (#3043, Dick 2026-11-11: "/limit_reset
 // cmd, force removes the gate. Also /usage to unblock IFF it finds available
-// usage. Both ccstream only").
+// usage. Both ccstream only"; extended to codex, Dick 2026-12-06: "Please
+// extend to codex", #3379).
 //
-// Two gates can keep a Claude Code agent's work from running after the
+// Two gates can keep a Claude Code or codex agent's work from running after the
 // operator resets the account's limit:
 //   - the agent's endpoint rate-limit gate (ratelimit_gate.go), closed by a
 //     rejected rate_limit_event or a synthetic limit result; and
@@ -27,7 +28,8 @@ import (
 // from one agent lifts it for every agent on the account.
 //
 // A third thing outlives the reset (#3044): a turn whose backend is asleep in
-// its own rate-limit retry (CC's api_retry, up to hours). The reset reaches
+// its own rate-limit retry (CC's api_retry, up to hours; codex reports none,
+// so for codex Woken stays 0). The reset reaches
 // every agent on the account (usagehold.Registry.SubscribeReset), and each
 // opens its own gates and interrupts its sleeping turns, which resume with
 // the hidden resume line.
@@ -143,7 +145,27 @@ func (a *Agent) applyLimitReset(acct *account.Account) (gateUntil time.Time, wok
 		// would close the gate again at the next start.
 		a.persistRateLimitDeadline(ep, time.Time{})
 	}
+	if a.DelegatedManager != nil {
+		a.DelegatedManager.notifyLimitReset()
+	}
 	return gateUntil, a.wakeRateLimitRetries(acct)
+}
+
+// notifyLimitReset tells every live backend that keeps state about a limit
+// it reported (delegator.LimitResetAcceptor; codex) that the host force-lifted
+// the limit, so a limit that still holds is reported again (#3379).
+func (m *DelegatedManager) notifyLimitReset() {
+	m.mu.Lock()
+	var accept []delegator.LimitResetAcceptor
+	for _, mb := range m.backends {
+		if la, ok := delegator.As[delegator.LimitResetAcceptor](mb.be); ok {
+			accept = append(accept, la)
+		}
+	}
+	m.mu.Unlock()
+	for _, la := range accept {
+		la.LimitReset()
+	}
 }
 
 // wakeRateLimitRetries interrupts every turn asleep in a rate-limit retry and

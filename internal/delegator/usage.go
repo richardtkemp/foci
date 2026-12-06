@@ -53,13 +53,22 @@ type UsageWindow struct {
 }
 
 // Available reports whether this read shows usage available at a hold
-// threshold of thresholdPct (#3043): it is a Claude Code read (no
-// Allowance) that carries its rate-limit windows, reports at least one, and
-// every one it reports is under the threshold. A read that cannot show it
-// (no windows, a codex allowance) is not available: the caller must not
-// lift a gate on it.
+// threshold of thresholdPct (#3043, codex #3379). A Claude Code read (no
+// Allowance) must carry its rate-limit windows, report at least one, and
+// every one it reports is under the threshold. A codex read (an Allowance)
+// must be fresh (made for this request: the numbers codex last pushed are
+// what holds the account, so they show nothing new), report at least one
+// window, have every window under the threshold, and have no bucket at a
+// reached limit. A read that cannot show it is not available: the caller
+// must not lift a gate on it.
 func (u *UsageInfo) Available(thresholdPct int) bool {
-	if u == nil || u.Allowance != nil || !u.RateLimitsAvailable {
+	if u == nil {
+		return false
+	}
+	if u.Allowance != nil {
+		return u.Allowance.available(thresholdPct)
+	}
+	if !u.RateLimitsAvailable {
 		return false
 	}
 	seen := false
@@ -71,6 +80,26 @@ func (u *UsageInfo) Available(thresholdPct int) bool {
 			return false
 		}
 		seen = true
+	}
+	return seen
+}
+
+// available is Available for a codex allowance.
+func (a *Allowance) available(thresholdPct int) bool {
+	if !a.Fresh {
+		return false
+	}
+	seen := false
+	for _, bk := range a.Buckets {
+		if bk.LimitReached != "" {
+			return false
+		}
+		for _, w := range bk.Windows {
+			if w.Percent >= thresholdPct {
+				return false
+			}
+			seen = true
+		}
 	}
 	return seen
 }

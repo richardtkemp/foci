@@ -105,3 +105,14 @@ type HostHooks struct {
 type HostHooksAcceptor interface {
 	SetHostHooks(h HostHooks)
 }
+
+// LimitResetAcceptor is implemented by a backend that keeps its own state
+// about a limit it reported (codex: the deadline of the gate it closed, which
+// stops it closing the gate again until it passes). The host calls
+// LimitReset when it force-lifts the limit (/limit_reset, or /usage on a read
+// that finds usage available, #3379), so the backend reports a limit that
+// still holds again at its next update, as it would after a natural reopen.
+// It may be called on any live backend of the agent, more than once.
+type LimitResetAcceptor interface {
+	LimitReset()
+}

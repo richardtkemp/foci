@@ -94,7 +94,8 @@ var spec = delegator.Spec{
 		delegator.CapPlanMode:                 delegator.No("no /plan delivery"),
 		delegator.CapUsageQuery:               delegator.Yes(),
 		delegator.CapUsageReports:             delegator.Yes(),
-		delegator.CapLimitReset:               delegator.No("Dick 2026-11-11: /limit_reset and the /usage unblock are Claude Code only"),
+		delegator.CapLimitReset:               delegator.Yes(),
+		delegator.CapLimitResetNotice:         delegator.Yes(),
 		delegator.CapAccounts:                 delegator.No("one login for all the backend's agents"),
 	},
 

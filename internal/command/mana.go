@@ -30,7 +30,7 @@ import (
 // "usage" map to this same struct, so it surfaces exactly once, under its
 // canonical Name ("mana").
 //
-// liftOnAvailable (a backend declaring CapLimitReset: Claude Code, #3043):
+// liftOnAvailable (a backend declaring CapLimitReset: Claude Code #3043, codex #3379):
 // when the read shows usage available (Agent.UsageAvailable), the command
 // also lifts the agent's rate-limit gate and its account's usage hold
 // (Agent.ResetLimits), as /limit_reset does: that account only. A read that
