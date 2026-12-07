@@ -247,6 +247,89 @@ func TestSpawnAwait_WokenRunWaitsAgain(t *testing.T) {
 	h.noResult(t)
 }
 
+// TestSpawnAwait_GraceOnlyNoEndedNote is #3396: the woken run answers after
+// its task ended, but the post-run chain grace still reads as background work
+// at its finish, so the spawn waits again a few seconds. That wait saw no
+// task, so the answer goes without the "written before the work ended" note
+// (Dick 2026-12-07 06:44, option 1: keep the short wait, drop the false note).
+func TestSpawnAwait_GraceOnlyNoEndedNote(t *testing.T) {
+	t.Parallel()
+	agent := newScriptedSpawnAgent(0)
+	h, parent := newAwaitHarness(t, "await3396a", agent)
+	h.setWork("1 background command: make test")
+	id := h.start(t, "run the suite")
+	waitStarted(t, agent, 0)
+	h.waitAwaiting(t, id)
+
+	// The command ends: the backend wakes on the branch. At the run's end
+	// only the chain grace is left.
+	sink, ok := SpawnBranchTurn(parent+"/b1000000000", nil)
+	if !ok {
+		t.Fatal("the woken run was not claimed")
+	}
+	sink.Emit(context.Background(), turnevent.TurnStart{})
+	h.setWork(AutonomousRunWork)
+	sink.Emit(context.Background(), turnevent.TurnComplete{FinalText: "the suite passed: 412 tests"})
+	h.waitAwaiting(t, id)
+	h.noResult(t)
+
+	h.setWork("") // the grace ends
+	msg := h.resultFor(t, parent)
+	if !strings.Contains(msg, "the suite passed: 412 tests") {
+		t.Errorf("result = %q, want the woken run's answer", msg)
+	}
+	if strings.Contains(msg, spawnAwaitEndedNote) {
+		t.Errorf("result = %q carries the no-answer note, but the wait saw only the grace", msg)
+	}
+	if st := h.status(t, id); !strings.Contains(st, "completed") {
+		t.Errorf("status = %q, want completed", st)
+	}
+	h.noResult(t)
+}
+
+// TestSpawnAwait_GraceThenTaskKeepsEndedNote is #3396's control: a wait that
+// starts on the grace but then sees a real task (the run's answer was written
+// before that task ended) still gets the note.
+func TestSpawnAwait_GraceThenTaskKeepsEndedNote(t *testing.T) {
+	t.Parallel()
+	agent := newScriptedSpawnAgent(0)
+	h, parent := newAwaitHarness(t, "await3396b", agent)
+	h.setWork("1 background command: make test")
+	id := h.start(t, "run the suite")
+	waitStarted(t, agent, 0)
+	h.waitAwaiting(t, id)
+
+	sink, _ := SpawnBranchTurn(parent+"/b1000000000", nil)
+	sink.Emit(context.Background(), turnevent.TurnStart{})
+	h.setWork(AutonomousRunWork)
+	sink.Emit(context.Background(), turnevent.TurnComplete{FinalText: "lint next"})
+	h.waitAwaiting(t, id)
+	h.setWork("1 background command: make lint")
+	waitAwaitWork(t, h, id, "make lint")
+
+	h.setWork("")
+	msg := h.resultFor(t, parent)
+	if !strings.Contains(msg, "lint next") || !strings.Contains(msg, spawnAwaitEndedNote) {
+		t.Errorf("result = %q, want the run's text and the no-answer note", msg)
+	}
+}
+
+// waitAwaitWork waits until spawn_status names want as the work id waits on.
+func waitAwaitWork(t *testing.T, h *awaitHarness, id, want string) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		st := h.status(t, id)
+		if strings.Contains(st, want) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("status never named %q:\n%s", want, st)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // TestSpawnAwait_NoWorkDeliversAtOnce: a turn that ends with no background
 // work delivers its result as before.
 func TestSpawnAwait_NoWorkDeliversAtOnce(t *testing.T) {

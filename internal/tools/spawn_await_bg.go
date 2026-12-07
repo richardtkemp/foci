@@ -40,15 +40,27 @@ import (
 const spawnAwaitPoll = 2 * time.Second
 
 // spawnAwaitEndedNote follows the kept text of a spawn whose background work
-// ended without it answering again.
+// ended without it answering again. Not when the wait saw no task, only
+// AutonomousRunWork (#3396): the text was then written after the work it
+// started had ended.
 const spawnAwaitEndedNote = "(foci: this spawn ended its turn while work it had started in the background still ran. " +
 	"That work has ended and the spawn did not answer again, so the text above, written before the work ended, is its last.)"
+
+// AutonomousRunWork is how a backend's background work reads when no task
+// runs on the branch and only the autonomous run a finished task triggers is
+// pending or imminent: on ccstream, mostly the short post-run chain grace
+// (Agent.BackgroundWork, ccstream AwaitingAutonomousRun). A wait that saw
+// only this saw no task end after its text (#3396).
+const AutonomousRunWork = "an autonomous run triggered by finished background work"
 
 // spawnAwait is a spawn's wait on its background work, held in the tracker
 // (trackedSpawn.awaiting) under its lock.
 type spawnAwait struct {
 	answer string // the text its turn ended with
 	work   string // the work it waits on, as last seen
+	// sawTask: the wait saw a task run (work other than AutonomousRunWork),
+	// so a task ended after answer was written (#3396).
+	sawTask bool
 
 	stopCh   chan struct{} // closed by stop
 	stopOnce sync.Once
@@ -56,7 +68,14 @@ type spawnAwait struct {
 }
 
 func newSpawnAwait(answer, work string) *spawnAwait {
-	return &spawnAwait{answer: answer, work: work, stopCh: make(chan struct{}), done: make(chan struct{})}
+	return &spawnAwait{answer: answer, work: work, sawTask: isTaskWork(work), stopCh: make(chan struct{}), done: make(chan struct{})}
+}
+
+// isTaskWork reports whether work (Spawner.backgroundWork) names a task
+// running on the branch, not only the autonomous run a finished one
+// triggers (#3396).
+func isTaskWork(work string) bool {
+	return work != "" && work != AutonomousRunWork
 }
 
 // stop is the spawn's cancel while it waits: spawn_stop and the user's stop
@@ -91,6 +110,7 @@ func (t *SpawnTracker) setAwaitWork(parent, id string, w *spawnAwait, work strin
 	defer t.mu.Unlock()
 	if s := t.spawns[parent][id]; s != nil && s.awaiting == w {
 		w.work = work
+		w.sawTask = w.sawTask || isTaskWork(work)
 	}
 }
 
@@ -100,16 +120,16 @@ func (t *SpawnTracker) setAwaitWork(parent, id string, w *spawnAwait, work strin
 // or foci is shutting down: the record then stays running for the next
 // process to resume. busy (ok false) says a report from one of its own
 // spawns is on its way to resume it (wakeSpawn waits for a slot before it
-// takes the wait over): the wait goes on.
-func (t *SpawnTracker) endAwait(parent, id string, w *spawnAwait) (ok, stopped, busy bool) {
+// takes the wait over): the wait goes on. sawTask is w's (#3396).
+func (t *SpawnTracker) endAwait(parent, id string, w *spawnAwait) (ok, stopped, busy, sawTask bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	s := t.spawns[parent][id]
 	if s == nil || s.awaiting != w || t.shuttingDown {
-		return false, false, false
+		return false, false, false, false
 	}
 	if !s.stopped && s.waking {
-		return false, false, true
+		return false, false, true, false
 	}
 	s.awaiting = nil
 	s.pending = nil // none: queue refuses a waiting spawn
@@ -118,7 +138,7 @@ func (t *SpawnTracker) endAwait(parent, id string, w *spawnAwait) (ok, stopped, 
 	s.ended = time.Now()
 	s.adriftAnswer = ""
 	t.pruneFinished(parent)
-	return true, s.stopped, false
+	return true, s.stopped, false, w.sawTask
 }
 
 // backgroundWork describes the work running in the background on running's
@@ -196,21 +216,30 @@ func (s *Spawner) awaitBackground(parent string, running RunningSpawn, w *spawnA
 }
 
 // finishAwait ends parent's spawn's wait w and delivers its result: stopped,
-// or the text its turn ended with and spawnAwaitEndedNote. Nothing when a
+// or the text its turn ended with and, when the wait saw a task,
+// spawnAwaitEndedNote. A wait that saw only AutonomousRunWork (the short
+// post-run chain grace after a woken run answered) delivers that text
+// alone: it was written after the work ended (Dick 2026-12-07, #3396: keep
+// the short wait, drop the false note). Nothing when a
 // run took the spawn over meanwhile. It reports whether the wait goes on
 // (endAwait's busy).
 func (s *Spawner) finishAwait(parent string, running RunningSpawn, w *spawnAwait) (goesOn bool) {
 	tr, id := s.deps.Tracker, running.ID
-	ok, stopped, busy := tr.endAwait(parent, id, w)
+	ok, stopped, busy, sawTask := tr.endAwait(parent, id, w)
 	if !ok {
 		return busy
 	}
-	if stopped {
+	switch {
+	case stopped:
 		tr.setOutcome(parent, id, "stopped")
-	} else {
+	case sawTask:
 		tr.setOutcome(parent, id, "completed")
 		spawnLog.Infof("spawn=%s branch=%s: its background work ended and it did not answer again; its last text is its result", id, running.BranchKey)
 		tr.appendLog(parent, id, "message", "(its background work ended with no answer after it)")
+	default:
+		tr.setOutcome(parent, id, "completed")
+		spawnLog.Infof("spawn=%s branch=%s: no autonomous run followed its last run; that run's text is its result", id, running.BranchKey)
+		tr.appendLog(parent, id, "message", "(no run followed its last one; that run's text is its result)")
 	}
 	if s.deps.Observer != nil {
 		s.deps.Observer.SpawnEnded(parent, id)
@@ -221,7 +250,9 @@ func (s *Spawner) finishAwait(parent string, running RunningSpawn, w *spawnAwait
 		if answer == "" {
 			answer = "(empty response)"
 		}
-		answer += "\n\n" + spawnAwaitEndedNote
+		if sawTask {
+			answer += "\n\n" + spawnAwaitEndedNote
+		}
 	}
 	s.deliver(parent, id, s.resultMessage(parent, id, running.BranchKey, stopped, nil, answer, 0))
 	s.startWake(parent, id)

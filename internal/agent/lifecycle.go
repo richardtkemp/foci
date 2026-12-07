@@ -11,6 +11,8 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"foci/internal/tools"
 )
 
 // reloadAfterMutation reloads the bootstrap (system prompt files from disk),
@@ -154,7 +156,7 @@ func (a *Agent) backgroundWork(sessionKey string) string {
 		}
 	}
 	if len(parts) == 0 {
-		return "an autonomous run triggered by finished background work"
+		return tools.AutonomousRunWork
 	}
 	return strings.Join(parts, " | ")
 }
