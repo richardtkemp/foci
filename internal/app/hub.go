@@ -71,6 +71,12 @@ const (
 type Hub struct {
 	shellRuns shellRunRegistry // running "!cmd" commands, for cancel (#2812)
 
+	// paletteDefs maps a palette id (paletteID) to its commands (#3403): every
+	// palette a conversation or agent has been computed to have, so a socket
+	// can be sent a definition by id. Distinct palettes are few (one per
+	// agent, plus a handful of session states), so it is never pruned.
+	paletteDefs sync.Map
+
 	deps     platform.ProviderDeps
 	pairKeys *pairKeyStore
 	blobs    *blobStore
@@ -235,6 +241,13 @@ const featureSettingsSync = "settingsSync"
 // pre-#999 client shows an "Update needed" dialog for any live frame type it
 // cannot decode, and a skipped seq would hold its resume mark below the hole.
 const featureToolCalls = "toolCalls"
+
+// featurePaletteRefs is the ClientHello capability for palette pointers
+// (#3403): such a client gets each distinct command palette defined once per
+// socket (a fap.Palette frame) and then only pointers to it (AgentInfo,
+// ConversationInfo and Commands paletteId). A client without it keeps the
+// full per-conversation Commands frames.
+const featurePaletteRefs = "paletteRefs"
 
 // systemStateAppSettings is the system_state key under which the whole synced
 // app-preferences bag is stored as a JSON object.
@@ -1216,8 +1229,16 @@ func (h *Hub) agentRoster() []fap.AgentInfo {
 }
 
 // agentRosterUsage is agentRoster plus the per-agent usage it carries
-// (#3151), for pushHelloAll's record of what every socket was last sent.
+// (#3151), for pushHelloAll's record of what every socket was last sent. Its
+// palette pointers use each conversation's last computed palette.
 func (h *Hub) agentRosterUsage() ([]fap.AgentInfo, map[string]*fap.AgentUsage) {
+	return h.buildRoster(false)
+}
+
+// buildRoster builds the roster. freshPalettes recomputes every live
+// conversation's palette for its pointer (#3403); otherwise the last computed
+// one is used, and only a conversation never computed is computed.
+func (h *Hub) buildRoster(freshPalettes bool) ([]fap.AgentInfo, map[string]*fap.AgentUsage) {
 	// h.mu is held only to copy the hub's maps (#3170). Every value that comes
 	// from an agent, a backend or a store (usage, wake lists, the waiting
 	// value, cache expiry, the command palette, chat metadata) is read after
@@ -1280,6 +1301,10 @@ func (h *Hub) agentRosterUsage() ([]fap.AgentInfo, map[string]*fap.AgentUsage) {
 		remindersByConv[b.convID] = remindersFor(b.identity())
 	}
 	waiting := h.rosterWaiting(bindings, conns, remindersByConv)
+	// Each live conversation's palette id (#3403), and per agent how many
+	// conversations have each: the most common becomes the agent's default.
+	convPal := make(map[string]string, len(bindings))
+	palCount := make(map[string]map[string]int)
 	for _, b := range bindings {
 		agentID, sk := b.identity()
 		ci := b.info()
@@ -1309,6 +1334,14 @@ func (h *Hub) agentRosterUsage() ([]fap.AgentInfo, map[string]*fap.AgentUsage) {
 		}
 		if archivedChats(agentID)[b.chatID] {
 			ci.Archived = true
+		} else if id := h.rosterPalette(b, freshPalettes); id != "" {
+			// An archived conversation has no palette, as pushCommands sends
+			// it none: the app falls back to the agent's.
+			convPal[b.convID] = id
+			if palCount[agentID] == nil {
+				palCount[agentID] = make(map[string]int)
+			}
+			palCount[agentID][id]++
 		}
 		byAgent[agentID] = append(byAgent[agentID], ci)
 	}
@@ -1316,13 +1349,25 @@ func (h *Hub) agentRosterUsage() ([]fap.AgentInfo, map[string]*fap.AgentUsage) {
 	for _, id := range order {
 		convs := byAgent[id]
 		sort.Slice(convs, func(i, j int) bool { return convs[i].ID < convs[j].ID })
+		agentCmds := commandInfos(conns[id])
+		defPal := defaultPalette(palCount[id])
+		if defPal == "" && agentCmds != nil {
+			// No live conversation: the agent-level palette is the default.
+			defPal = h.registerPalette(agentCmds)
+		}
+		for i := range convs {
+			if p := convPal[convs[i].ID]; p != defPal {
+				convs[i].PaletteID = p
+			}
+		}
 		name, emoji := h.agentDisplay(id)
 		avatarURL, avatarVer := h.agentAvatarRef(id)
 		out = append(out, fap.AgentInfo{
 			ID: id, Name: name, Avatar: emoji,
 			AvatarURL: avatarURL, AvatarVer: avatarVer,
 			Conversations: convs,
-			Commands:      commandInfos(conns[id]),
+			Commands:      agentCmds,
+			PaletteID:     defPal,
 			Usage:         usage[id],
 		})
 	}
@@ -1388,7 +1433,7 @@ func (h *Hub) pushCommands(b *convBinding) {
 
 // sendCommands is pushCommands with the archived check already made.
 func (h *Hub) sendCommands(b *convBinding) {
-	cmds, ok := h.paletteFor(b)
+	id, cmds, ok := h.computePalette(b)
 	if !ok {
 		return
 	}
@@ -1408,7 +1453,7 @@ func (h *Hub) sendCommands(b *convBinding) {
 		return
 	}
 
-	b.send(fap.Commands{ConversationID: b.convID, Commands: cmds})
+	h.fanOutPalette(b, id, cmds)
 }
 
 // paletteFor derives the conversation's current command palette; false when
@@ -1520,9 +1565,122 @@ func (h *Hub) pushCommandsTo(client *wsClient) {
 // sendCommandsTo sends this conversation's current palette to one socket,
 // with no change detection.
 func (h *Hub) sendCommandsTo(b *convBinding, client *wsClient) {
-	if cmds, ok := h.paletteFor(b); ok {
-		b.sendTransientTo(client, fap.Commands{ConversationID: b.convID, Commands: cmds})
+	if id, cmds, ok := h.computePalette(b); ok {
+		h.sendPaletteTo(b, client, id, cmds)
 	}
+}
+
+// paletteID names a palette by its content (#3403): equal palettes share an
+// id, on every server, so a client may keep definitions across sockets.
+func paletteID(cmds []fap.CommandInfo) string {
+	return fmt.Sprintf("%016x", commandsHash(cmds))
+}
+
+// registerPalette records cmds as a palette definition and returns its id.
+func (h *Hub) registerPalette(cmds []fap.CommandInfo) string {
+	id := paletteID(cmds)
+	h.paletteDefs.LoadOrStore(id, cmds)
+	return id
+}
+
+// computePalette derives the conversation's palette (paletteFor), records its
+// definition and caches its id on the binding.
+func (h *Hub) computePalette(b *convBinding) (string, []fap.CommandInfo, bool) {
+	cmds, ok := h.paletteFor(b)
+	if !ok {
+		return "", nil, false
+	}
+	id := h.registerPalette(cmds)
+	b.mu.Lock()
+	b.palID = id
+	b.mu.Unlock()
+	return id, cmds, true
+}
+
+// rosterPalette is the conversation's palette id for the roster: recomputed
+// when fresh or never computed, else the cached one. "" = no registry.
+func (h *Hub) rosterPalette(b *convBinding, fresh bool) string {
+	if !fresh {
+		b.mu.Lock()
+		id := b.palID
+		b.mu.Unlock()
+		if id != "" {
+			return id
+		}
+	}
+	id, _, _ := h.computePalette(b)
+	return id
+}
+
+// defaultPalette picks an agent's default palette: the id most of its
+// conversations have, the smaller id on a tie so the choice is stable. ""
+// when it has none.
+func defaultPalette(counts map[string]int) string {
+	best, bestN := "", 0
+	for id, n := range counts {
+		if n > bestN || (n == bestN && id < best) {
+			best, bestN = id, n
+		}
+	}
+	return best
+}
+
+// definePalettes sends client a Palette frame for each id it has not yet
+// been sent on this socket (#3403). Only for a paletteRefs client.
+func (h *Hub) definePalettes(client *wsClient, ids ...string) {
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		v, ok := h.paletteDefs.Load(id)
+		if !ok {
+			continue
+		}
+		if !client.notePaletteSent(id) {
+			continue
+		}
+		client.sendRaw(fap.Palette{ID: id, Commands: v.([]fap.CommandInfo)})
+	}
+}
+
+// rosterPaletteIDs lists every palette id a roster points to.
+func rosterPaletteIDs(agents []fap.AgentInfo) []string {
+	var ids []string
+	for _, a := range agents {
+		ids = append(ids, a.PaletteID)
+		for _, c := range a.Conversations {
+			ids = append(ids, c.PaletteID)
+		}
+	}
+	return ids
+}
+
+// sendPaletteTo sends one socket the conversation's palette: a definition (if
+// new on the socket) and a pointer to a paletteRefs client, the full list to
+// any other.
+func (h *Hub) sendPaletteTo(b *convBinding, client *wsClient, id string, cmds []fap.CommandInfo) {
+	if client.paletteRefs() {
+		h.definePalettes(client, id)
+		b.sendTransientTo(client, fap.Commands{ConversationID: b.convID, Commands: []fap.CommandInfo{}, PaletteID: id})
+		return
+	}
+	b.sendTransientTo(client, fap.Commands{ConversationID: b.convID, Commands: cmds})
+}
+
+// fanOutPalette sends the conversation's palette to every attached socket,
+// each in the form it reads (sendPaletteTo). Commands frames are transient
+// (#1064): live only, no seq.
+func (h *Hub) fanOutPalette(b *convBinding, id string, cmds []fap.CommandInfo) {
+	b.mu.Lock()
+	targets := make([]*wsClient, 0, len(b.clients))
+	for c := range b.clients {
+		targets = append(targets, c)
+	}
+	b.mu.Unlock()
+	for _, c := range targets {
+		h.sendPaletteTo(b, c, id, cmds)
+	}
+	b.observeLeaf(fap.Commands{ConversationID: b.convID, Commands: cmds})
 }
 
 // agentAvatarPath returns the resolved absolute path to an agent's avatar image
@@ -2122,7 +2280,15 @@ func (h *Hub) createDefaultConversation(agentID string) (string, error) {
 // It returns the roster it sent, which the hello handler diffs against after
 // attaching (catchUpTransient).
 func (h *Hub) pushRoster(client *wsClient) []fap.AgentInfo {
-	agents := h.agentRoster()
+	agents, _ := h.buildRoster(true)
+	if client.paletteRefs() {
+		// The roster's pointers are the palettes (#3403): each distinct one is
+		// defined before the hello that points to it, and no conversation is
+		// sent a palette of its own.
+		h.definePalettes(client, rosterPaletteIDs(agents)...)
+		client.sendRaw(fap.HelloServer{Version: fap.ProtocolVersion, Caps: h.caps(), Agents: agents})
+		return agents
+	}
 	client.sendRaw(fap.HelloServer{Version: fap.ProtocolVersion, Caps: h.caps(), Agents: agents})
 	// Scoped to THIS client, matching the roster frame above it. The global
 	// pushCommandsAll that used to be here contradicted the doc comment's own
@@ -2145,17 +2311,22 @@ func (h *Hub) pushRoster(client *wsClient) []fap.AgentInfo {
 // has never seen (InboundFrameDispatcher.applyRoster), which is what makes the
 // broadcast sufficient without a client-side change.
 func (h *Hub) pushRosterAll() {
-	h.pushHelloAll()
+	h.pushHelloAllWith(true)
 	h.pushCommandsAll()
 }
 
 // pushHelloAll sends a fresh hello (caps and roster) to every live socket,
 // without the command palette. A change to the caps alone, such as the speech
 // voices after a live [[tts]] edit (#2945), needs only this.
-func (h *Hub) pushHelloAll() {
-	agents, usage := h.agentRosterUsage()
+func (h *Hub) pushHelloAll() { h.pushHelloAllWith(false) }
+
+// pushHelloAllWith is pushHelloAll; freshPalettes recomputes every
+// conversation's palette pointer (buildRoster), for a roster mutation.
+func (h *Hub) pushHelloAllWith(freshPalettes bool) {
+	agents, usage := h.buildRoster(freshPalettes)
 	noteRosterUsage(usage) // what every live socket now holds (#3151)
 	hello := fap.HelloServer{Version: fap.ProtocolVersion, Caps: h.caps(), Agents: agents}
+	palIDs := rosterPaletteIDs(agents)
 	h.mu.RLock()
 	clients := make([]*wsClient, 0, len(h.clients))
 	for c := range h.clients {
@@ -2163,6 +2334,9 @@ func (h *Hub) pushHelloAll() {
 	}
 	h.mu.RUnlock()
 	for _, c := range clients {
+		if c.paletteRefs() {
+			h.definePalettes(c, palIDs...) // only those new on the socket
+		}
 		c.sendRaw(hello)
 	}
 }
@@ -2911,6 +3085,10 @@ type convBinding struct {
 	// Zero means "nothing sent yet", which no real palette hashes to in
 	// practice and which correctly forces the first send.
 	lastCmdHash uint64
+	// palID is the id of the palette last computed for this conversation
+	// (#3403), whether or not it was broadcast: the roster's pointer and the
+	// hello catch-up compare against it. "" = never computed. Guarded by mu.
+	palID string
 
 	lastPreview string // last visible frame's preview; seeds the roster row
 	lastActMs   int64  // last visible frame's send time (unix ms); seeds the roster row
@@ -4087,6 +4265,7 @@ type wsClient struct {
 	helloSeen             bool                    // a ClientHello was received on this socket (#1713)
 	closeErr              string                  // why the read loop ended, for the hello-less diagnostic (#1713)
 	features              map[string]struct{}     // advertised client capabilities (from the hello)
+	palSent               map[string]struct{}     // palette ids defined on this socket (#3403)
 	os                    string                  // ClientInfo.OS from the hello; the device-tool fallback for pre-"tool:" clients (#1079)
 	helloAt               time.Time               // when the hello arrived; device-tool routing prefers the newest (#1079)
 	convByID              map[string]*convBinding // conversationId → binding
@@ -4123,6 +4302,29 @@ func (c *wsClient) attachedBindings() []*convBinding {
 		out = append(out, b)
 	}
 	return out
+}
+
+// paletteRefs reports whether the socket's hello advertised featurePaletteRefs.
+func (c *wsClient) paletteRefs() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.features[featurePaletteRefs]
+	return ok
+}
+
+// notePaletteSent records palette id as defined on this socket and reports
+// whether it was new.
+func (c *wsClient) notePaletteSent(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.palSent[id]; ok {
+		return false
+	}
+	if c.palSent == nil {
+		c.palSent = make(map[string]struct{})
+	}
+	c.palSent[id] = struct{}{}
+	return true
 }
 
 // device returns the socket's device id under the mutex that guards it. Safe

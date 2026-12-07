@@ -256,7 +256,39 @@ func (h *Hub) catchUpTransient(client *wsClient, before []fap.AgentInfo) {
 			}
 		}
 	}
+	if client.paletteRefs() {
+		h.catchUpPalettes(client, before)
+		return
+	}
 	h.pushCommandsTo(client)
+}
+
+// catchUpPalettes is catchUpTransient's palette half for a paletteRefs client
+// (#3403). The hello's roster already pointed every conversation at its
+// palette, so only one whose palette has changed since (its last computed id,
+// which every push updates, differs from what the roster said) gets a
+// pointer, and a definition if new on the socket.
+func (h *Hub) catchUpPalettes(client *wsClient, before []fap.AgentInfo) {
+	told := make(map[string]string)
+	for _, a := range before {
+		for _, c := range a.Conversations {
+			p := c.PaletteID
+			if p == "" {
+				p = a.PaletteID
+			}
+			told[c.ID] = p
+		}
+	}
+	for _, b := range client.attachedBindings() {
+		b.mu.Lock()
+		id := b.palID
+		b.mu.Unlock()
+		if id == "" || told[b.convID] == id {
+			continue
+		}
+		h.definePalettes(client, id)
+		b.sendTransientTo(client, fap.Commands{ConversationID: b.convID, Commands: []fap.CommandInfo{}, PaletteID: id})
+	}
 }
 
 // transientDiff returns the frames that move a device holding old to cur.

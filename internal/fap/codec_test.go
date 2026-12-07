@@ -442,6 +442,8 @@ func TestEncode_AllServerFrames(t *testing.T) {
 		AskgwPrompts{Prompts: []AskgwPrompt{{PromptID: "p", Text: "t", Choices: []Choice{{Label: "Yes", Data: "y"}}}}},
 		LockScreen{Lock: &LockScreenInfo{ID: "l", Message: "m", StartedAt: 1, Until: 2}},
 		ToolCall{ConversationID: "c", ToolCallID: "tc", Name: "exec", State: ToolCallRunning, Mode: "full", Args: `{}`},
+		Palette{ID: "00000000000000ab", Commands: []CommandInfo{{Name: "status"}}},
+		Commands{ConversationID: "c", Commands: []CommandInfo{}, PaletteID: "00000000000000ab"},
 	}
 	for _, f := range frames {
 		wire, err := Encode(f, 0, 0, "id", "ts")
@@ -1151,5 +1153,39 @@ func TestEncode_CommandAliases(t *testing.T) {
 	}
 	if _, ok := cmds[1].(map[string]any)["aliases"]; ok {
 		t.Errorf("status carries aliases key: %v", cmds[1])
+	}
+}
+
+// TestEncode_PaletteRefsWire pins the #3403 wire form the Kotlin client
+// decodes by name: a palette definition carries "id" and "commands"; a
+// pointer Commands frame carries "paletteId" and an empty (not null)
+// "commands"; a legacy Commands frame carries no "paletteId" key.
+func TestEncode_PaletteRefsWire(t *testing.T) {
+	wire, err := Encode(Palette{ID: "p1", Commands: []CommandInfo{{Name: "status"}}}, 0, 0, "X", "2026-06-25T00:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	env, d := wireFields(t, wire)
+	if env["t"] != TypePalette || d["id"] != "p1" {
+		t.Errorf("palette wire = %s", wire)
+	}
+	if cmds, ok := d["commands"].([]any); !ok || len(cmds) != 1 {
+		t.Errorf("palette commands = %v", d["commands"])
+	}
+
+	wire, err = Encode(Commands{ConversationID: "c1", Commands: []CommandInfo{}, PaletteID: "p1"}, 0, 0, "X", "2026-06-25T00:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(wire, `"paletteId":"p1"`) || !strings.Contains(wire, `"commands":[]`) {
+		t.Errorf("pointer wire = %s, want paletteId and commands:[]", wire)
+	}
+
+	wire, err = Encode(Commands{ConversationID: "c1", Commands: []CommandInfo{{Name: "status"}}}, 0, 0, "X", "2026-06-25T00:00:00Z")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(wire, "paletteId") {
+		t.Errorf("legacy wire carries paletteId: %s", wire)
 	}
 }

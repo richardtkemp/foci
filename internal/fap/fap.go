@@ -57,10 +57,14 @@ const (
 	TypeExternalPrompt    = "external.prompt"
 	TypeMeta              = "meta"
 	TypeCommands          = "commands"
-	TypeError             = "error"
-	TypePong              = "pong"
-	TypeTranscript        = "transcript"
-	TypeToolInvoke        = "tool.invoke"
+	// TypePalette defines one command palette by id (#3403), sent once per
+	// socket and referred to by AgentInfo/ConversationInfo/Commands paletteId.
+	// Sent only to a client that advertised the "paletteRefs" feature.
+	TypePalette    = "palette"
+	TypeError      = "error"
+	TypePong       = "pong"
+	TypeTranscript = "transcript"
+	TypeToolInvoke = "tool.invoke"
 	// TypeConversationForeground (server->app) asks ONE device — the one that
 	// requested it (e.g. via /facet) — to foreground a conversation. Existence
 	// and open-set sync to all devices; focus stays device-local, so this is
@@ -363,6 +367,11 @@ type AgentInfo struct {
 	AvatarVer     string             `json:"avatarVer,omitempty"` // image fingerprint (mtime+size); changes when the file changes, drives client cache invalidation
 	Conversations []ConversationInfo `json:"conversations,omitempty"`
 	Commands      []CommandInfo      `json:"commands,omitempty"` // the agent's slash-command palette (agent-level available); app renders these rather than hardcoding
+	// PaletteID points to the agent's default palette (#3403): the palette most
+	// of its conversations have, defined by a Palette frame. A conversation
+	// with no PaletteID of its own uses it. A Palette frame defining it is sent
+	// only to a client that advertised "paletteRefs"; an older app ignores it.
+	PaletteID string `json:"paletteId,omitempty"`
 	// Usage is the agent's plan allowance as last read (#3151), for the app's
 	// new-conversation picker. Nil when the agent's backend has no usage
 	// source (opencode, API agents) or no reading is held yet. Agents on one
@@ -438,6 +447,9 @@ type ConversationInfo struct {
 	// freshly-paired device learns the archived state without a local column to
 	// seed from.
 	Archived bool `json:"archived,omitempty"`
+	// PaletteID points to this conversation's command palette (#3403), set
+	// only when it differs from its agent's default (AgentInfo.PaletteID).
+	PaletteID string `json:"paletteId,omitempty"`
 	// Activity is the roster snapshot of this conversation's resolved agent
 	// activity kind (one of the ActivityKind values, as a string). It is the
 	// snapshot half of the unified Activity frame, which carries live changes.
@@ -1317,12 +1329,29 @@ func (Meta) Type() string { return TypeMeta }
 // capabilities, backend type). The app uses this list to populate its "/"
 // autocomplete. Pushed after the initial roster and whenever the model
 // changes (re-evaluating capability-gated commands like /effort, /thinking).
+//
+// To a client that advertised "paletteRefs" (#3403) the frame is a pointer
+// instead: PaletteID names a palette a Palette frame defined on this socket
+// (sent before it), and Commands is empty.
 type Commands struct {
 	ConversationID string        `json:"conversationId"`
 	Commands       []CommandInfo `json:"commands"`
+	PaletteID      string        `json:"paletteId,omitempty"`
 }
 
 func (Commands) Type() string { return TypeCommands }
+
+// Palette defines a command palette once (#3403). ID is a fingerprint of the
+// content, so equal palettes share one id; AgentInfo.PaletteID,
+// ConversationInfo.PaletteID and Commands.PaletteID point to it. Not
+// conversation-scoped (no seq), and sent once per socket per id, only to a
+// client that advertised the "paletteRefs" feature.
+type Palette struct {
+	ID       string        `json:"id"`
+	Commands []CommandInfo `json:"commands"`
+}
+
+func (Palette) Type() string { return TypePalette }
 
 // ErrorFrame reports a server-side error.
 type ErrorFrame struct {

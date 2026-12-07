@@ -3444,6 +3444,36 @@ model, a pending ask) is evaluated only in the per-conversation `Commands`
 frame; the roster list is the app's fallback until that frame arrives. The list rides the existing `hello`/`conversation.open` roster
 frames, so it refreshes whenever the roster does; no dedicated frame type.
 
+**Palette pointers (#3403).** A client whose hello advertises the `paletteRefs`
+feature (`featurePaletteRefs`) gets each distinct palette **defined once per
+socket** and otherwise only pointers to it, so the bytes a connect costs scale
+with the number of distinct palettes, not conversations (before, every hello
+sent one full `commands` frame per attached conversation: 1,446 on the work Mac,
+which overran the 256-frame socket queue and closed the socket on slow Wi-Fi).
+A palette's id is `paletteID(cmds)`, the hex `commandsHash` of its content, so
+equal palettes share one id; `Hub.registerPalette` records each definition in
+`Hub.paletteDefs`, and `computePalette` (the only caller of `paletteFor` that
+sends) also caches the id on `convBinding.palID`. The definition is a
+`palette` frame (`fap.Palette{id, commands}`, socket-level, no seq), sent by
+`definePalettes`, which skips an id already in `wsClient.palSent`. The roster
+(`buildRoster`) carries `AgentInfo.paletteId`, the agent's **default** (the id
+most of its live non-archived conversations have, the smaller id on a tie;
+the agent-level `commandInfos` list when it has none), and
+`ConversationInfo.paletteId` only for a conversation whose palette differs.
+`pushRoster` and `pushRosterAll` build it with fresh palettes; `pushHelloAll`
+alone (usage, caps) uses each binding's cached `palID`. Before sending a hello
+to a `paletteRefs` socket, `pushRoster`/`pushHelloAllWith` define every id it
+points to, and `pushRoster` sends no per-conversation palettes; the hello
+catch-up (`catchUpPalettes`) sends a pointer only for a conversation whose
+`palID` moved since the roster. A live change (`sendCommands` →
+`fanOutPalette`) sends each attached socket the form it reads
+(`sendPaletteTo`): a definition (if new on that socket) plus a pointer
+`commands` frame (`paletteId` set, `commands: []`) to a `paletteRefs` client,
+the full list to any other. A client without the feature never meets a
+`palette` frame or a pointer (an older app shows "update needed" for an
+unknown frame type) and keeps the per-conversation path above; an older app
+ignores the new `paletteId` fields.
+
 **Read a message aloud (`POST /app/speech`, #2858):** the app's Speak item asks for a clip of a message's text, outside any turn: no model, no frame, nothing added to the conversation. The body is `{agentId, source, text}`; the handler cleans the text with `voice.NormalizeForSpeech` (the app has already replaced tables, diagrams and code blocks with markers, `markdownSpeechText`; the #3050 block summaries are voice mode only) and synthesizes with exactly ONE voice, `ProviderDeps.SpeechTTS(agent, source)`, with that agent's rate and word replacements and no `FallbackTTS` chain (the rate is the running agent's live `voice.tts_rate`, read per request through `agentRegistry.liveTTSRate`, #2944; replacements and an unknown agent's rate come from the startup config), so a reading cannot change voice part way. The next voice is the app's choice, from its per-device ladder. The voices it may name come from `hello.caps.speech` (`cmd/foci-gw/speech.go` `speechCatalog`: every `[[tts]]` entry with a key or a loopback endpoint and every edge-tts with its binary on the Trusted PATH, plus the built-in edge-tts even with no `[[tts]]`; names and kinds only). A server without the endpoint names none. Errors carry a short body, never the provider's message: 404 source gone, 413 too large or over the voice's `max_chars` (#2919, no provider call), 429 rate limited, 502 failed. The whole message goes in one call: a provider's size limit is a failure like any other, and the app moves on. `hello.caps.speech` also carries each voice's `maxChars`, so the app can skip it without a request.
 
 **Hands-free voice relay (`GET /app/stt/stream?agentId=<id>`, WebSocket, #3018):**

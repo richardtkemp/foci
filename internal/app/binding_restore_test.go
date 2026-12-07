@@ -366,6 +366,9 @@ func TestConvBindingFieldCensus(t *testing.T) {
 		"seenOrder": true, "turnKind": true, "turnDetail": true, "turnCommand": true, "turnShell": true, "turnStartedMs": true, "turnToolSeq": true, "retryStartedMs": true, "waitingStartedMs": true, "retryDetail": true, "usageWaitMs": true,
 		"subagentDetail": true, "subagents": true, "spawns": true, "spawnShells": true, "spawnHolds": true, "inputHeld": true, "inputHeldMs": true, "waitingDetail": true,
 		"activitySent": true, "cacheExpiryMs": true, "lastCmdHash": true,
+		// palID caches the last computed palette id (#3403); "" means "never
+		// computed", which the next roster or push computes afresh.
+		"palID":     true,
 		"lastMsgID": true, "readAfterTurn": true,
 		// The activity rate limit's state (#1064): the last frame the sockets
 		// got, when, and whether a send is scheduled. No socket survives a
