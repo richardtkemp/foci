@@ -429,3 +429,101 @@ func TestTaskNotification_NoSubagentEndForBash(t *testing.T) {
 		})
 	}
 }
+
+// TestAwaitingAutonomousRun_TaskEndToRunOpen pins #3322: from the moment a
+// background task ends while no turn runs until CC's run reacting to it has
+// been adopted, an autonomous run is imminent, so the backend must report one.
+// The tracker drops the task (Pending() == 0) before CC opens the run, and
+// the open callback runs (agent setup, a db read) before the run is a turn.
+// In that gap a spawn watcher saw no work, declared the spawn finished and
+// closed its session under the run CC was starting.
+func TestAwaitingAutonomousRun_TaskEndToRunOpen(t *testing.T) {
+	t.Parallel()
+
+	newIdle := func() *Backend {
+		var buf bytes.Buffer
+		b := &Backend{writer: NewWriter(nopWriteCloser{&buf})}
+		b.typingFunc = func(bool) {}
+		applyHandler(b, &testHandler{})
+		b.cancelTurn() // the setup handler is not a live turn: start idle
+		return b
+	}
+	mkBash := func(id string) *AssistantMessage {
+		return &AssistantMessage{Message: BetaMessage{
+			Content: []ContentBlock{{Type: "tool_use", ID: id, Name: "Bash", Input: json.RawMessage(`{"command":"sleep 200","run_in_background":true}`)}},
+		}}
+	}
+	notify := func(b *Backend, id string) {
+		raw, _ := json.Marshal(TaskEvent{Subtype: "task_notification", Status: "completed", TaskID: id + "-task", ToolUseID: id})
+		b.OnSystem("task_notification", raw)
+	}
+
+	t.Run("task ended while idle, run not yet opened", func(t *testing.T) {
+		t.Parallel()
+		b := newIdle()
+		b.OnAssistant(mkBash("bg1"))
+		notify(b, "bg1")
+		if n := b.agents.Pending(); n != 0 {
+			t.Fatalf("setup: Pending() = %d, want 0", n)
+		}
+		if !b.AwaitingAutonomousRun() {
+			t.Fatal("a task ended while idle: the run CC opens for it is imminent, want awaiting")
+		}
+	})
+
+	t.Run("inside the open callback, before adoption", func(t *testing.T) {
+		t.Parallel()
+		b := newIdle()
+		var during, afterAdopt bool
+		b.SetOnAutonomousOpen(func([]string) {
+			during = b.AwaitingAutonomousRun() || b.IsTurnInFlight()
+			b.AdoptRunningTurn(&delegator.TurnEvents{})
+			afterAdopt = b.AwaitingAutonomousRun() || b.IsTurnInFlight()
+		})
+		b.OnAssistant(mkBash("bg1"))
+		notify(b, "bg1")
+		stateEvent(b, "running")
+		if !during {
+			t.Error("while the open callback runs (before the run is adopted) the run must count as awaited")
+		}
+		if !afterAdopt {
+			t.Error("after adoption the run must be in flight")
+		}
+		stateEvent(b, "idle")
+		b.turnMu.Lock()
+		b.lastAutonomousEnd = time.Now().Add(-2 * autonomousInjectGrace)
+		b.turnMu.Unlock()
+		if b.AwaitingAutonomousRun() {
+			t.Fatal("after the run and its grace, nothing is awaited")
+		}
+	})
+
+	t.Run("no run comes: the wait is bounded", func(t *testing.T) {
+		t.Parallel()
+		b := newIdle()
+		b.OnAssistant(mkBash("bg1"))
+		notify(b, "bg1")
+		b.turnMu.Lock()
+		b.idleRetiredAt = time.Now().Add(-2 * idleRetiredRunWait)
+		b.turnMu.Unlock()
+		if b.AwaitingAutonomousRun() {
+			t.Fatal("a run that never opened must not be awaited forever")
+		}
+	})
+
+	t.Run("a task ending inside a turn is that turn's", func(t *testing.T) {
+		t.Parallel()
+		b := newIdle()
+		b.SetOnAutonomousOpen(func([]string) { b.AdoptRunningTurn(&delegator.TurnEvents{}) })
+		b.OnAssistant(mkBash("bg1"))
+		stateEvent(b, "running")
+		notify(b, "bg1")
+		stateEvent(b, "idle")
+		b.turnMu.Lock()
+		b.lastAutonomousEnd = time.Now().Add(-2 * autonomousInjectGrace)
+		b.turnMu.Unlock()
+		if b.AwaitingAutonomousRun() {
+			t.Fatal("the task ended inside a run, which consumed it: nothing is awaited")
+		}
+	})
+}

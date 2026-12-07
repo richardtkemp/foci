@@ -29,6 +29,13 @@ import (
 // hardening #1047's core fix (#1048). A var so tests can shorten it.
 var autonomousInjectGrace = 5 * time.Second
 
+// idleRetiredRunWait bounds how long a background task that ended while no
+// turn ran counts as an autonomous run about to start (AwaitingAutonomousRun,
+// #3322). CC opens the run reacting to it within a second or so; the bound
+// only keeps a run that never comes (CC declined it, or is wedged) from
+// holding the session as busy for ever.
+const idleRetiredRunWait = 15 * time.Second
+
 func newFromConfig(cfg map[string]any) (delegator.Delegator, error) {
 	b := &Backend{
 		readyCh:        make(chan struct{}),
@@ -416,6 +423,13 @@ type Backend struct {
 	// inside a turn is not collected: that turn consumes the result. Guarded by
 	// turnMu.
 	idleRetiredTasks []string
+	// idleRetiredAt is when the latest entry of idleRetiredTasks was added.
+	// Guarded by turnMu.
+	idleRetiredAt time.Time
+	// autonomousOpening is set from the running edge that enqueues an
+	// autonomous open until that open's callback has returned: the run is
+	// CC's, and foci is still adopting it (#3322). Guarded by turnMu.
+	autonomousOpening bool
 
 	// edgeCallbacks is the FIFO of pending reader-goroutine callbacks (the
 	// autonomous-open at the running edge). Appended under turnMu (so enqueue

@@ -741,7 +741,16 @@ func (b *Backend) OnSystem(subtype string, raw json.RawMessage) {
 			// sink is registered with no early deltas lost (#1261). The tasks
 			// that ended since the last run are its triggers (#2093).
 			open := b.onAutonomousOpen
+			// Until open has adopted the run (or found a foci turn owns it),
+			// the run is neither a turn nor pending work: it counts as an
+			// autonomous run about to start (AwaitingAutonomousRun, #3322).
+			b.autonomousOpening = true
 			b.edgeCallbacks = append(b.edgeCallbacks, func() {
+				defer func() {
+					b.turnMu.Lock()
+					b.autonomousOpening = false
+					b.turnMu.Unlock()
+				}()
 				// Nobody asked for this run. CC reads the switch when the run
 				// ends, so this is in time (#2922).
 				b.setPromptSuggestions(false)
@@ -926,6 +935,7 @@ func (b *Backend) OnSystem(subtype string, raw json.RawMessage) {
 					b.turnMu.Lock()
 					if !b.turnActive {
 						b.idleRetiredTasks = append(b.idleRetiredTasks, groupKey)
+						b.idleRetiredAt = time.Now()
 					}
 					b.turnMu.Unlock()
 				}

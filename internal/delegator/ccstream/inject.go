@@ -94,11 +94,15 @@ func (b *Backend) tryBegin(turn *delegator.TurnEvents, pendingExempt bool) error
 	return nil
 }
 
-// AwaitingAutonomousRun reports whether a delivering autonomous run is active,
-// pending (a spawned background task not yet completed), or imminently expected
-// (within the post-run chain grace). The inbox consults this to hold system
-// injects across the whole background-work window (spec §4). Pending() is read
-// before turnMu to avoid nesting the tracker lock under turnMu.
+// AwaitingAutonomousRun reports whether a delivering autonomous run is pending
+// (a spawned background task not yet completed) or imminently expected: a
+// task ended while no turn ran and CC has not yet opened the run reacting to
+// it, CC has opened that run and foci is still adopting it (#3322), or the
+// post-run chain grace. The inbox consults this to hold system injects across
+// the whole background-work window (spec §4); a spawn's watcher and the
+// finished-session close read it too, through BackgroundWorkInFlight.
+// Pending() is read before turnMu to avoid nesting the tracker lock under
+// turnMu.
 func (b *Backend) AwaitingAutonomousRun() bool {
 	if b.agents.Pending() > 0 {
 		return true
@@ -108,6 +112,16 @@ func (b *Backend) AwaitingAutonomousRun() bool {
 	// An active autonomous run is now a first-class turn (turnActive), covered by
 	// the normal in-flight gate; here we only report the pending/imminent window
 	// (background work not yet begun as a turn, or the post-run chain grace).
+	//
+	// The tracker drops a finished task before CC opens the run that reacts
+	// to it, and the open callback does real work before the run is a turn:
+	// without these two, both gaps read as "nothing running" (#3322).
+	if b.autonomousOpening {
+		return true
+	}
+	if len(b.idleRetiredTasks) > 0 && time.Since(b.idleRetiredAt) < idleRetiredRunWait {
+		return true
+	}
 	return !b.lastAutonomousEnd.IsZero() && time.Since(b.lastAutonomousEnd) < autonomousInjectGrace
 }
 
