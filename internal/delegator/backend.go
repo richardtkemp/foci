@@ -545,8 +545,16 @@ type FoldAttachmentCarrier interface {
 // source of the per-section breakdown though (CC computes it locally, exactly),
 // so it drives /context's breakdown block; empty means the backend can't break
 // it down (e.g. opencode) and /context degrades to "data unavailable".
+//
+// Reduced marks a MaxTokens that is not the model's own window: the backend
+// lowered it for its own auto-compaction (Claude Code's /autocompact window,
+// set by a settings file, an environment override foci did not set, or a
+// rollout default; #3350). foci never takes a reduced window as the
+// session's window: it would cut its own threshold from an already-cut
+// number.
 type ContextWindow struct {
-	MaxTokens   int               // total context window size for the current model
+	MaxTokens   int               // context window size for the current model (see Reduced)
+	Reduced     bool              // MaxTokens is the backend's own lowered window, not the model's (#3350)
 	Model       string            // model id, spelled exactly as the backend's TurnResult.Model (e.g. "claude/claude-sonnet-4-6"): both overwrite the session's model field (#1645)
 	TotalTokens int               // backend's in-memory used-token count (0 after restart)
 	Categories  []ContextCategory // per-section breakdown, when the backend reports one

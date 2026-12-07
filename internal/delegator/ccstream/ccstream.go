@@ -229,9 +229,14 @@ type Backend struct {
 	// message, or a get_context_usage response. A confirmed set_model clears
 	// it (the old id is stale) until one of those restates the new one. Read
 	// for TurnResult.Model and LiveModel.
-	lastModel     string
-	lastUsage     *TokenUsage              // per-call usage from last assistant message
-	onUsageWindow func(ev usagehold.Event) // HostHooks.OnUsageWindow (#2491)
+	lastModel string
+	// autoCompactCeiling: this process runs with foci's own
+	// CLAUDE_CODE_AUTO_COMPACT_WINDOW (autoCompactWindowCeiling), so an
+	// autocompactSource of "env" is the model's own window, clamped (#3350).
+	// Set at each launch.
+	autoCompactCeiling bool
+	lastUsage          *TokenUsage              // per-call usage from last assistant message
+	onUsageWindow      func(ev usagehold.Event) // HostHooks.OnUsageWindow (#2491)
 	// account is the login this instance runs on (SetAccount, #3186); the
 	// zero value is the host's.
 	account    delegator.AccountSpec

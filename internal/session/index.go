@@ -255,6 +255,9 @@ func NewSessionIndex(dbPath string) (*SessionIndex, error) {
 	// point-in-time debugging (see provenance.go).
 	initProvenanceSchema(db)
 
+	// reported_context_window's model_window column (#3350).
+	migrateReportedContextWindow(db)
+
 	// One-shot legacy migration: pre-stable-identity installs get their
 	// rows re-keyed (and old schemas the new columns). Idempotent.
 	migrateLegacyStateDB(db)

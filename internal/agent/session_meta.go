@@ -573,12 +573,22 @@ func (a *Agent) LearnContextLimit(ctx context.Context, sessionKey string) {
 	}
 }
 
-// SessionContextLimit returns the context window size for the session's model.
-// Checks the backend-reported context limit first (from get_context_usage,
-// in memory), then the window a backend last reported for the session's
-// account and model (stored in the session index, so it survives a restart:
-// #3333 Q10), then ModelMetaFn (config-defined), then the backend's model
-// catalogue, and falls back to the modelinfo registry.
+// SessionContextLimit returns the context window size for the session's model,
+// the one window foci's compaction threshold is cut from (#3350). Checks the
+// backend-reported context limit first (from get_context_usage, in memory),
+// then the window a backend last reported for the session's account and model
+// (stored in the session index, so it survives a restart: #3333 Q10), then
+// ModelMetaFn (config-defined), then the backend's model catalogue, and falls
+// back to the modelinfo registry.
+//
+// A reported window is used only when it is the model's own window: a window
+// the backend lowered for its own auto-compaction (ContextWindow.Reduced,
+// e.g. Claude Code's 400K rollout default or a /autocompact value) is never
+// held or stored, so foci never cuts its threshold from an already-cut
+// number. An unreduced report keeps precedence over foci's catalogue because
+// it is the window the backend actually serves: Claude Code runs
+// claude-sonnet-4-6 at 200K (autocompactSource "model-default", CC 2.1.325
+// and 2.1.335) where the catalogue lists 1M.
 func (a *Agent) SessionContextLimit(sessionKey string) int {
 	sm := a.getSessionMeta(sessionKey)
 	a.metaMu.Lock()
@@ -798,7 +808,13 @@ func (a *Agent) refreshContextFromBackend(ctx context.Context, sessionKey string
 
 	sm := a.getSessionMeta(sessionKey)
 	a.metaMu.Lock()
-	if wnd.MaxTokens > 0 {
+	switch {
+	case wnd.Reduced:
+		// The backend's own lowered window (#3350): cutting foci's threshold
+		// from it would cut twice. SessionContextLimit falls through to
+		// foci's own definition of the model's window.
+		sm.contextLimit = 0
+	case wnd.MaxTokens > 0:
 		sm.contextLimit = wnd.MaxTokens
 	}
 	// Resolve the model alias immediately (e.g. "sonnet" → "claude-sonnet-4-6").
@@ -807,6 +823,11 @@ func (a *Agent) refreshContextFromBackend(ctx context.Context, sessionKey string
 	}
 	a.metaMu.Unlock()
 
+	if wnd.Reduced {
+		a.logger().Infof("session=%s context_window: %d tokens is the backend's own lowered window, not used; model=%s",
+			sessionKey, wnd.MaxTokens, wnd.Model)
+		return
+	}
 	a.logger().Infof("session=%s context_window: %d tokens, model=%s",
 		sessionKey, wnd.MaxTokens, wnd.Model)
 	a.saveReportedContextWindow(sessionKey, wnd.MaxTokens, wnd.Model, requested)

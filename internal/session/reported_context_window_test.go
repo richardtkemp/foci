@@ -42,3 +42,23 @@ func TestReportedContextWindow_PerAccountModel(t *testing.T) {
 		t.Errorf("a zero window was stored: %d", n)
 	}
 }
+
+// TestReportedContextWindow_PreModelWindowRowIgnored (#3350): a row saved
+// before the model_window column may hold a window the backend had lowered
+// itself (600K on the work Mac); it is never read. A new save replaces it.
+func TestReportedContextWindow_PreModelWindowRowIgnored(t *testing.T) {
+	idx := tempIndex(t)
+	if _, err := idx.db.Exec(`INSERT INTO reported_context_window (account, model, context_window, reported_at)
+		VALUES ('acct', 'claude-opus-5-5', 600000, '2026-12-02T10:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := idx.ReportedContextWindow("acct", "claude-opus-5-5"); err != nil || n != 0 {
+		t.Fatalf("pre-#3350 row read as %d, %v; want 0 (ignored)", n, err)
+	}
+	if err := idx.SaveReportedContextWindow("acct", "claude-opus-5-5", 1_000_000, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := idx.ReportedContextWindow("acct", "claude-opus-5-5"); n != 1_000_000 {
+		t.Errorf("after a new save: %d, want 1000000", n)
+	}
+}

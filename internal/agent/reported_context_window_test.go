@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"foci/internal/account"
+	"foci/internal/compaction"
 	"foci/internal/delegator"
 	"foci/internal/modelinfo"
 	"foci/internal/session"
@@ -132,5 +133,65 @@ func TestReportedContextWindow_KeyedByRequestedAndReportedModel(t *testing.T) {
 	}
 	if n, _ := idx.ReportedContextWindow("acct-b", rcwModel); n != 0 {
 		t.Errorf("stored window for acct-b/%s = %d, want none", rcwModel, n)
+	}
+}
+
+// TestReducedContextWindow_SingleCutFromModelWindow (#3350): Claude Code
+// reports its own lowered auto-compact window (600K from a /autocompact
+// value on the work Mac, 400K from the 2.1.334 rollout) for opus-5-5. foci's
+// threshold is the single cut from the model's 1M window, not a cut of the
+// lowered one; the lowered window is neither held nor stored, so a restart
+// does not bring it back.
+func TestReducedContextWindow_SingleCutFromModelWindow(t *testing.T) {
+	t.Parallel()
+	const model = "claude-opus-5-5"
+	full := modelinfo.ContextWindow(model)
+	if full != 1_000_000 {
+		t.Fatalf("catalogue window for %s = %d, want 1000000 (test premise)", model, full)
+	}
+	for _, lowered := range []int{600_000, 400_000} {
+		idx := newTestSessionIndex(t)
+		const sk = "test-agent/a1"
+		if err := idx.SetSessionMetadata(sk, session.MetaKeyAccount, "acct-a"); err != nil {
+			t.Fatal(err)
+		}
+		wnd := delegator.ContextWindow{MaxTokens: lowered, Reduced: true, Model: "claude/" + model}
+		a := newWindowAgent(t, idx, wnd)
+		a.Model = model
+		a.ModelMetaFn = nil
+		a.Compactor = compaction.NewCompactor(nil, 0.8)
+		report(t, a, sk)
+
+		if got := a.SessionContextLimit(sk); got != full {
+			t.Errorf("reported %d (reduced): limit %d, want the model's %d", lowered, got, full)
+		}
+		want := int64(a.Compactor.EffectiveThreshold(full))
+		if got := a.CompactionLimitTokens(sk); got != want {
+			t.Errorf("reported %d (reduced): compaction at %d, want the single cut %d from %d (a cut of the reduced window is %d)",
+				lowered, got, want, full, a.Compactor.EffectiveThreshold(lowered))
+		}
+		for _, m := range []string{model, "claude/" + model} {
+			if n, _ := idx.ReportedContextWindow("acct-a", m); n != 0 {
+				t.Errorf("reported %d (reduced): stored %d for %s, want nothing stored", lowered, n, m)
+			}
+		}
+	}
+}
+
+// TestUnreducedContextWindow_BackendWindowKept (#3350): a window the backend
+// reports as the model's own keeps precedence over the catalogue: Claude Code
+// runs claude-sonnet-4-6 at 200K ("model-default") where the catalogue says
+// 1M, and cutting from 1M would put foci's threshold past the real window.
+func TestUnreducedContextWindow_BackendWindowKept(t *testing.T) {
+	t.Parallel()
+	idx := newTestSessionIndex(t)
+	const sk = "test-agent/a1"
+	if err := idx.SetSessionMetadata(sk, session.MetaKeyAccount, "acct-a"); err != nil {
+		t.Fatal(err)
+	}
+	a := newWindowAgent(t, idx, delegator.ContextWindow{MaxTokens: 200_000, Model: rcwReported})
+	report(t, a, sk)
+	if got := a.SessionContextLimit(sk); got != 200_000 {
+		t.Errorf("unreduced report: limit %d, want the reported 200000 (catalogue %d)", got, rcwCatalogue)
 	}
 }

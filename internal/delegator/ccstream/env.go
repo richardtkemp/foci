@@ -68,6 +68,30 @@ const ccMaxRetries = "15"
 // slow turn, not an error. A per-agent backend_config.env can set it to "".
 const ccRetryWatchdog = "1"
 
+// autoCompactWindowEnv is Claude Code's environment override of its
+// auto-compact window (the window it compacts against, ~33K under it).
+const autoCompactWindowEnv = "CLAUDE_CODE_AUTO_COMPACT_WINDOW"
+
+// autoCompactWindowCeiling is the auto-compact window foci gives every CC
+// process: above any model's window, so CC clamps it to the model's own
+// window and compacts only near the real limit, never before foci's own
+// threshold (Dick 2026-12-03, #3350: foci overrides CC's lower window).
+//
+// Why the environment, not settings.json: measured on CC 2.1.325 with
+// get_context_usage (throwaway config dir, #3350), the variable beats every
+// settings source: a project .claude/settings.json modelSettings
+// autoCompactWindow of 600000 and a --settings value both lose to it
+// (autocompactSource "env"). A value written into the account's settings.json
+// loses to a project or local settings file and to this variable, and would
+// have to name every model a session may switch to. CC clamps the value to
+// the model's window (10M gives 1M on opus-5-5 and 200K on sonnet-4-5, and
+// a set_model to opus-5-5 mid-session gets 1M) and prints no warning.
+//
+// A per-agent backend_config.env that sets the variable keeps its value
+// (applied after this default); CC's reported window is then treated as
+// reduced (GetContextWindow).
+const autoCompactWindowCeiling = "10000000"
+
 // buildEnv assembles the environment for the `claude` subprocess: the
 // OPERATOR population (procx.Env — the daemon's env overlaid with the
 // operator's captured shell env, never the daemon's mutated global), then
@@ -105,6 +129,11 @@ func buildEnv(extra, hookRules map[string]string) []string {
 	// foci: text before a tool call may not reach the user, and spawned and
 	// background sessions have no user (Dick 2026-11-07, #2908). Undocumented.
 	env = append(env, "CLAUDE_CODE_SILENT_TURN_REMINDER=0")
+
+	// CC must not auto-compact a session before foci's own threshold
+	// (#3350): give it a window above every model's, which it clamps to the
+	// model's own.
+	env = append(env, autoCompactWindowEnv+"="+autoCompactWindowCeiling)
 
 	// The Bash tool must run bash: foci's foci_* shell functions reach it
 	// through BASH_ENV, which only bash reads. CC runs the Bash tool in the
@@ -177,4 +206,17 @@ func envHas(env []string, key string) bool {
 		}
 	}
 	return false
+}
+
+// envLast returns the value execve's last KEY= entry in env gives key (later
+// entries win, as buildEnv relies on), and whether any entry sets it.
+func envLast(env []string, key string) (string, bool) {
+	prefix := key + "="
+	val, ok := "", false
+	for _, kv := range env {
+		if v, found := strings.CutPrefix(kv, prefix); found {
+			val, ok = v, true
+		}
+	}
+	return val, ok
 }

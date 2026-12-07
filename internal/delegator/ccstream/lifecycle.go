@@ -192,6 +192,10 @@ func (b *Backend) Start(ctx context.Context, opts delegator.StartOptions) error 
 	cmd.Dir = opts.WorkDir
 	cmd.Env = buildEnv(b.withAccountEnv(opts.Env), hookEnv)
 	b.autoApproveEnv = autoapprove.EnvironmentFromList(cmd.Env)
+	acw, _ := envLast(cmd.Env, autoCompactWindowEnv)
+	b.mu.Lock()
+	b.autoCompactCeiling = acw == autoCompactWindowCeiling
+	b.mu.Unlock()
 
 	// Get pipes.
 	stdinPipe, err := cmd.StdinPipe()

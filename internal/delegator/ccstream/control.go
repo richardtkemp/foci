@@ -302,8 +302,12 @@ func (b *Backend) GetContextWindow(ctx context.Context) (*delegator.ContextWindo
 		for i, c := range payload.Categories {
 			cats[i] = delegator.ContextCategory{Name: c.Name, Tokens: c.Tokens}
 		}
+		b.mu.Lock()
+		ceiling := b.autoCompactCeiling
+		b.mu.Unlock()
 		return &delegator.ContextWindow{
 			MaxTokens:   payload.MaxTokens,
+			Reduced:     windowReduced(payload.AutocompactSource, ceiling),
 			Model:       prefixedModel(payload.Model), // same spelling as TurnResult.Model (#1645)
 			TotalTokens: payload.TotalTokens,
 			Categories:  cats,
@@ -314,5 +318,23 @@ func (b *Backend) GetContextWindow(ctx context.Context) (*delegator.ContextWindo
 		delete(b.pendingControls, reqID)
 		b.pendingControlMu.Unlock()
 		return nil, ctx.Err()
+	}
+}
+
+// windowReduced reports whether a get_context_usage maxTokens from source
+// may be lower than the model's own window (#3350). ceiling: the process runs
+// with foci's CLAUDE_CODE_AUTO_COMPACT_WINDOW, which CC clamps to the model's
+// window, so "env" is then the model's window. An empty source (a CC that
+// does not send the field) keeps the pre-#3350 reading: the model's window.
+// Any other source, known or new, is treated as reduced: foci then uses its
+// own definition of the window.
+func windowReduced(source string, ceiling bool) bool {
+	switch source {
+	case "", "model-default", "auto":
+		return false
+	case "env":
+		return !ceiling
+	default:
+		return true
 	}
 }

@@ -226,12 +226,19 @@ type controlResponseInbound struct {
 // control request. We parse the fields foci cares about — CC also
 // returns gridRows and other TUI data that we ignore.
 type contextUsagePayload struct {
-	TotalTokens          int                       `json:"totalTokens"`
-	MaxTokens            int                       `json:"maxTokens"`
-	Percentage           int                       `json:"percentage"`
-	AutoCompactThreshold int                       `json:"autoCompactThreshold"`
-	Model                string                    `json:"model"`
-	Categories           []contextUsageCategoryRaw `json:"categories"`
+	TotalTokens          int `json:"totalTokens"`
+	MaxTokens            int `json:"maxTokens"`
+	Percentage           int `json:"percentage"`
+	AutoCompactThreshold int `json:"autoCompactThreshold"`
+	// AutocompactSource names where maxTokens came from (#3350, CC 2.1.325
+	// and 2.1.335): "model-default" or "auto" is the model's own window;
+	// "settings" (a /autocompact or settings-file modelSettings value),
+	// "experiment" (the 2.1.334 near-400K rollout) and "env"
+	// (CLAUDE_CODE_AUTO_COMPACT_WINDOW) can be lower. rawMaxTokens follows
+	// maxTokens, so no field carries the model's window once lowered.
+	AutocompactSource string                    `json:"autocompactSource"`
+	Model             string                    `json:"model"`
+	Categories        []contextUsageCategoryRaw `json:"categories"`
 }
 
 type contextUsageCategoryRaw struct {
