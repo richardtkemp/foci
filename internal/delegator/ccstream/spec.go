@@ -117,7 +117,7 @@ var spec = delegator.Spec{
 	ConfigKeys: []string{"allowed_tools", "binary", "skip_permissions", "env"},
 	StartFields: []string{
 		"WorkDir", "SystemPrompt", "Model", "AgentID", "Label", "ResumeSessionID", "SessionKey",
-		"SkipPermissions", "BatchAccess", "DepthLeaf", "PromptSuggestions", "Env", "AutoApproveRules", "SubagentMaxAge", "Effort",
+		"SkipPermissions", "BatchAccess", "DepthLeaf", "NoTools", "PromptSuggestions", "Env", "AutoApproveRules", "SubagentMaxAge", "Effort",
 	},
 
 	TranscriptChecker: InputInTranscript,

@@ -51,6 +51,7 @@ var usageHoldRunToCompletion = map[string]bool{
 	delegator.BatchPurposeNudgeExtraction: true,
 	delegator.BatchPurposeSummary:         true,
 	delegator.BatchPurposePromptDiff:      true,
+	delegator.BatchPurposeJITJudge:        true, // one short answer (#3402)
 }
 
 // usageHoldStopOnly are the triggers a hold start stops without a resume.

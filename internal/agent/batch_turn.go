@@ -28,12 +28,30 @@ import (
 //   - after the turn, a NopSink stays registered, so nothing the backend emits
 //     before RunBatch closes it can reach a chat either.
 func (a *Agent) RunBatchTurn(ctx context.Context, sessionKey, prompt, purpose string) (string, error) {
+	buf, err := a.runBufferedTurn(ctx, sessionKey, prompt, purpose, nil)
+	if err != nil {
+		return "", err
+	}
+	return buf.FinalText(), nil
+}
+
+// runBufferedTurn is RunBatchTurn's turn, returning the BufferSink (final
+// text, usage, cost, model). watch, when set, gets every event too (the JIT
+// judge fork stops itself at a tool call, #3402).
+func (a *Agent) runBufferedTurn(ctx context.Context, sessionKey, prompt, purpose string, watch turnevent.Sink) (*turnevent.BufferSink, error) {
 	buf := turnevent.NewBufferSink()
 	// A caller's tee (a direct spawn's app view, #2683) gets every event too.
-	var sink turnevent.Sink = buf
+	sinks := []turnevent.Sink{buf}
 	if tee := turnevent.TeeFromContext(ctx); tee != nil {
-		sink = turnevent.NewFanout(buf, tee)
+		sinks = append(sinks, tee)
 		ctx = turnevent.WithoutTee(ctx)
+	}
+	if watch != nil {
+		sinks = append(sinks, watch)
+	}
+	var sink turnevent.Sink = buf
+	if len(sinks) > 1 {
+		sink = turnevent.NewFanout(sinks...)
 	}
 	ctx = WithTrigger(withBatchPurpose(ctx, purpose), purpose)
 	ctx = turnevent.WithSink(ctx, sink)
@@ -51,10 +69,10 @@ func (a *Agent) RunBatchTurn(ctx context.Context, sessionKey, prompt, purpose st
 	defer func() { router.Register(turnevent.NopSink{}) }() // stays registered: its release is not wanted
 
 	if err := a.HandleMessage(ctx, sessionKey, []string{prompt}, nil); err != nil {
-		return "", err
+		return buf, err
 	}
 	if err := buf.Err(); err != nil {
-		return "", err
+		return buf, err
 	}
-	return buf.FinalText(), nil
+	return buf, nil
 }

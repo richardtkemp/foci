@@ -358,6 +358,9 @@ var (
 		"jit_memory.judge_provider", "agent.jit_memory.judge_provider",
 		"jit_memory.judge_allow_fallbacks", "agent.jit_memory.judge_allow_fallbacks",
 		"jit_memory.recent_dated_days", "agent.jit_memory.recent_dated_days", // #3335
+		"jit_memory.judge_mode", "agent.jit_memory.judge_mode", // #3402
+		"jit_memory.cheap_judge_first", "agent.jit_memory.cheap_judge_first", // #3402
+		"jit_memory.fork_scope", "agent.jit_memory.fork_scope", // #3402
 	}
 
 	liveApplyWarningAddrs = []string{
@@ -522,6 +525,14 @@ func registerLiveAppliers(la *liveApply, agents *agentRegistry) {
 			appCfg = p.App
 		}
 		app.ConfigurePinSummary(appCfg, fresh.Endpoints)
+		// [jit_memory] cheap_judge_first = auto reads whether the file sets
+		// pin_summary_model (ResolvedJITMemory.SummaryModelSet, #3402), so
+		// the agents' snapshots are re-resolved too.
+		for _, freshAcfg := range fresh.Agents {
+			if inst, _ := agents.Get(freshAcfg.ID); inst != nil {
+				inst.resolved.Store(config.Resolve(fresh, freshAcfg))
+			}
+		}
 		return nil
 	})
 

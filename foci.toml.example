@@ -805,6 +805,13 @@ bind = "127.0.0.1"
 # wiki, its dated memory files (YYYY-MM-DD*.md) of the last N days and
 # conversation history; memory_search still searches every source.
 # recent_dated_days = 2                  # today and yesterday
+# Who judges the hits (#3402). fork: an ephemeral fork of the session judges
+# its own candidates (it sees the conversation, runs no tool, and is stopped
+# and deleted once it answers); external: judge_model. Unset: fork on a
+# backend that can fork a session with its tools blocked (Claude Code).
+# judge_mode = "fork"                    # fork | external
+# cheap_judge_first = "auto"             # true | false | auto: in fork mode, judge_model first, the fork only on its picks; auto = on iff judge_model or platforms.app.pin_summary_model is set
+# fork_scope = "all"                     # all | new_turn: new_turn forks only for an agent-message result found while no turn runs
 
 # ─── Resources ────────────────────────────────────────────────────────
 # [resources]

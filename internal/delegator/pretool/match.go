@@ -49,7 +49,7 @@ func Match(rules []Rule, c Call) Result {
 	defer m.close()
 	for i := range rules {
 		r := &rules[i]
-		if r.Tool != c.Tool || r.Action != ActionDeny {
+		if (r.Tool != c.Tool && r.Tool != AnyTool) || r.Action != ActionDeny {
 			continue
 		}
 		if m.matches(r) {

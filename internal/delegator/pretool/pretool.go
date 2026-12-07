@@ -323,6 +323,22 @@ func overlay(base, over Rule) Rule {
 	return base
 }
 
+// AnyTool is the Tool of a built-in rule that matches every tool (#3402:
+// a JIT judge fork runs none). No config layer can use it: ValidateLayer
+// holds a configured tool to an exact name. A rule set holding it needs the
+// PreToolUse matcher "*".
+const AnyTool = "*"
+
+// HasAnyTool reports whether rules hold an AnyTool rule.
+func HasAnyTool(rules []Rule) bool {
+	for _, r := range rules {
+		if r.Tool == AnyTool {
+			return true
+		}
+	}
+	return false
+}
+
 // ToolNames returns the distinct tool names the rules match, sorted — the
 // set the PreToolUse hook matcher must cover.
 func ToolNames(rules []Rule) []string {

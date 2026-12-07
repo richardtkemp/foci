@@ -28,6 +28,12 @@ type depthLaunch struct {
 // per-agent backend env; agentRules the agent's own pretool rules.
 func launchDepth(t *testing.T, leaf bool, agentEnv map[string]string, agentRules []pretool.Rule) depthLaunch {
 	t.Helper()
+	return launchWith(t, func(o *delegator.StartOptions) { o.DepthLeaf = leaf }, agentEnv, agentRules)
+}
+
+// launchWith is launchDepth with the StartOptions set by set.
+func launchWith(t *testing.T, set func(*delegator.StartOptions), agentEnv map[string]string, agentRules []pretool.Rule) depthLaunch {
+	t.Helper()
 	log.SetWarnHook(func(log.Level, string, string) {})
 	dir := t.TempDir()
 	hook := filepath.Join(dir, "foci-cc-hook")
@@ -52,9 +58,9 @@ func launchDepth(t *testing.T, leaf bool, agentEnv map[string]string, agentRules
 	}
 	be := b.(*Backend)
 	be.SetHostHooks(delegator.HostHooks{PreToolRules: func() []pretool.Rule { return agentRules }})
-	if err := be.Start(context.Background(), delegator.StartOptions{
-		WorkDir: dir, AgentID: "depthtest", SessionKey: "depthtest/leaf", Env: agentEnv, DepthLeaf: leaf,
-	}); err != nil {
+	opts := delegator.StartOptions{WorkDir: dir, AgentID: "depthtest", SessionKey: "depthtest/leaf", Env: agentEnv}
+	set(&opts)
+	if err := be.Start(context.Background(), opts); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
 	t.Cleanup(func() {

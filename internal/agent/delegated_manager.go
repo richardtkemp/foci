@@ -208,6 +208,10 @@ type DelegatedManager struct {
 	ephemeralMu  sync.Mutex
 	ephemeralIDs map[string]string
 
+	// noToolsSessions are the live JIT judge forks (#3402): each launches
+	// with StartOptions.NoTools. Guarded by mu.
+	noToolsSessions map[string]bool
+
 	// SpawnerPermissionMode returns the permission mode a session was
 	// switched to (Agent.SessionPermissionMode; "" = the agent's default), so
 	// a spawn starts in its spawner's mode (inheritSpawnerMode, #2684). Nil =
@@ -742,6 +746,7 @@ func (m *DelegatedManager) getOrCreate(ctx context.Context, sessionKey string, u
 		return nil, fmt.Errorf("%w: %s", ErrEphemeralSessionLost, sessionKey)
 	}
 	opts.DepthLeaf = m.DepthLeaf != nil && m.DepthLeaf(sessionKey)
+	opts.NoTools = m.isNoToolsSession(sessionKey)
 	_, isBatch := m.batchSpecFor(sessionKey)
 	// A depth leaf's composer has no suggestion chip, so it would pay for nothing.
 	opts.PromptSuggestions = !opts.DepthLeaf && wantsPromptSuggestions(sessionKey, isBatch)

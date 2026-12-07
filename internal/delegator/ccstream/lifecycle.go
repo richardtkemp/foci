@@ -41,6 +41,7 @@ func (b *Backend) Start(ctx context.Context, opts delegator.StartOptions) error 
 	b.autoApproveRules = parseAutoApproveRules(opts.AutoApproveRules)
 	b.agents.MaxAge = opts.SubagentMaxAge
 	b.depthLeaf = opts.DepthLeaf
+	b.noTools = opts.NoTools
 	b.promptSuggestions = opts.PromptSuggestions
 
 	// Build command args.
@@ -156,6 +157,11 @@ func (b *Backend) Start(ctx context.Context, opts delegator.StartOptions) error 
 		hookEnv = env
 	} else {
 		hookSettings = ""
+		if b.noTools {
+			// The deny-every-tool rule travels in the hooks: without them
+			// the session could run tools (#3402).
+			return fmt.Errorf("ccstream: a no-tools session needs foci's PreToolUse hook, which could not be installed")
+		}
 	}
 	if opts.BatchAccess == delegator.BatchAccessReadOnly {
 		// A read-only batch's Bash calls must all reach foci (#2702): its

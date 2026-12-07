@@ -829,6 +829,10 @@ const (
 	BatchPurposeSpawnRaw        = "spawn_raw"
 	BatchPurposeSpawnCharacter  = "spawn_character"
 	BatchPurposeSpawnExplore    = "spawn_explore"
+	// BatchPurposeJITJudge labels a JIT memory judge fork's turn (#3402). It
+	// is not a RunBatch purpose: the turn runs on a fork of the chat session
+	// (Agent.runJITJudgeFork), sent verbatim like a batch's.
+	BatchPurposeJITJudge = "jit_judge"
 )
 
 // SkipPermissions reports whether the backend config disables the permission
@@ -875,6 +879,14 @@ type StartOptions struct {
 	// background work in it except foci_spawn (DepthLeafRefusal). Resolved
 	// by the DelegatedManager at each Start; false for every other session.
 	DepthLeaf bool
+	// NoTools marks a session that must run no tool at all (#3402: a JIT
+	// memory judge fork). The backend keeps the tool list it would launch
+	// with (the tool definitions head the prompt-cache prefix, so a fork
+	// with a changed list misses its parent's cache) and refuses every call
+	// before it runs. Resolved by the DelegatedManager at each Start; false
+	// for every other session. A backend lists "NoTools" in its
+	// Spec.StartFields only when it enforces it.
+	NoTools bool
 	// PromptSuggestions asks the backend to predict the user's next prompt
 	// after each turn and report it through SessionEvents.OnPromptSuggestion
 	// (#2916). Each prediction costs a model call, so the manager sets this

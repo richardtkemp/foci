@@ -432,6 +432,7 @@ Generated from each backend's `Spec.ConfigKeys` / `Spec.StartFields` (`internal/
 | `SkipPermissions` | ✓ | ✗ | ✓ |
 | `BatchAccess` | ✓ | ✓ | ✓ |
 | `DepthLeaf` | ✓ | ✗ | ✓ |
+| `NoTools` | ✓ | ✗ | ✗ |
 | `PromptSuggestions` | ✓ | ✗ | ✗ |
 | `ExecRegistry` | manager | manager | manager |
 | `Env` | ✓ | ✓ | ✓ |

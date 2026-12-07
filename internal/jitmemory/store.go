@@ -42,7 +42,11 @@ var storeSchema = []string{
 		calls TEXT NOT NULL DEFAULT '[]',
 		cost_usd REAL NOT NULL DEFAULT 0,
 		search_ms INTEGER NOT NULL DEFAULT 0,
-		total_ms INTEGER NOT NULL DEFAULT 0
+		total_ms INTEGER NOT NULL DEFAULT 0,
+		judge_mode TEXT NOT NULL DEFAULT '',
+		fork_answer TEXT NOT NULL DEFAULT '',
+		fork_cost_usd REAL NOT NULL DEFAULT 0,
+		fork_ms INTEGER NOT NULL DEFAULT 0
 	)`,
 	`CREATE INDEX IF NOT EXISTS runs_session ON runs(session_key, ts)`,
 	`CREATE TABLE IF NOT EXISTS seen (
@@ -57,13 +61,57 @@ var storeSchema = []string{
 	)`,
 }
 
+// storeAddedColumns are the runs columns added after the table first
+// shipped, with their definitions: an existing database gains them at open
+// (CREATE TABLE IF NOT EXISTS leaves an old table as it is).
+var storeAddedColumns = []struct{ name, def string }{
+	// #3402: who judged, and the fork judge's answer, cost and latency.
+	{"judge_mode", "TEXT NOT NULL DEFAULT ''"},
+	{"fork_answer", "TEXT NOT NULL DEFAULT ''"},
+	{"fork_cost_usd", "REAL NOT NULL DEFAULT 0"},
+	{"fork_ms", "INTEGER NOT NULL DEFAULT 0"},
+}
+
 // OpenStore opens (creating) the database at path.
 func OpenStore(path string) (*Store, error) {
 	db, err := sqlite.OpenInit(path, storeSchema...)
 	if err != nil {
 		return nil, fmt.Errorf("open jit memory store %s: %w", path, err)
 	}
+	if err := addMissingColumns(db); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("open jit memory store %s: %w", path, err)
+	}
 	return &Store{db: db}, nil
+}
+
+// addMissingColumns adds each storeAddedColumns column runs lacks.
+func addMissingColumns(db *sql.DB) error {
+	rows, err := db.Query(`SELECT name FROM pragma_table_info('runs')`)
+	if err != nil {
+		return err
+	}
+	have := map[string]bool{}
+	for rows.Next() {
+		var n string
+		if err := rows.Scan(&n); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		have[n] = true
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	for _, c := range storeAddedColumns {
+		if have[c.name] {
+			continue
+		}
+		if _, err := db.Exec(`ALTER TABLE runs ADD COLUMN ` + c.name + ` ` + c.def); err != nil { //nolint:gosec // constant names and definitions
+			return fmt.Errorf("add runs.%s: %w", c.name, err)
+		}
+	}
+	return nil
 }
 
 // Close closes the database.
@@ -71,13 +119,17 @@ func (s *Store) Close() error { return s.db.Close() }
 
 // Call is one model call of a run.
 type Call struct {
-	Kind         string  `json:"kind"` // query | judge
-	Model        string  `json:"model,omitempty"`
-	InputTokens  int     `json:"in,omitempty"`
-	OutputTokens int     `json:"out,omitempty"`
-	MS           int64   `json:"ms"`
-	CostUSD      float64 `json:"cost_usd,omitempty"`
-	Error        string  `json:"error,omitempty"`
+	Kind         string `json:"kind"` // query | judge | fork_judge
+	Model        string `json:"model,omitempty"`
+	InputTokens  int    `json:"in,omitempty"`
+	OutputTokens int    `json:"out,omitempty"`
+	// A fork judge's cache tokens (#3402): a read near the parent's cached
+	// prefix is a hit; a large write is a miss.
+	CacheReadTokens  int     `json:"cache_read,omitempty"`
+	CacheWriteTokens int     `json:"cache_write,omitempty"`
+	MS               int64   `json:"ms"`
+	CostUSD          float64 `json:"cost_usd,omitempty"`
+	Error            string  `json:"error,omitempty"`
 }
 
 // RunRecord is one run as logged.
@@ -100,10 +152,17 @@ type RunRecord struct {
 	CostUSD         float64
 	SearchMS        int64
 	TotalMS         int64
+	// #3402: who decided the injection (JudgeMode*), the fork judge's
+	// answer (or why no fork ran), and its cost and latency.
+	JudgeMode   string
+	ForkAnswer  string
+	ForkCostUSD float64
+	ForkMS      int64
 }
 
 func (r *RunRecord) addCall(kind string, rep CallReport, err error) {
 	c := Call{Kind: kind, Model: rep.Model, InputTokens: rep.InputTokens, OutputTokens: rep.OutputTokens,
+		CacheReadTokens: rep.CacheReadTokens, CacheWriteTokens: rep.CacheWriteTokens,
 		MS: rep.Duration.Milliseconds(), CostUSD: rep.CostUSD}
 	if err != nil {
 		c.Error = err.Error()
@@ -124,11 +183,12 @@ func (s *Store) LogRun(r *RunRecord) (int64, error) {
 		c = []byte("[]")
 	}
 	res, err := s.db.Exec(`INSERT INTO runs (ts, agent_id, session_key, role, text_chars, text_head, context_messages,
-		strategy, queries, hits, judge_answer, injection, injected_chars, skipped, error, calls, cost_usd, search_ms, total_ms)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		strategy, queries, hits, judge_answer, injection, injected_chars, skipped, error, calls, cost_usd, search_ms, total_ms,
+		judge_mode, fork_answer, fork_cost_usd, fork_ms)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.Time.UTC().Format(time.RFC3339Nano), r.AgentID, r.SessionKey, r.Role, r.TextChars, r.TextHead, r.ContextMessages,
 		r.Strategy, string(q), string(h), r.JudgeAnswer, r.Injection, len([]rune(r.Injection)), r.Skipped, r.Error,
-		string(c), r.CostUSD, r.SearchMS, r.TotalMS)
+		string(c), r.CostUSD, r.SearchMS, r.TotalMS, r.JudgeMode, r.ForkAnswer, r.ForkCostUSD, r.ForkMS)
 	if err != nil {
 		return 0, err
 	}

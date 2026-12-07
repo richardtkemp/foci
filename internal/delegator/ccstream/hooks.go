@@ -118,6 +118,9 @@ const agentToolMatcher = "Agent"
 // (verified live, CC 2.1.280: "Agent|Bash" fired for Bash), and
 // pretool.ValidateLayer holds tool names to that alphabet.
 func preToolMatcher(rules []pretool.Rule) string {
+	if pretool.HasAnyTool(rules) {
+		return "*" // a rule matches every tool (#3402)
+	}
 	names := []string{agentToolMatcher}
 	for _, t := range pretool.ToolNames(rules) {
 		if t != agentToolMatcher {
@@ -324,6 +327,10 @@ func (b *Backend) prepareHooks() (string, map[string]string, bool) {
 	if b.depthLeaf {
 		// First, so the size limit below never drops them (#2625).
 		rules = append(depthLeafRules(), rules...)
+	}
+	if b.noTools {
+		// First of all, for the same reason (#3402).
+		rules = append(noToolsRules(), rules...)
 	}
 	var stopRules []stoprule.Rule
 	if b.stopRules != nil {

@@ -61,7 +61,7 @@ func (o BranchOptions) BackendEphemeral() bool {
 		return false
 	}
 	switch o.BranchType {
-	case "reflection", "keepalive", "background", "consolidation", "spawn", "branch", "compaction-memory", "nudge-extraction":
+	case "reflection", "keepalive", "background", "consolidation", "spawn", "branch", "compaction-memory", "nudge-extraction", "jit-judge":
 		return true
 	default:
 		return false

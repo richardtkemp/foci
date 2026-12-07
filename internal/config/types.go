@@ -1523,7 +1523,12 @@ type JITMemoryConfig struct {
 	JudgeAllowFallbacks  *bool   `toml:"judge_allow_fallbacks" default:"true" hot:"turn" desc:"Let OpenRouter send the judge call to other providers when judge_provider's fail (default true; false pins the call to them)"`
 	// #3335: an agent with a wiki source offers JIT the wiki, the dated
 	// memory files of this many days, and conversation history.
-	RecentDatedDays *int `toml:"recent_dated_days" default:"2" hot:"turn" min:"1" desc:"For an agent with a wiki memory source (kind = \"wiki\"): how many days of dated memory files (YYYY-MM-DD*.md, today counted) JIT memory searches besides the wiki and conversation history; its older dated files and other memory files are left out of JIT (memory_search still searches them). Default 2: today and yesterday"`
+	// #3402: who judges the candidates. fork = an ephemeral fork of the
+	// session itself (it sees the conversation), external = the fast model.
+	JudgeMode       *string `toml:"judge_mode"        hot:"turn" choices:"fork,external" desc:"Who judges which hits are useful: fork (an ephemeral fork of the session judges its own candidates; it sees the whole conversation, runs no tool and is stopped and deleted as soon as it answers) or external (judge_model, which sees only the message). Unset: fork on a backend that can fork a session and block its tools (Claude Code), external otherwise"`
+	CheapJudgeFirst *string `toml:"cheap_judge_first" default:"auto" hot:"turn" choices:"true,false,auto" desc:"In fork mode, run the external judge (judge_model) first and give the fork only the notes it picks; its none means no fork at all. auto: true if and only if judge_model or platforms.app.pin_summary_model is set in the config (default auto)"`
+	ForkScope       *string `toml:"fork_scope"        default:"all" hot:"turn" choices:"all,new_turn" desc:"In fork mode, which results the fork judges: all, or new_turn (only an agent-message result found while no turn runs, which would start a turn of its own; the others, which fold into a running turn, are judged by the external judge alone) (default all)"`
+	RecentDatedDays *int    `toml:"recent_dated_days" default:"2" hot:"turn" min:"1" desc:"For an agent with a wiki memory source (kind = \"wiki\"): how many days of dated memory files (YYYY-MM-DD*.md, today counted) JIT memory searches besides the wiki and conversation history; its older dated files and other memory files are left out of JIT (memory_search still searches them). Default 2: today and yesterday"`
 }
 
 type ToolsConfig struct {
@@ -1841,6 +1846,18 @@ type Config struct {
 	DefinedKeys        map[string]bool           `toml:"-"` // keys explicitly set in TOML file (populated by Load)
 	SourcePath         string                    `toml:"-"` // absolute-ish path the config was loaded from (populated by Load; used by config editing)
 	UndefinedKeys      []string                  `toml:"-"` // unrecognised TOML keys (populated by Load, logged by caller)
+}
+
+// FastSummaryModelSetKey is the DefinedKeys path of the global
+// [platforms.app] pin_summary_model, the fast-summary model.
+const FastSummaryModelSetKey = "platforms.app.pin_summary_model"
+
+// FastSummaryModelSet reports whether the config file sets the fast-summary
+// model (the global [platforms.app] pin_summary_model) itself, rather than
+// leaving it to the code default (#3402: [jit_memory] cheap_judge_first =
+// auto keys on an explicit value, not on what resolves).
+func (c *Config) FastSummaryModelSet() bool {
+	return c != nil && c.DefinedKeys[FastSummaryModelSetKey]
 }
 
 // DefaultPlatformFor resolves the preferred platform for an agent: the

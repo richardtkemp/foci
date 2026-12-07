@@ -303,6 +303,10 @@ type Backend struct {
 	// depthLeaf is StartOptions.DepthLeaf of the last Start (#2625): the
 	// session is a depth leaf, so prepareHooks adds depthLeafRules.
 	depthLeaf bool
+	// noTools is StartOptions.NoTools of the last Start (#3402): a JIT judge
+	// fork, so prepareHooks adds noToolsRules and Start refuses to launch
+	// without them.
+	noTools bool
 
 	// Agent tracking (shared tracker implementation: AgentTracker).
 	agents delegator.SubagentTracker

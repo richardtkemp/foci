@@ -28,6 +28,7 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -66,8 +67,70 @@ func (a *Agent) jitSettings() (jitmemory.Settings, bool) {
 		SectionMaxChars: r.SectionMaxChars, QueryStrategy: r.QueryStrategy, QueryModel: r.QueryModel, JudgeModel: r.JudgeModel,
 		JudgeReasoningEffort: r.JudgeReasoningEffort, JudgeMaxTokens: r.JudgeMaxTokens, JudgeProvider: r.JudgeProvider,
 		JudgeNoFallbacks: !r.JudgeAllowFallbacks, RecentDatedDays: r.RecentDatedDays,
+		CheapJudgeFirst: jitCheapJudgeFirst(r),
 	}
 	return s, s.Enabled
+}
+
+// jitCheapJudgeFirst resolves [jit_memory] cheap_judge_first (#3402, Dick
+// 2026-12-07 23:01: "cheap judge first should have settings
+// true/false/auto"). auto is true if and only if judge_model or the
+// fast-summary model (platforms.app.pin_summary_model) is set in the config
+// (Dick 22:56: "default enabled IFF the judge model (or cheap summary model
+// fallback) is set in config"): an explicit value, not what resolves.
+func jitCheapJudgeFirst(r config.ResolvedJITMemory) bool {
+	switch r.CheapJudgeFirst {
+	case config.JITCheapFirstTrue:
+		return true
+	case config.JITCheapFirstFalse:
+		return false
+	}
+	return strings.TrimSpace(r.JudgeModel) != "" || r.SummaryModelSet
+}
+
+// jitJudgeMode resolves [jit_memory] judge_mode (#3402): set, it is used as
+// written; unset, fork where the agent's sessions can be forked with their
+// tools blocked (JITForkCapable), external otherwise.
+func (a *Agent) jitJudgeMode() string {
+	mode := ""
+	if a.LiveConfigFn != nil {
+		mode = a.LiveConfigFn().JITMemory.JudgeMode
+	}
+	if mode != "" {
+		return mode
+	}
+	if a.JITForkCapable() {
+		return config.JITJudgeFork
+	}
+	return config.JITJudgeExternal
+}
+
+// jitForkJudge returns the fork judge of a run on session sk for a message
+// of role, or nil when the run is judged externally (judge_mode). Under
+// [jit_memory] fork_scope new_turn the fork judges only a result that would
+// start a turn of its own: an agent message's, found while no turn runs on
+// sk (checked when the judge step starts). Any other result folds into a
+// running turn and is left to the external judge (ErrForkUnavailable).
+// Dick 2026-12-07 Q39: "configurable, default fork for all".
+func (a *Agent) jitForkJudge(sk string, role jitmemory.Role) jitmemory.ForkJudgeFunc {
+	if a.jitJudgeMode() != config.JITJudgeFork {
+		return nil
+	}
+	scope := config.JITForkScopeAll
+	if a.LiveConfigFn != nil {
+		scope = a.LiveConfigFn().JITMemory.ForkScope
+	}
+	return func(ctx context.Context, prompt string) (string, jitmemory.CallReport, error) {
+		if scope == config.JITForkScopeNewTurn {
+			if role != jitmemory.RoleAgent {
+				return "", jitmemory.CallReport{}, fmt.Errorf("%w: fork_scope new_turn, and a user-message result folds into its turn", jitmemory.ErrForkUnavailable)
+			}
+			if a.IsTurnInFlight(sk) {
+				return "", jitmemory.CallReport{}, fmt.Errorf("%w: fork_scope new_turn, and a turn is running on the session", jitmemory.ErrForkUnavailable)
+			}
+		}
+		return a.runJITJudgeFork(ctx, sk, prompt)
+	}
 }
 
 // jitChatSession reports whether sk is a chat's own session (not a spawn,
@@ -105,7 +168,8 @@ func (a *Agent) startUserJIT(ts *TurnState) *jitPending {
 	go func() {
 		ctx, cancel := jitRunCtx(s)
 		defer cancel()
-		out := a.JIT.Run(ctx, jitmemory.Request{SessionKey: ts.SessionKey, Role: jitmemory.RoleUser, Text: text, Settings: s})
+		out := a.JIT.Run(ctx, jitmemory.Request{SessionKey: ts.SessionKey, Role: jitmemory.RoleUser, Text: text, Settings: s,
+			ForkJudge: a.jitForkJudge(ts.SessionKey, jitmemory.RoleUser)})
 		p.mu.Lock()
 		p.out, p.ready = out, true
 		late := p.late
@@ -218,7 +282,8 @@ func (a *Agent) jitOnSteeredUserMessage(sk, text string) {
 	go func() {
 		ctx, cancel := jitRunCtx(s)
 		defer cancel()
-		out := a.JIT.Run(ctx, jitmemory.Request{SessionKey: sk, Role: jitmemory.RoleUser, Text: text, Settings: s})
+		out := a.JIT.Run(ctx, jitmemory.Request{SessionKey: sk, Role: jitmemory.RoleUser, Text: text, Settings: s,
+			ForkJudge: a.jitForkJudge(sk, jitmemory.RoleUser)})
 		a.deliverLateJIT(sk, out)
 	}()
 }
@@ -237,7 +302,8 @@ func (a *Agent) jitOnAgentMessage(sk, text string, delivers bool, trigger string
 	go func() {
 		ctx, cancel := jitRunCtx(s)
 		defer cancel()
-		out := a.JIT.Run(ctx, jitmemory.Request{SessionKey: sk, Role: jitmemory.RoleAgent, Text: text, Settings: s})
+		out := a.JIT.Run(ctx, jitmemory.Request{SessionKey: sk, Role: jitmemory.RoleAgent, Text: text, Settings: s,
+			ForkJudge: a.jitForkJudge(sk, jitmemory.RoleAgent)})
 		if out.Injection == "" {
 			return
 		}

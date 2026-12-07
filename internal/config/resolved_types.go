@@ -554,7 +554,30 @@ type ResolvedJITMemory struct {
 	// RecentDatedDays: with a wiki source, the days of dated files JIT
 	// searches (#3335).
 	RecentDatedDays int
+	// The fork judge (#3402). JudgeMode "" = by the backend (fork where the
+	// session can be forked with its tools blocked, else external);
+	// CheapJudgeFirst is "true", "false" or "auto"; ForkScope "all" or
+	// "new_turn".
+	JudgeMode       string
+	CheapJudgeFirst string
+	ForkScope       string
+	// SummaryModelSet: the config file sets platforms.app.pin_summary_model
+	// (Config.FastSummaryModelSet), for CheapJudgeFirst auto.
+	SummaryModelSet bool
 }
+
+// JIT judge modes, cheap-first settings and fork scopes (#3402).
+const (
+	JITJudgeFork     = "fork"
+	JITJudgeExternal = "external"
+
+	JITCheapFirstTrue  = "true"
+	JITCheapFirstFalse = "false"
+	JITCheapFirstAuto  = "auto"
+
+	JITForkScopeAll     = "all"
+	JITForkScopeNewTurn = "new_turn"
+)
 
 // DefaultJITRecentDatedDays is [jit_memory] recent_dated_days' default:
 // today and yesterday (Dick 2026-12-02 Q20, "Wiki + recent dated").
@@ -600,7 +623,30 @@ func resolveJITMemory(m JITMemoryConfig) ResolvedJITMemory {
 		JudgeProvider:        strings.TrimSpace(DerefStr(m.JudgeProvider)),
 		JudgeAllowFallbacks:  m.JudgeAllowFallbacks == nil || *m.JudgeAllowFallbacks,
 		RecentDatedDays:      positiveOr(m.RecentDatedDays, DefaultJITRecentDatedDays),
+		JudgeMode:            jitChoice(DerefStr(m.JudgeMode), "", JITJudgeFork, JITJudgeExternal),
+		CheapJudgeFirst:      jitChoice(DerefStr(m.CheapJudgeFirst), JITCheapFirstAuto, JITCheapFirstTrue, JITCheapFirstFalse, JITCheapFirstAuto),
+		ForkScope:            jitChoice(DerefStr(m.ForkScope), JITForkScopeAll, JITForkScopeAll, JITForkScopeNewTurn),
 	}
+}
+
+// resolveJITMemoryFor resolves acfg's [jit_memory] over cfg's, with whether
+// cfg's file sets the fast-summary model (#3402).
+func resolveJITMemoryFor(cfg *Config, acfg AgentConfig) ResolvedJITMemory {
+	r := resolveJITMemory(Merge(acfg.JITMemory, cfg.JITMemory))
+	r.SummaryModelSet = cfg.FastSummaryModelSet()
+	return r
+}
+
+// jitChoice normalises a [jit_memory] choice key: one of choices (case and
+// surrounding space ignored), else def.
+func jitChoice(s, def string, choices ...string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	for _, c := range choices {
+		if s == c {
+			return c
+		}
+	}
+	return def
 }
 
 type ResolvedBrowser struct {

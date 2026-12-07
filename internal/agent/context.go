@@ -347,6 +347,7 @@ var unattendedTriggers = map[string]bool{
 	delegator.BatchPurposeNudgeExtraction: true,
 	delegator.BatchPurposeSummary:         true,
 	delegator.BatchPurposePromptDiff:      true,
+	delegator.BatchPurposeJITJudge:        true, // a JIT judge fork runs no tool (#3402)
 }
 
 // backgroundCallTriggers are the triggers of agent turns nobody waits for:
@@ -471,8 +472,12 @@ func isMemoryTrigger(trigger string) bool {
 // #2446). A keepalive's model response still stamps last_cache_touch —
 // warming the cache is its whole purpose (#2509: from the response, not the
 // turn).
+//
+// A JIT judge fork's turn (#3402) is not activity either: it is foci's own
+// check on a throwaway fork, so it must not make anything look active to the
+// reflection guard or any other session machinery.
 func countsAsActivity(trigger string) bool {
-	return !isMemoryTrigger(trigger) && !isKeepaliveTrigger(trigger)
+	return !isMemoryTrigger(trigger) && !isKeepaliveTrigger(trigger) && trigger != delegator.BatchPurposeJITJudge
 }
 
 // nonDeliveredTurnKinds is THE rule for which turns the conversation DB
@@ -502,6 +507,7 @@ var nonDeliveredTurnKinds = map[string]bool{
 	delegator.BatchPurposeNudgeExtraction: false,
 	delegator.BatchPurposeSummary:         false,
 	delegator.BatchPurposePromptDiff:      false,
+	delegator.BatchPurposeJITJudge:        false, // a throwaway fork's check (#3402)
 }
 
 // turnRecorded reports whether a turn with this trigger is recorded in the

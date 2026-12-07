@@ -193,3 +193,20 @@ func TestResolve_OverrideCommandAndCwd(t *testing.T) {
 		t.Errorf("skipped = %v", skipped)
 	}
 }
+
+// TestMatch_AnyToolRule (#3402): a built-in AnyTool rule refuses every
+// tool, and no config layer may use it.
+func TestMatch_AnyToolRule(t *testing.T) {
+	rules := []Rule{{Name: "all", Tool: AnyTool, Action: ActionDeny, Reason: "no tools"}}
+	for _, tool := range []string{"Bash", "Read", "Agent", "mcp__x__y"} {
+		if res := Match(rules, Call{Tool: tool, Input: json.RawMessage(`{"command":"ls"}`)}); res.Rule == nil {
+			t.Errorf("%s not refused by the AnyTool rule", tool)
+		}
+	}
+	if !HasAnyTool(rules) || HasAnyTool([]Rule{{Name: "b", Tool: "Bash"}}) {
+		t.Error("HasAnyTool wrong")
+	}
+	if err := ValidateLayer(rules); err == nil {
+		t.Error("a config layer accepted tool \"*\"")
+	}
+}

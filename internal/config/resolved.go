@@ -163,7 +163,7 @@ func Resolve(cfg *Config, acfg AgentConfig) *ResolvedAgentConfig {
 		Maintenance:             resolveMaintenance(Merge(acfg.Maintenance, cfg.Maintenance)),
 		Browser:                 resolveBrowser(Merge(acfg.Browser, cfg.Browser)),
 		Depth:                   resolveDepth(Merge(acfg.Depth, cfg.Depth)),
-		JITMemory:               resolveJITMemory(Merge(acfg.JITMemory, cfg.JITMemory)),
+		JITMemory:               resolveJITMemoryFor(cfg, acfg),
 		Display:                 resolveDisplay(Merge(displayLayers...)),
 		Notify:                  resolveNotify(Merge(acfg.Notify, cfg.Notify)),
 		TelegramLongPollTimeout: tlpt,

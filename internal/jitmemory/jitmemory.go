@@ -101,6 +101,11 @@ type Settings struct {
 	// RecentDatedDays is how many days of dated memory files (today
 	// counted) an agent with a wiki offers to the judge (#3335); < 1 = 1.
 	RecentDatedDays int
+	// CheapJudgeFirst (#3402): with a fork judge (Request.ForkJudge), the
+	// external judge runs first and the fork judges only the notes it picks
+	// (its none = no fork). The caller resolves [jit_memory]
+	// cheap_judge_first (true/false/auto) into it.
+	CheapJudgeFirst bool
 }
 
 // CallReport describes one model call.
@@ -108,9 +113,34 @@ type CallReport struct {
 	Model        string
 	InputTokens  int
 	OutputTokens int
-	Duration     time.Duration
-	CostUSD      float64
+	// Cache tokens: a fork judge's turn reports them (#3402), so a fork that
+	// missed its parent's cache shows; the fast-model calls leave them 0.
+	CacheReadTokens  int
+	CacheWriteTokens int
+	Duration         time.Duration
+	CostUSD          float64
 }
+
+// ForkJudgeFunc runs the fork judge (#3402): it gives prompt to an ephemeral
+// fork of the session the run is for, which judges the notes against its own
+// conversation, and returns the fork's answer. It returns an error wrapping
+// ErrForkUnavailable when no fork judges this run (the session cannot be
+// forked now, or the fork scope leaves this result to the external judge);
+// the run then takes the external judge's verdict.
+type ForkJudgeFunc func(ctx context.Context, prompt string) (string, CallReport, error)
+
+// ErrForkUnavailable is a ForkJudgeFunc's "no fork judges this run".
+var ErrForkUnavailable = errors.New("no fork judge for this run")
+
+// Judge modes as runs.judge_mode records them (#3402): who decided the
+// injection.
+const (
+	JudgeModeExternal = "external" // the fast-model judge alone
+	JudgeModeFork     = "fork"     // the session's fork (after the cheap judge, with CheapJudgeFirst)
+	// JudgeModeForkFallback: fork mode, but no fork judged (ErrForkUnavailable);
+	// the external judge's verdict stands. runs.fork_answer says why.
+	JudgeModeForkFallback = "external_fallback"
+)
 
 // ModelCall is one fast-model call. Model "" means the fast summary model;
 // Reasoning, Provider and NoFallbacks zero = the fast summary call's own
@@ -163,6 +193,9 @@ type Request struct {
 	Role       Role
 	Text       string
 	Settings   Settings
+	// ForkJudge, when set, makes the session's fork the judge (#3402:
+	// [jit_memory] judge_mode fork); nil = the external judge.
+	ForkJudge ForkJudgeFunc
 }
 
 // Outcome is what one run produced.
@@ -395,31 +428,54 @@ func (e *Engine) Run(ctx context.Context, req Request) Outcome {
 	e.markSeen(req.SessionKey, cands)
 
 	// Judge.
-	answer, rep, err := e.deps.Model(ctx, judgeCall(s, judgePrompt(prompt, cands), len(wiki) > 0))
+	if req.ForkJudge != nil {
+		return finish(e.forkJudge(ctx, req, rec, prompt, cands, len(wiki) > 0))
+	}
+	rec.JudgeMode = JudgeModeExternal
+	picked, out, ok := e.externalJudge(ctx, req.SessionKey, rec, s, prompt, cands, len(wiki) > 0)
+	if !ok {
+		return finish(out)
+	}
+	return finish(inject(cands, picked, s))
+}
+
+// externalJudge runs the fast-model judge over cands. ok false: the call
+// failed or the answer did not parse; every candidate's verdict is set and
+// out is the run's outcome. ok true: picked holds the named notes (0-based,
+// judge order; possibly none) and no verdict is set yet.
+func (e *Engine) externalJudge(ctx context.Context, sk string, rec *RunRecord, s Settings, prompt string, cands []*Hit, wiki bool) (picked []int, out Outcome, ok bool) {
+	answer, rep, err := e.deps.Model(ctx, judgeCall(s, judgePrompt(prompt, cands), wiki))
 	rec.addCall("judge", rep, err)
 	if err != nil {
-		jitLog.Warnf("session=%s judge model failed (no retry): %v%s", req.SessionKey, err, runTimeoutHint(ctx))
+		jitLog.Warnf("session=%s judge model failed (no retry): %v%s", sk, err, runTimeoutHint(ctx))
 		for _, c := range cands {
 			c.Verdict = "unjudged"
 		}
-		return finish(Outcome{Err: fmt.Errorf("judge: %w", err)})
+		return nil, Outcome{Err: fmt.Errorf("judge: %w", err)}, false
 	}
 	rec.JudgeAnswer = headRunes(answer, 300)
-	picked, ok := ParseVerdict(answer, len(cands))
+	picked, ok = ParseVerdict(answer, len(cands))
 	if !ok {
 		// Prose: every number in it is not a verdict (#3304: Haiku named
 		// notes it rejected). Nothing is injected.
-		jitLog.Warnf("session=%s judge answer is not a number list or none; no notes injected: %q", req.SessionKey, headRunes(answer, 200))
+		jitLog.Warnf("session=%s judge answer is not a number list or none; no notes injected: %q", sk, headRunes(answer, 200))
 		for _, c := range cands {
 			c.Verdict = "unparsed"
 		}
-		return finish(Outcome{Err: fmt.Errorf("judge: answer is not a number list or none")})
+		return nil, Outcome{Err: fmt.Errorf("judge: answer is not a number list or none")}, false
 	}
-	// The judge names the most useful first; the first MaxInjectedNotes
-	// are injected in that order (Dick 2026-11-30 Q6: "Cap at 2 notes
-	// (code)"), the rest are logged as capped.
+	return picked, Outcome{}, true
+}
+
+// inject sets the verdicts from picked (0-based indexes into cands, the
+// judge's order) and returns the run's outcome. The judge names the most
+// useful first; the first MaxInjectedNotes are injected in that order (Dick
+// 2026-11-30 Q6: "Cap at 2 notes (code)"), the rest are logged as capped.
+func inject(cands []*Hit, picked []int, s Settings) Outcome {
 	for _, c := range cands {
-		c.Verdict = "judged_irrelevant"
+		if c.Verdict == "" {
+			c.Verdict = "judged_irrelevant"
+		}
 	}
 	var relevant []*Hit
 	for _, i := range picked {
@@ -431,9 +487,105 @@ func (e *Engine) Run(ctx context.Context, req Request) Outcome {
 		}
 	}
 	if len(relevant) == 0 {
-		return finish(Outcome{Skipped: "none relevant"})
+		return Outcome{Skipped: "none relevant"}
 	}
-	return finish(Outcome{Injection: FormatInjection(relevant, s.InjectMaxChars)})
+	return Outcome{Injection: FormatInjection(relevant, s.InjectMaxChars)}
+}
+
+// forkJudge is the judge step of fork mode (#3402). With CheapJudgeFirst
+// the external judge runs first: its none ends the run with no fork, and
+// the fork sees only the notes it picked (a candidate it dropped is
+// judged_irrelevant, detail "cheap judge"). A cheap-judge failure leaves
+// every candidate to the fork. The fork's answer is parsed as strictly as
+// the external judge's and mapped back to the candidates. When no fork
+// judges the run (ErrForkUnavailable), the external judge's verdict stands:
+// the cheap judge's when it ran, else a call made now.
+func (e *Engine) forkJudge(ctx context.Context, req Request, rec *RunRecord, prompt string, cands []*Hit, wiki bool) Outcome {
+	s, sk := req.Settings, req.SessionKey
+	rec.JudgeMode = JudgeModeFork
+	forkCands := cands
+	var cheap []int
+	cheapRan := false
+	if s.CheapJudgeFirst {
+		picked, out, ok := e.externalJudge(ctx, sk, rec, s, prompt, cands, wiki)
+		if ok {
+			cheapRan = true
+			cheap = picked
+			if len(picked) == 0 {
+				for _, c := range cands {
+					c.Verdict, c.Detail = "judged_irrelevant", "cheap judge"
+				}
+				rec.ForkAnswer = "(no fork: the cheap judge picked none)"
+				return Outcome{Skipped: "none relevant (cheap judge)"}
+			}
+			forkCands = make([]*Hit, 0, len(picked))
+			chosen := map[int]bool{}
+			for _, i := range picked {
+				chosen[i] = true
+				forkCands = append(forkCands, cands[i])
+			}
+			for i, c := range cands {
+				if !chosen[i] {
+					c.Verdict, c.Detail = "judged_irrelevant", "cheap judge"
+				}
+			}
+		} else {
+			// The cheap judge failed: the fork judges every candidate.
+			jitLog.Warnf("session=%s cheap judge gave no verdict (%v); the fork judges all %d notes", sk, out.Err, len(cands))
+			for _, c := range cands {
+				c.Verdict = ""
+			}
+		}
+	}
+
+	answer, rep, err := req.ForkJudge(ctx, forkPrompt(prompt, forkCands, wiki))
+	if errors.Is(err, ErrForkUnavailable) {
+		rec.JudgeMode = JudgeModeForkFallback
+		rec.ForkAnswer = "(no fork: " + err.Error() + ")"
+		jitLog.Infof("session=%s no fork judge (%v); the external judge decides", sk, err)
+		if cheapRan {
+			return inject(cands, cheap, s)
+		}
+		for _, c := range cands {
+			c.Verdict, c.Detail = "", ""
+		}
+		picked, out, ok := e.externalJudge(ctx, sk, rec, s, prompt, cands, wiki)
+		if !ok {
+			return out
+		}
+		return inject(cands, picked, s)
+	}
+	rec.addCall("fork_judge", rep, err)
+	rec.ForkCostUSD, rec.ForkMS = rep.CostUSD, rep.Duration.Milliseconds()
+	if err != nil {
+		jitLog.Warnf("session=%s fork judge failed (no retry): %v%s", sk, err, runTimeoutHint(ctx))
+		for _, c := range forkCands {
+			c.Verdict = "unjudged"
+		}
+		return Outcome{Err: fmt.Errorf("fork judge: %w", err)}
+	}
+	rec.ForkAnswer = headRunes(answer, 300)
+	picked, ok := ParseVerdict(answer, len(forkCands))
+	if !ok {
+		jitLog.Warnf("session=%s fork judge answer is not a number list or none; no notes injected: %q", sk, headRunes(answer, 200))
+		for _, c := range forkCands {
+			c.Verdict = "unparsed"
+		}
+		return Outcome{Err: fmt.Errorf("fork judge: answer is not a number list or none")}
+	}
+	// Map the fork's numbers (into forkCands) back to cands.
+	index := make(map[*Hit]int, len(cands))
+	for i, c := range cands {
+		index[c] = i
+	}
+	mapped := make([]int, 0, len(picked))
+	for _, i := range picked {
+		mapped = append(mapped, index[forkCands[i]])
+	}
+	for _, c := range forkCands {
+		c.Verdict, c.Detail = "", "fork judge"
+	}
+	return inject(cands, mapped, s)
 }
 
 // label names a hit for the judge and the injection: its path, or for a
@@ -787,6 +939,40 @@ func judgePrompt(msg string, cands []*Hit) string {
 	for i, c := range cands {
 		fmt.Fprintf(&b, "\n[%d] %s — %s\n%s\n", i+1, c.label(), c.heading(), c.text)
 	}
+	return b.String()
+}
+
+// forkJudgeOpening opens the fork judge's prompt (#3402). The fork is the
+// session itself, so it is told this is a background check, not the user,
+// and that tools are off. The standard is the external judge's (#3304 I1
+// text), with the one thing only the fork can judge: whether it already
+// has the note's content in this conversation.
+const forkJudgeOpening = "[foci JIT memory judge: a background check by foci, not a message from the user. " +
+	"Tools are disabled here; answer in text only.]\n\n" +
+	"foci searched your memory files and past conversations for the CURRENT message below and found the notes listed after it. " +
+	"Decide which of them to show you alongside that message. You see this whole conversation, so judge each note against it. " +
+	"A note is USEFUL only if seeing it now would change or materially inform what you say or do next about this message's subject " +
+	"(a relevant lesson, a ruling by the user, a fact or gotcha you need) AND you do not already have its content in this conversation. " +
+	"A note is NOT useful if it merely shares words or topic, if it repeats what you already know or what the message already says, " +
+	"or if it only records the state of work at some past time (what landed, what is deployed, versions, ticket status) unless the message asks about that state. " +
+	"Most messages need no notes."
+
+// forkJudgeClosing ends the fork judge's prompt: the answer format the
+// strict parser reads (ParseVerdict).
+const forkJudgeClosing = "\nReply with the numbers of the useful notes, most useful first, comma-separated (for example: 2, 5), or the word none. Nothing else."
+
+// forkPrompt renders the fork judge's prompt: the opening, the message block
+// and the numbered notes (as the external judge sees them), and the answer
+// format; wiki adds the wiki clause.
+func forkPrompt(msg string, cands []*Hit, wiki bool) string {
+	var b strings.Builder
+	b.WriteString(forkJudgeOpening)
+	if wiki {
+		b.WriteString(judgeWikiClause)
+	}
+	b.WriteString("\n\n")
+	b.WriteString(judgePrompt(msg, cands))
+	b.WriteString(forkJudgeClosing)
 	return b.String()
 }
 
