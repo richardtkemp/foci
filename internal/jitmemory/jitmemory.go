@@ -436,7 +436,7 @@ func (e *Engine) Run(ctx context.Context, req Request) Outcome {
 	if !ok {
 		return finish(out)
 	}
-	return finish(inject(cands, picked, s, MaxInjectedNotes))
+	return finish(inject(cands, picked, s, MaxInjectedNotes, false))
 }
 
 // externalJudge runs the fast-model judge over cands. ok false: the call
@@ -473,7 +473,9 @@ func (e *Engine) externalJudge(ctx context.Context, sk string, rec *RunRecord, s
 // (Dick 2026-11-30 Q6: "Cap at 2 notes (code)"), the rest are logged as
 // capped. limit <= 0 means no limits: the fork judge's picks are all
 // injected whole, with no count ceiling and no InjectMaxChars budget (#3422).
-func inject(cands []*Hit, picked []int, s Settings, limit int) Outcome {
+// byFork picks the header: InjectionHeaderFork when the fork judged,
+// InjectionHeader when the fast model did (#3427).
+func inject(cands []*Hit, picked []int, s Settings, limit int, byFork bool) Outcome {
 	for _, c := range cands {
 		if c.Verdict == "" {
 			c.Verdict = "judged_irrelevant"
@@ -497,7 +499,11 @@ func inject(cands []*Hit, picked []int, s Settings, limit int) Outcome {
 		// 2026-12-08: "Fork picks exempt from limits", #3422).
 		maxChars = 0
 	}
-	return Outcome{Injection: FormatInjection(relevant, maxChars)}
+	header := InjectionHeader
+	if byFork {
+		header = InjectionHeaderFork
+	}
+	return Outcome{Injection: FormatInjection(header, relevant, maxChars)}
 }
 
 // forkJudge is the judge step of fork mode (#3402). With CheapJudgeFirst
@@ -552,7 +558,7 @@ func (e *Engine) forkJudge(ctx context.Context, req Request, rec *RunRecord, pro
 		rec.ForkAnswer = "(no fork: " + err.Error() + ")"
 		jitLog.Infof("session=%s no fork judge (%v); the external judge decides", sk, err)
 		if cheapRan {
-			return inject(cands, cheap, s, MaxInjectedNotes)
+			return inject(cands, cheap, s, MaxInjectedNotes, false)
 		}
 		for _, c := range cands {
 			c.Verdict, c.Detail = "", ""
@@ -561,7 +567,7 @@ func (e *Engine) forkJudge(ctx context.Context, req Request, rec *RunRecord, pro
 		if !ok {
 			return out
 		}
-		return inject(cands, picked, s, MaxInjectedNotes)
+		return inject(cands, picked, s, MaxInjectedNotes, false)
 	}
 	rec.addCall("fork_judge", rep, err)
 	rec.ForkCostUSD, rec.ForkMS = rep.CostUSD, rep.Duration.Milliseconds()
@@ -594,7 +600,7 @@ func (e *Engine) forkJudge(ctx context.Context, req Request, rec *RunRecord, pro
 		c.Verdict, c.Detail = "", "fork judge"
 	}
 	// The fork knows what it needs: no count ceiling on its picks (#3422).
-	return inject(cands, mapped, s, 0)
+	return inject(cands, mapped, s, 0, true)
 }
 
 // label names a hit for the judge and the injection: its path, or for a
@@ -956,7 +962,9 @@ func judgePrompt(msg string, cands []*Hit) string {
 // choosing notes for the main session, which carries on the work. It knows
 // what it needs, so it is not asked to rank or limit: it states which notes
 // would be useful if it were continuing the work, and every one it names is
-// injected (Dick 2026-12-08, #3422). None is said to be a fine answer.
+// injected (Dick 2026-12-08, #3422). None is said to be a fine answer. It is
+// told that each note is shown exactly as delivered, so a bare title is not
+// useful (Dick 2026-12-08, #3427: it had picked heading-only notes).
 const forkJudgeOpening = "[foci JIT memory judge: a background check by foci, not a message from the user. " +
 	"Tools are disabled here; answer in text only.]\n\n" +
 	"You are a temporary fork of this conversation. The main session (the original of this conversation) carries on the work; this fork is discarded after you answer. " +
@@ -967,6 +975,8 @@ const forkJudgeOpening = "[foci JIT memory judge: a background check by foci, no
 	"or helps inform a decision about to be made (a relevant lesson, a ruling by the user, a fact or gotcha that is needed). " +
 	"A note is NOT useful if it merely shares words or topic, if it repeats what this conversation already has or what the message already says, " +
 	"or if it only records the state of work at some past time (what landed, what is deployed, versions, ticket status) unless the message asks about that state. " +
+	"Each note below is shown exactly as foci would give it to the main session: its text here is all the main session would get, and nothing is expanded or fetched later. " +
+	"So judge each note by what it shows, not by the page or subject it names: a note that is only a title or heading, with little or no content under it, carries no information and is not useful. " +
 	"Every note you name is given to the main session in full, however many you name; do not rank them. " +
 	"Answering none is completely acceptable: if no note is useful, say none."
 
@@ -1056,21 +1066,26 @@ func ParseVerdict(answer string, n int) ([]int, bool) {
 	return picked, true
 }
 
-// InjectionHeader opens every injection: the agent can tell it from the
-// user's own words, and knows it need not answer it.
+// InjectionHeader opens an injection the fast model judged: the agent can
+// tell it from the user's own words, and knows it need not answer it.
 const InjectionHeader = "[foci JIT memory: notes from your memory files and past conversations that a fast model judged relevant to this message. " +
+	"Auto-injected for your consideration; no response necessary.]"
+
+// InjectionHeaderFork opens an injection whose notes the session's fork
+// judged (#3427): InjectionHeader names the fast model, which did not.
+const InjectionHeaderFork = "[foci JIT memory: notes from your memory files and past conversations that a fork of this conversation judged useful to this message. " +
 	"Auto-injected for your consideration; no response necessary.]"
 
 // WikiFixLine follows the header when an injection holds a wiki note (#3335
 // requirement 5; Dick 2026-12-02: "I lean towards immediate correction").
 const WikiFixLine = "A wiki fact you find wrong: fix it now (household-wiki skill)."
 
-// FormatInjection renders the relevant sections within maxChars (runes; 0 =
+// FormatInjection renders the relevant sections under header
+// (InjectionHeader or InjectionHeaderFork) within maxChars (runes; 0 =
 // no cap). Sections are kept whole in judge order until the next would not
 // fit; the first one is cut to fit when it alone is too long. With a wiki
 // note among them, WikiFixLine follows the header.
-func FormatInjection(hits []*Hit, maxChars int) string {
-	header := InjectionHeader
+func FormatInjection(header string, hits []*Hit, maxChars int) string {
 	for _, h := range hits {
 		if h.Wiki {
 			header += "\n" + WikiFixLine

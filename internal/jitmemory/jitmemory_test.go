@@ -439,11 +439,11 @@ func TestRun_JudgeCallSettings(t *testing.T) {
 
 func TestFormatInjection_Cap(t *testing.T) {
 	hits := []*Hit{{Path: "a.md", Section: "A", text: strings.Repeat("x", 500)}, {Path: "b.md", Section: "B", text: strings.Repeat("y", 500)}}
-	got := FormatInjection(hits, len([]rune(InjectionHeader))+600)
+	got := FormatInjection(InjectionHeader, hits, len([]rune(InjectionHeader))+600)
 	if !strings.Contains(got, "a.md") || strings.Contains(got, "b.md") {
 		t.Fatalf("cap kept the wrong sections: %q", got)
 	}
-	one := FormatInjection(hits[:1], len([]rune(InjectionHeader))+100)
+	one := FormatInjection(InjectionHeader, hits[:1], len([]rune(InjectionHeader))+100)
 	if n := len([]rune(one)); n > len([]rune(InjectionHeader))+102 {
 		t.Fatalf("first section not cut to the cap: %d runes", n)
 	}

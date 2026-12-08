@@ -266,3 +266,39 @@ func TestOpenStore_AddsForkColumnsToOldDB(t *testing.T) {
 		t.Fatalf("judge_mode = %q, %v", mode, err)
 	}
 }
+
+// TestForkPrompt_SaysNotesAreShownExactly (#3427; Dick 2026-12-08: "Must
+// clarify that what you have been shown is *exactly* what will be given to
+// the main session"): the fork picked notes that were only a heading,
+// assuming foci would expand them. The prompt says each note is shown
+// exactly as delivered, nothing is fetched later, and a bare title carries
+// no information.
+func TestForkPrompt_SaysNotesAreShownExactly(t *testing.T) {
+	p := forkPrompt("msg", nil, false)
+	for _, want := range []string{"exactly as foci would give it to the main session",
+		"nothing is expanded or fetched later", "only a title or heading", "by what it shows"} {
+		if !strings.Contains(p, want) {
+			t.Fatalf("fork prompt lacks %q:\n%s", want, p)
+		}
+	}
+}
+
+// TestRun_InjectionHeaderNamesTheJudge (#3427): the injection header says
+// who judged the notes: the fork, or the fast model (external mode, and the
+// fork-mode fallback when no fork judged).
+func TestRun_InjectionHeaderNamesTheJudge(t *testing.T) {
+	f := newFixture(t)
+	f.results["*"] = threeHits(t, f)
+	o := runFork(t, f, &fakeFork{answer: "2"}, false)
+	if !strings.HasPrefix(o.Injection, InjectionHeaderFork) || strings.Contains(o.Injection, "fast model") {
+		t.Fatalf("fork injection header:\n%s", o.Injection)
+	}
+
+	f = newFixture(t)
+	f.results["*"] = threeHits(t, f)
+	f.model.verdict = "1"
+	o = runFork(t, f, &fakeFork{err: fmt.Errorf("%w: no conversation", ErrForkUnavailable)}, false)
+	if !strings.HasPrefix(o.Injection, InjectionHeader) {
+		t.Fatalf("fallback injection header:\n%s", o.Injection)
+	}
+}
