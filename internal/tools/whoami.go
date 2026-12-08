@@ -28,6 +28,13 @@ type WhoamiDeps struct {
 	// the same lookup set_session_alias uses. Nil or "" = unknown.
 	PlatformForChat func(agentID string, chatID int64) string
 
+	// ChatForSession names the chat that shows a session whose key carries no
+	// chat id (a named or other independent session): its chat id and that
+	// chat's platform, e.g. the app conversation `foci send -s` opened (#3420).
+	// It is asked only when the key names no chat. Nil, or a zero chat id, =
+	// no surface shows the session.
+	ChatForSession func(sessionKey string) (chatID int64, platform string)
+
 	// SessionModel returns the model the session's running backend last
 	// reported (the resolved, provider-qualified id), else the session's
 	// effective model (per-session override, else the agent default), which
@@ -41,7 +48,7 @@ type WhoamiDeps struct {
 type whoamiReport struct {
 	agentID    string
 	sessionKey string // "" = none on the context
-	chatID     int64  // 0 = no chat (independent session)
+	chatID     int64  // 0 = no chat (independent session no surface shows)
 	platform   string // "" = unknown
 	backend    string // never empty ("" configured = "api")
 	transport  string // "api" | "delegated"
@@ -80,6 +87,8 @@ func resolveWhoami(ctx context.Context, d WhoamiDeps) whoamiReport {
 			if d.PlatformForChat != nil {
 				rep.platform = d.PlatformForChat(key.AgentID, chatID)
 			}
+		} else {
+			rep.chatID, rep.platform = boundChat(d, key)
 		}
 	}
 	switch {
@@ -90,6 +99,25 @@ func resolveWhoami(ctx context.Context, d WhoamiDeps) whoamiReport {
 		rep.model = d.SessionModel(rep.sessionKey)
 	}
 	return rep
+}
+
+// boundChat resolves the chat that shows an independent session (no chat id
+// in its key) through d.ChatForSession: the session's own binding, else, for a
+// branch or spawn child, its root's — the same parent-chat rule a child of a
+// chat session follows. Zero values = no surface shows it.
+func boundChat(d WhoamiDeps, key session.SessionKey) (int64, string) {
+	if d.ChatForSession == nil {
+		return 0, ""
+	}
+	if chatID, platform := d.ChatForSession(key.String()); chatID != 0 {
+		return chatID, platform
+	}
+	if !key.IsRoot() {
+		if chatID, platform := d.ChatForSession(key.Root().String()); chatID != 0 {
+			return chatID, platform
+		}
+	}
+	return 0, ""
 }
 
 // text renders one "name: value" line per field, in report order. Missing

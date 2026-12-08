@@ -575,6 +575,15 @@ var toolTable = []toolEntry{
 				}
 				return d.p.sessionIndex.PlatformForChat(agentID, chatID)
 			},
+			// A named session's chat is the app conversation bound to it,
+			// e.g. the one `foci send -s` opened (#3420). Only the app
+			// binding is consulted.
+			ChatForSession: func(sessionKey string) (int64, string) {
+				if chatID := app.ChatIDForSession(sessionKey); chatID != 0 {
+					return chatID, "app"
+				}
+				return 0, ""
+			},
 			SessionModel: func(sessionKey string) string {
 				if d.agLazy == nil {
 					return ""

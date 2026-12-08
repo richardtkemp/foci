@@ -406,3 +406,68 @@ func TestWhoamiJSONOutput(t *testing.T) {
 		}
 	})
 }
+
+// TestWhoamiNamedSessionChatBinding pins #3420: a named (independent) session
+// has no chat id in its key, so whoami asks ChatForSession which surface shows
+// it — the app conversation a `foci send -s` opened — and reports that chat
+// and platform. A child of the named session reports its root's binding, as a
+// child of a chat reports the chat. A session no surface shows stays none /
+// unknown, in text and JSON.
+func TestWhoamiNamedSessionChatBinding(t *testing.T) {
+	t.Parallel()
+
+	d := whoamiTestDeps()
+	var asked []string
+	d.ChatForSession = func(sessionKey string) (int64, string) {
+		asked = append(asked, sessionKey)
+		if sessionKey == "clutch/iiocn-wiki-seed" {
+			return 987654321, "app"
+		}
+		return 0, ""
+	}
+
+	for _, key := range []string{"clutch/iiocn-wiki-seed", "clutch/iiocn-wiki-seed/b1709596800"} {
+		out := callWhoami(t, d, key)
+		for _, want := range []string{
+			"session_key: " + key + "\n",
+			"chat_id: 987654321\n",
+			"platform: app\n",
+		} {
+			if !strings.Contains(out, want) {
+				t.Errorf("whoami(%q) missing %q in output:\n%s", key, want, out)
+			}
+		}
+	}
+
+	out := callWhoami(t, d, "clutch/iresearch")
+	for _, want := range []string{"chat_id: none\n", "platform: unknown\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("unbound named session: missing %q in output:\n%s", want, out)
+		}
+	}
+
+	// A chat session never consults the binding lookup: its key names its chat.
+	asked = nil
+	if out := callWhoami(t, d, "clutch/c123"); !strings.Contains(out, "chat_id: 123\n") {
+		t.Errorf("chat session: want chat_id 123, got:\n%s", out)
+	}
+	if len(asked) != 0 {
+		t.Errorf("chat session consulted ChatForSession: %v", asked)
+	}
+
+	ctx := WithOutputHints(WithSessionKey(context.Background(), "clutch/iiocn-wiki-seed"), OutputHints{Format: "json"})
+	res, err := NewWhoamiTool(d).Execute(ctx, json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatalf("json: %v", err)
+	}
+	var obj struct {
+		ChatID   *int64  `json:"chat_id"`
+		Platform *string `json:"platform"`
+	}
+	if err := json.Unmarshal([]byte(res.Text), &obj); err != nil {
+		t.Fatalf("json decode %q: %v", res.Text, err)
+	}
+	if obj.ChatID == nil || *obj.ChatID != 987654321 || obj.Platform == nil || *obj.Platform != "app" {
+		t.Errorf("json: want chat_id 987654321 platform app, got %s", res.Text)
+	}
+}

@@ -502,3 +502,39 @@ func TestRouteCommand_CarriesQuotedText(t *testing.T) {
 		t.Fatal("command never dispatched")
 	}
 }
+
+// TestChatIDForSession pins the lookup whoami uses for a named session
+// (#3420): the session `foci send -s` opened a conversation for reports that
+// conversation's chat id; a session with no conversation, a branch of the
+// named session (exact match only) and a stopped app provider report 0.
+func TestChatIDForSession(t *testing.T) {
+	if got := ChatIDForSession("ag/inightly"); got != 0 {
+		t.Fatalf("no active hub: ChatIDForSession = %d, want 0", got)
+	}
+	idx := newTestIndex(t)
+	h := newTestHub()
+	h.deps = platform.ProviderDeps{SessionIndex: idx}
+	registerBareAgent(h, "ag")
+	setActiveHub(h)
+	t.Cleanup(func() { setActiveHub(nil) })
+
+	if got := ChatIDForSession("ag/inightly"); got != 0 {
+		t.Errorf("before open: ChatIDForSession = %d, want 0", got)
+	}
+	if _, _, err := h.openSessionConversation("ag", "ag/inightly"); err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	b := h.bindingForSession("ag/inightly")
+	if b == nil || b.chatID == 0 {
+		t.Fatalf("binding = %v, want one with a chat id", b)
+	}
+	if got := ChatIDForSession("ag/inightly"); got != b.chatID {
+		t.Errorf("ChatIDForSession = %d, want the conversation's chat id %d", got, b.chatID)
+	}
+	if got := ChatIDForSession("ag/inightly/b1709596800"); got != 0 {
+		t.Errorf("branch key: ChatIDForSession = %d, want 0 (exact match only)", got)
+	}
+	if got := ChatIDForSession("ag/iother"); got != 0 {
+		t.Errorf("unbound session: ChatIDForSession = %d, want 0", got)
+	}
+}

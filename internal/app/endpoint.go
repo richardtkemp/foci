@@ -504,6 +504,24 @@ func DurableConnFor(sessionKey string) platform.Connection {
 	return c
 }
 
+// ChatIDForSession returns the app chat id of the conversation bound to
+// sessionKey: the chat that shows it, e.g. the conversation `foci send -s`
+// opened for a named session. 0 when the app provider is not running or no
+// app conversation is bound to the key. The match is exact: a branch or spawn
+// child is not its root's conversation (the caller walks to the root itself).
+func ChatIDForSession(sessionKey string) int64 {
+	activeMu.RLock()
+	h := activeHub
+	activeMu.RUnlock()
+	if h == nil {
+		return 0
+	}
+	if b := h.bindingForSession(sessionKey); b != nil {
+		return b.chatID
+	}
+	return 0
+}
+
 // ResolvedActivity returns the resolved unified activity (kind + detail) for the
 // conversation bound to sessionKey, so /status renders the same value the app
 // sees. ok is false when the app provider is not running or the session has no
