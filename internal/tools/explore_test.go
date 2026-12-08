@@ -783,12 +783,11 @@ func TestCrontabTool(t *testing.T) {
 	}
 
 	tool := NewCrontabTool(binPath)
-	result, execErr := tool.Execute(context.Background(), nil)
-	if execErr != nil {
+	if _, execErr := tool.Execute(context.Background(), nil); execErr != nil {
 		t.Fatalf("Execute: %v", execErr)
 	}
-	// crontab -l may return "no crontab for user" — that's fine, it ran.
-	if result.Text == "" {
-		t.Error("expected non-empty output from crontab -l")
-	}
+	// crontab -l may print "no crontab for user", or nothing at all for an
+	// empty crontab (the work Mac build host, #3428): either way it ran. The
+	// host's crontab content is not the tool's behaviour, so only the run is
+	// asserted.
 }
