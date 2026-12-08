@@ -113,6 +113,67 @@ func TestRun_CheapFirstFiltersForTheFork(t *testing.T) {
 	}
 }
 
+// TestRun_ForkPicksAreExemptFromLimits (#3422, Dick 2026-12-08: "Those are
+// injected to main session with no count ceiling", "Fork picks exempt from
+// limits"): the fork names three notes; all three are injected whole, even
+// with an inject_max_chars budget that fits only part of one, and none is
+// logged as capped.
+func TestRun_ForkPicksAreExemptFromLimits(t *testing.T) {
+	f := newFixture(t)
+	f.results["*"] = threeHits(t, f)
+	s := settings()
+	s.QueryStrategy = QueryRaw
+	s.InjectMaxChars = 200
+	o := f.engine.Run(context.Background(), Request{SessionKey: "clutch/c1", Role: RoleAgent,
+		Text: "Anna's archive mirror please", Settings: s, ForkJudge: (&fakeFork{answer: "3, 1, 2"}).judge})
+	if o.Err != nil {
+		t.Fatalf("outcome = %+v", o)
+	}
+	for _, want := range []string{"--- a.md", "--- b.md", "bravo note about the archive mirror", "--- c.md", "charlie note about the archive mirror"} {
+		if !strings.Contains(o.Injection, want) {
+			t.Fatalf("injection lacks %q:\n%s", want, o.Injection)
+		}
+	}
+	if strings.Contains(o.Injection, " …") {
+		t.Fatalf("a fork pick was cut to the size budget:\n%s", o.Injection)
+	}
+	r := readRun(t, f, o.RunID)
+	if strings.Count(r.hits, `"verdict":"judged_relevant"`) != 3 || strings.Contains(r.hits, "judged_relevant_capped") {
+		t.Fatalf("logged verdicts: %s", r.hits)
+	}
+}
+
+// TestRun_ForkFallbackKeepsTheCap (#3422 R1): when no fork can run, the
+// external judge decides, and its 2-note cap (#3304 Q6) still applies.
+func TestRun_ForkFallbackKeepsTheCap(t *testing.T) {
+	f := newFixture(t)
+	f.results["*"] = threeHits(t, f)
+	f.model.verdict = "3, 1, 2"
+	o := runFork(t, f, &fakeFork{err: ErrForkUnavailable}, false)
+	if o.Err != nil || strings.Contains(o.Injection, "b.md") || !strings.Contains(o.Injection, "--- c.md") || !strings.Contains(o.Injection, "--- a.md") {
+		t.Fatalf("outcome = %+v", o)
+	}
+	if r := readRun(t, f, o.RunID); strings.Count(r.hits, "judged_relevant_capped") != 1 {
+		t.Fatalf("logged verdicts: %s", r.hits)
+	}
+}
+
+// TestForkPrompt_TellsTheForkItsJob (#3422 R2, R3; Dick 2026-12-08: "Tell
+// the fork what it's doing"): the prompt says it is a fork choosing notes
+// for the main session, asks for no ranking, and says none is fine.
+func TestForkPrompt_TellsTheForkItsJob(t *testing.T) {
+	p := forkPrompt("msg", nil, false)
+	for _, want := range []string{"temporary fork of this conversation", "main session", "if you were the one continuing the work",
+		"do not rank them", "Answering none is completely acceptable"} {
+		if !strings.Contains(p, want) {
+			t.Fatalf("fork prompt lacks %q:\n%s", want, p)
+		}
+	}
+	if strings.Contains(p, "most useful first") {
+		t.Fatalf("fork prompt still asks for a ranking:\n%s", p)
+	}
+}
+
 // TestRun_CheapNoneMeansNoFork (#3402 req 5): "its none = no fork".
 func TestRun_CheapNoneMeansNoFork(t *testing.T) {
 	f := newFixture(t)

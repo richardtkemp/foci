@@ -436,7 +436,7 @@ func (e *Engine) Run(ctx context.Context, req Request) Outcome {
 	if !ok {
 		return finish(out)
 	}
-	return finish(inject(cands, picked, s))
+	return finish(inject(cands, picked, s, MaxInjectedNotes))
 }
 
 // externalJudge runs the fast-model judge over cands. ok false: the call
@@ -468,10 +468,12 @@ func (e *Engine) externalJudge(ctx context.Context, sk string, rec *RunRecord, s
 }
 
 // inject sets the verdicts from picked (0-based indexes into cands, the
-// judge's order) and returns the run's outcome. The judge names the most
-// useful first; the first MaxInjectedNotes are injected in that order (Dick
-// 2026-11-30 Q6: "Cap at 2 notes (code)"), the rest are logged as capped.
-func inject(cands []*Hit, picked []int, s Settings) Outcome {
+// judge's order) and returns the run's outcome. The external judge names the
+// most useful first; the first MaxInjectedNotes are injected in that order
+// (Dick 2026-11-30 Q6: "Cap at 2 notes (code)"), the rest are logged as
+// capped. limit <= 0 means no limits: the fork judge's picks are all
+// injected whole, with no count ceiling and no InjectMaxChars budget (#3422).
+func inject(cands []*Hit, picked []int, s Settings, limit int) Outcome {
 	for _, c := range cands {
 		if c.Verdict == "" {
 			c.Verdict = "judged_irrelevant"
@@ -479,7 +481,7 @@ func inject(cands []*Hit, picked []int, s Settings) Outcome {
 	}
 	var relevant []*Hit
 	for _, i := range picked {
-		if len(relevant) < MaxInjectedNotes {
+		if limit <= 0 || len(relevant) < limit {
 			cands[i].Verdict = "judged_relevant"
 			relevant = append(relevant, cands[i])
 		} else {
@@ -489,7 +491,13 @@ func inject(cands []*Hit, picked []int, s Settings) Outcome {
 	if len(relevant) == 0 {
 		return Outcome{Skipped: "none relevant"}
 	}
-	return Outcome{Injection: FormatInjection(relevant, s.InjectMaxChars)}
+	maxChars := s.InjectMaxChars
+	if limit <= 0 {
+		// Fork picks are exempt from the size budget too (Dick
+		// 2026-12-08: "Fork picks exempt from limits", #3422).
+		maxChars = 0
+	}
+	return Outcome{Injection: FormatInjection(relevant, maxChars)}
 }
 
 // forkJudge is the judge step of fork mode (#3402). With CheapJudgeFirst
@@ -544,7 +552,7 @@ func (e *Engine) forkJudge(ctx context.Context, req Request, rec *RunRecord, pro
 		rec.ForkAnswer = "(no fork: " + err.Error() + ")"
 		jitLog.Infof("session=%s no fork judge (%v); the external judge decides", sk, err)
 		if cheapRan {
-			return inject(cands, cheap, s)
+			return inject(cands, cheap, s, MaxInjectedNotes)
 		}
 		for _, c := range cands {
 			c.Verdict, c.Detail = "", ""
@@ -553,7 +561,7 @@ func (e *Engine) forkJudge(ctx context.Context, req Request, rec *RunRecord, pro
 		if !ok {
 			return out
 		}
-		return inject(cands, picked, s)
+		return inject(cands, picked, s, MaxInjectedNotes)
 	}
 	rec.addCall("fork_judge", rep, err)
 	rec.ForkCostUSD, rec.ForkMS = rep.CostUSD, rep.Duration.Milliseconds()
@@ -585,7 +593,8 @@ func (e *Engine) forkJudge(ctx context.Context, req Request, rec *RunRecord, pro
 	for _, c := range forkCands {
 		c.Verdict, c.Detail = "", "fork judge"
 	}
-	return inject(cands, mapped, s)
+	// The fork knows what it needs: no count ceiling on its picks (#3422).
+	return inject(cands, mapped, s, 0)
 }
 
 // label names a hit for the judge and the injection: its path, or for a
@@ -942,24 +951,28 @@ func judgePrompt(msg string, cands []*Hit) string {
 	return b.String()
 }
 
-// forkJudgeOpening opens the fork judge's prompt (#3402). The fork is the
-// session itself, so it is told this is a background check, not the user,
-// and that tools are off. The standard is the external judge's (#3304 I1
-// text), with the one thing only the fork can judge: whether it already
-// has the note's content in this conversation.
+// forkJudgeOpening opens the fork judge's prompt (#3402). The fork is a copy
+// of the session, so it is told what it is: a fork, not the user, tools off,
+// choosing notes for the main session, which carries on the work. It knows
+// what it needs, so it is not asked to rank or limit: it states which notes
+// would be useful if it were continuing the work, and every one it names is
+// injected (Dick 2026-12-08, #3422). None is said to be a fine answer.
 const forkJudgeOpening = "[foci JIT memory judge: a background check by foci, not a message from the user. " +
 	"Tools are disabled here; answer in text only.]\n\n" +
+	"You are a temporary fork of this conversation. The main session (the original of this conversation) carries on the work; this fork is discarded after you answer. " +
 	"foci searched your memory files and past conversations for the CURRENT message below and found the notes listed after it. " +
-	"Decide which of them to show you alongside that message. You see this whole conversation, so judge each note against it. " +
-	"A note is USEFUL only if seeing it now would change or materially inform what you say or do next about this message's subject " +
-	"(a relevant lesson, a ruling by the user, a fact or gotcha you need) AND you do not already have its content in this conversation. " +
-	"A note is NOT useful if it merely shares words or topic, if it repeats what you already know or what the message already says, " +
+	"Your job is to choose which of these notes foci gives to the main session alongside that message. " +
+	"You see this whole conversation, so you know what it already has and what it is missing. " +
+	"Choose the notes that would be useful to you if you were the one continuing the work: a note is useful if it genuinely adds value, gives information that is missing, " +
+	"or helps inform a decision about to be made (a relevant lesson, a ruling by the user, a fact or gotcha that is needed). " +
+	"A note is NOT useful if it merely shares words or topic, if it repeats what this conversation already has or what the message already says, " +
 	"or if it only records the state of work at some past time (what landed, what is deployed, versions, ticket status) unless the message asks about that state. " +
-	"Most messages need no notes."
+	"Every note you name is given to the main session in full, however many you name; do not rank them. " +
+	"Answering none is completely acceptable: if no note is useful, say none."
 
 // forkJudgeClosing ends the fork judge's prompt: the answer format the
 // strict parser reads (ParseVerdict).
-const forkJudgeClosing = "\nReply with the numbers of the useful notes, most useful first, comma-separated (for example: 2, 5), or the word none. Nothing else."
+const forkJudgeClosing = "\nReply with the numbers of the useful notes, comma-separated (for example: 2, 5), or the word none if no note is useful. Nothing else."
 
 // forkPrompt renders the fork judge's prompt: the opening, the message block
 // and the numbered notes (as the external judge sees them), and the answer
