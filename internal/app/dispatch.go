@@ -666,6 +666,12 @@ func (h *Hub) handleConversationArchive(client *wsClient, f fap.ConversationArch
 	}
 	appLog.Infof("archived=%v conversation %s (session %s, frames retained)", f.Archived, f.ConversationID, b.key())
 	h.pushRosterAll()
+	if !f.Archived {
+		// A syncSnapshots socket's connect burst left this conversation's
+		// sync state out while it was archived (#3408); the roster that now
+		// lists it carries none of it. Its depth leaves came back with it.
+		h.pushArchivedSyncAll(append([]*convBinding{b}, h.depthLeavesOf(b)...)...)
+	}
 }
 
 // handleSettingPut persists one synced app-preference to the global bag and

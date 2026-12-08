@@ -144,7 +144,7 @@ func (h *Hub) handleCheckboxPut(client *wsClient, f fap.CheckboxPut) {
 // just-connected client, most recently updated first, so a device that was
 // offline while the user ticked on another device catches up (#1360).
 //
-// Deliberately NOT pushChatScalar — the one mirror whose replay is not: a
+// Deliberately NOT pushSync (connect_sync.go) — the one mirror whose replay is not: a
 // document is not a conversation, there is no binding to walk, and the state
 // lives in its own store (checkbox_store.go) with the updated_ms the ordering
 // needs. Bounded by the hub's resolved replay knobs ([platforms.app]

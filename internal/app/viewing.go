@@ -36,7 +36,25 @@ func (h *Hub) handleViewingPut(client *wsClient, f fap.ViewingPut) {
 	appLog.Debugf("viewing: device=%s conv=%q", dev, f.ConversationID)
 	if changed {
 		h.broadcastViewing()
+		h.syncViewedArchived(client, f.ConversationID)
 	}
+}
+
+// syncViewedArchived sends client the sync state of convID when it is an
+// archived conversation its connect burst left out (#3408): the device has
+// opened it, so its read line, draft, pins and scroll position now matter.
+// Once per socket (pushArchivedSyncTo).
+func (h *Hub) syncViewedArchived(client *wsClient, convID string) {
+	if convID == "" || !client.syncSnapshots() {
+		return
+	}
+	h.mu.RLock()
+	b := h.convs[convID]
+	h.mu.RUnlock()
+	if b == nil || !h.archivedLookup()(b) {
+		return
+	}
+	h.pushArchivedSyncTo(client, b)
 }
 
 // viewingClient is one socket's device and viewed conversation.

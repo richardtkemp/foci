@@ -77,18 +77,3 @@ func (h *Hub) handleScroll(client *wsClient, f fap.ScrollPut) {
 	}
 	h.broadcastExcept(client, fap.ScrollSync{ConversationID: f.ConversationID, MessageID: s.MessageID, Following: s.Following})
 }
-
-// pushScrolls replays the stored scroll position of every live conversation to
-// a just-connected client, so a device that was offline when the user moved on
-// another device still opens the chat there. replayEmpty is false: a chat that
-// never had a position written has nothing to say, and replaying it as one
-// would override every device's own local restore on the first hello.
-func (h *Hub) pushScrolls(client *wsClient) {
-	h.pushChatScalar(client, chatMetaScroll, false, func(convID, v string) fap.ServerFrame {
-		s, ok := decodeScroll(v)
-		if !ok {
-			return nil
-		}
-		return fap.ScrollSync{ConversationID: convID, MessageID: s.MessageID, Following: s.Following}
-	})
-}

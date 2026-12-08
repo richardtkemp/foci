@@ -249,6 +249,24 @@ const featureToolCalls = "toolCalls"
 // full per-conversation Commands frames.
 const featurePaletteRefs = "paletteRefs"
 
+// featureSyncSnapshots is the ClientHello capability for the connect
+// snapshots (#3408). Such a client gets each per-conversation sync kind (read,
+// draft, scroll, message pin, conversation pin) after its hello as ONE
+// snapshot frame, not one frame per conversation, and the connect burst leaves
+// archived conversations out: their sync state and, unless the hello also
+// advertised featureRosterArchived, their roster rows. An archived
+// conversation's state reaches such a socket when it is unarchived
+// (pushArchivedSyncAll) or viewed (handleViewingPut). A client without it
+// keeps the per-conversation replay of every conversation, archived included.
+const featureSyncSnapshots = "syncSnapshots"
+
+// featureRosterArchived asks for archived conversations in this socket's
+// rosters even though it advertised featureSyncSnapshots (#3408): a client
+// that holds no conversations yet (a fresh pairing) sends it once, so it
+// learns the archived chats it can search for. It changes only the roster
+// rows; archived sync state still stays out of the burst.
+const featureRosterArchived = "rosterArchived"
+
 // systemStateAppSettings is the system_state key under which the whole synced
 // app-preferences bag is stored as a JSON object.
 const systemStateAppSettings = "app_settings"
@@ -2281,6 +2299,9 @@ func (h *Hub) createDefaultConversation(agentID string) (string, error) {
 // attaching (catchUpTransient).
 func (h *Hub) pushRoster(client *wsClient) []fap.AgentInfo {
 	agents, _ := h.buildRoster(true)
+	if client.omitsArchivedRoster() {
+		agents = withoutArchived(agents) // #3408
+	}
 	if client.paletteRefs() {
 		// The roster's pointers are the palettes (#3403): each distinct one is
 		// defined before the hello that points to it, and no conversation is
@@ -2327,6 +2348,9 @@ func (h *Hub) pushHelloAllWith(freshPalettes bool) {
 	noteRosterUsage(usage) // what every live socket now holds (#3151)
 	hello := fap.HelloServer{Version: fap.ProtocolVersion, Caps: h.caps(), Agents: agents}
 	palIDs := rosterPaletteIDs(agents)
+	// The roster without archived rows (#3408), built once on first need and
+	// shared by every socket that omitsArchivedRoster.
+	var lean *fap.HelloServer
 	h.mu.RLock()
 	clients := make([]*wsClient, 0, len(h.clients))
 	for c := range h.clients {
@@ -2336,6 +2360,15 @@ func (h *Hub) pushHelloAllWith(freshPalettes bool) {
 	for _, c := range clients {
 		if c.paletteRefs() {
 			h.definePalettes(c, palIDs...) // only those new on the socket
+		}
+		if c.omitsArchivedRoster() {
+			if lean == nil {
+				l := hello
+				l.Agents = withoutArchived(agents)
+				lean = &l
+			}
+			c.sendRaw(*lean)
+			continue
 		}
 		c.sendRaw(hello)
 	}
@@ -2560,87 +2593,6 @@ func (h *Hub) broadcastExcept(sender *wsClient, frame fap.ServerFrame) {
 func (h *Hub) pushOpenSet(client *wsClient) {
 	if ids := h.loadOpenChats(); len(ids) > 0 {
 		client.sendRaw(fap.ConversationOpenSync{ConversationIDs: ids})
-	}
-}
-
-// pushChatScalar replays a per-chat scalar metadata value (keyed by metaKey) of
-// every live conversation to a just-connected client, so a device offline during
-// the change catches up. frame builds the server frame from the conversationId and
-// stored value. When replayEmpty is false an empty stored value is skipped (right
-// for read watermarks — an empty watermark carries nothing); drafts set it true so
-// a cleared draft still reaches devices that were offline during the clear.
-// frame may return nil to skip a stored value it cannot turn into a frame (an
-// unreadable scroll position, #2144).
-func (h *Hub) pushChatScalar(client *wsClient, metaKey string, replayEmpty bool, frame func(convID, value string) fap.ServerFrame) {
-	idx := h.deps.SessionIndex
-	if idx == nil {
-		return
-	}
-	h.mu.RLock()
-	bindings := make([]*convBinding, 0, len(h.convs))
-	for _, b := range h.convs {
-		bindings = append(bindings, b)
-	}
-	h.mu.RUnlock()
-	for _, b := range bindings {
-		if v, err := idx.GetChatMetadata(b.agent(), "app", b.chatID, metaKey); err == nil && (replayEmpty || v != "") {
-			if f := frame(b.convID, v); f != nil {
-				client.sendRaw(f)
-			}
-		}
-	}
-}
-
-// pushDrafts replays the stored draft of every live conversation to a
-// just-connected client, so a device offline during an edit catches up.
-func (h *Hub) pushDrafts(client *wsClient) {
-	h.pushChatScalar(client, "draft", true, func(convID, v string) fap.ServerFrame {
-		return fap.DraftSync{ConversationID: convID, Text: v}
-	})
-}
-
-// pushReads replays the stored read watermark of every live conversation to a
-// just-connected client, so a device offline during a read catches up.
-func (h *Hub) pushReads(client *wsClient) {
-	h.pushChatScalar(client, "last_read", false, func(convID, v string) fap.ServerFrame {
-		return fap.ReadSync{ConversationID: convID, MessageID: v}
-	})
-}
-
-// pushPins replays the stored pinned-message set of every live conversation to a
-// just-connected client, so a device that was offline when a message was pinned
-// (or unpinned) catches up. This — not the live fan-out — is the path the
-// reported bug actually needed: the Mac was not connected when the pin happened
-// (#1882).
-//
-// replayEmpty is FALSE, and unlike drafts that is not a weaker choice — for pins
-// the two states drafts conflate are distinguishable. A conversation that has
-// been pinned and then fully unpinned stores "[]", which is a NON-empty string
-// and so replays either way; the unpin therefore still reaches a device that was
-// offline for it. A truly empty stored value means something different: this chat
-// has never had its pin set written at all.
-//
-// Replaying THAT as a clear would be a data-loss bug at upgrade. Message pins
-// existed as a client-local bookmark long before this sync did (#893), so every
-// device already holds pins the server has never heard of. Sending "nothing is
-// pinned here" for every never-written chat on the first post-upgrade hello would
-// wipe them. Skipping it lets the local pins stand until the user's next pin or
-// unpin in that chat writes the key and makes the server's set authoritative.
-// It also drops one frame per conversation from every handshake.
-//
-// Each replayed set carries its labels (#2670, pinSyncFor), so a device that
-// was offline when a labelled pin was made gets the label on its next connect.
-func (h *Hub) pushPins(client *wsClient) {
-	h.mu.RLock()
-	bindings := make([]*convBinding, 0, len(h.convs))
-	for _, b := range h.convs {
-		bindings = append(bindings, b)
-	}
-	h.mu.RUnlock()
-	for _, b := range bindings {
-		if f, ok := h.pinSyncFor(b); ok {
-			client.sendRaw(f)
-		}
 	}
 }
 
@@ -4270,6 +4222,7 @@ type wsClient struct {
 	closeErr              string                  // why the read loop ended, for the hello-less diagnostic (#1713)
 	features              map[string]struct{}     // advertised client capabilities (from the hello)
 	palSent               map[string]struct{}     // palette ids defined on this socket (#3403)
+	archSynced            map[string]struct{}     // archived conversations whose sync state this socket was sent (#3408)
 	os                    string                  // ClientInfo.OS from the hello; the device-tool fallback for pre-"tool:" clients (#1079)
 	helloAt               time.Time               // when the hello arrived; device-tool routing prefers the newest (#1079)
 	convByID              map[string]*convBinding // conversationId → binding
@@ -4314,6 +4267,44 @@ func (c *wsClient) paletteRefs() bool {
 	defer c.mu.Unlock()
 	_, ok := c.features[featurePaletteRefs]
 	return ok
+}
+
+// hasFeature reports whether the socket's hello advertised name.
+func (c *wsClient) hasFeature(name string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, ok := c.features[name]
+	return ok
+}
+
+// syncSnapshots reports whether the socket's hello advertised
+// featureSyncSnapshots (#3408).
+func (c *wsClient) syncSnapshots() bool { return c.hasFeature(featureSyncSnapshots) }
+
+// omitsArchivedRoster reports whether this socket's rosters leave archived
+// conversations out (#3408): a syncSnapshots client that did not ask for
+// them with featureRosterArchived.
+func (c *wsClient) omitsArchivedRoster() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, snap := c.features[featureSyncSnapshots]
+	_, keep := c.features[featureRosterArchived]
+	return snap && !keep
+}
+
+// noteArchivedSynced records that an archived conversation's sync state was
+// sent on this socket (#3408) and reports whether it was new.
+func (c *wsClient) noteArchivedSynced(convID string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, ok := c.archSynced[convID]; ok {
+		return false
+	}
+	if c.archSynced == nil {
+		c.archSynced = make(map[string]struct{})
+	}
+	c.archSynced[convID] = struct{}{}
+	return true
 }
 
 // notePaletteSent records palette id as defined on this socket and reports

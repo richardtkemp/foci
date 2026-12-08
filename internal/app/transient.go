@@ -244,8 +244,15 @@ func (h *Hub) catchUpTransient(client *wsClient, before []fap.AgentInfo) {
 		bindings[id] = b
 	}
 	h.mu.RUnlock()
+	// A socket whose roster left archived rows out (#3408) is not sent their
+	// transient state either: diffed against a roster that never named them,
+	// every archived conversation would send its whole set.
+	skipArchived := client.omitsArchivedRoster()
 	for _, a := range h.agentRoster() {
 		for _, c := range a.Conversations {
+			if skipArchived && c.Archived {
+				continue
+			}
 			b := bindings[c.ID]
 			if b == nil || !b.isAttached(client) {
 				continue

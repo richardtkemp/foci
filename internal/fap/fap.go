@@ -222,6 +222,17 @@ const (
 	// conversation, so the same document ticks the same on every device.
 	TypeCheckboxPut  = "checkbox.put"
 	TypeCheckboxSync = "checkbox.sync"
+	// The connect snapshots (server->app, #3408): after a hello, each
+	// per-conversation sync kind goes as ONE frame listing every conversation
+	// it covers (the items are the kind's own sync frame bodies), not one frame
+	// per conversation. Sent only to a client that advertised the
+	// "syncSnapshots" feature; any other client keeps the per-conversation
+	// replay. Live single-conversation changes still go as the .sync frames.
+	TypeReadSnapshot    = "read.snapshot"
+	TypeDraftSnapshot   = "draft.snapshot"
+	TypeScrollSnapshot  = "scroll.snapshot"
+	TypePinSnapshot     = "pin.snapshot"
+	TypeConvPinSnapshot = "convpin.snapshot"
 	// TypeViewingPut (app->server) reports the one conversation the device has
 	// on screen right now, or none (#2202); TypeViewingSync (server->app) tells
 	// each device which conversations its user's OTHER devices are viewing, so
@@ -1982,6 +1993,48 @@ type CheckboxSync struct {
 }
 
 func (CheckboxSync) Type() string { return TypeCheckboxSync }
+
+// ReadSnapshot is the connect replay of every covered conversation's read
+// watermark in one frame (#3408), for a "syncSnapshots" client. Each item
+// means exactly what the same ReadSync would.
+type ReadSnapshot struct {
+	Items []ReadSync `json:"items"`
+}
+
+func (ReadSnapshot) Type() string { return TypeReadSnapshot }
+
+// DraftSnapshot is the connect replay of every covered conversation's draft
+// in one frame (#3408). An item with empty Text is a clear, as in DraftSync.
+type DraftSnapshot struct {
+	Items []DraftSync `json:"items"`
+}
+
+func (DraftSnapshot) Type() string { return TypeDraftSnapshot }
+
+// ScrollSnapshot is the connect replay of every covered conversation's
+// stored scroll position in one frame (#3408).
+type ScrollSnapshot struct {
+	Items []ScrollSync `json:"items"`
+}
+
+func (ScrollSnapshot) Type() string { return TypeScrollSnapshot }
+
+// PinSnapshot is the connect replay of every covered conversation's whole
+// pinned-message set in one frame (#3408). Each item is absolute, as in
+// PinSync; a conversation absent from it has never had its set written.
+type PinSnapshot struct {
+	Items []PinSync `json:"items"`
+}
+
+func (PinSnapshot) Type() string { return TypePinSnapshot }
+
+// ConvPinSnapshot is the connect replay of every covered conversation's
+// roster pin in one frame (#3408), as ConvPinSync items.
+type ConvPinSnapshot struct {
+	Items []ConvPinSync `json:"items"`
+}
+
+func (ConvPinSnapshot) Type() string { return TypeConvPinSnapshot }
 
 // ViewingPut reports the conversation this device is showing the user right now
 // (app->server, #2202): the app is in the foreground (Android) or its window is

@@ -74,30 +74,3 @@ func (h *Hub) handleConvPin(client *wsClient, f fap.ConvPinPut) {
 	}
 	h.broadcastExcept(client, fap.ConvPinSync{ConversationID: f.ConversationID, Pinned: f.Pinned})
 }
-
-// pushConvPins replays the stored conversation pin of every live conversation
-// to a just-connected client, so a device that was offline when the user
-// pinned or unpinned on another device catches up (#2313).
-//
-// replayEmpty is FALSE, for the same reason as pushPins. An unpinned
-// conversation stores "0", which is a NON-empty string and so replays either
-// way — the unpin still reaches a device that was offline for it. A truly
-// empty stored value means something different: this conversation's pin has
-// never been written by any device since the mirror shipped.
-//
-// Replaying THAT as "unpinned" would be a data-loss bug at upgrade. The
-// conversation pin was a per-device preference until this mirror (#1882), and
-// no client build uploads its local pins yet, so every device holds pins the
-// server has never heard of. Sending "not pinned" for every never-written
-// conversation on the first post-upgrade hello would clear them. Skipping it
-// lets the local pins stand until the user's next pin or unpin in that
-// conversation writes the key and makes the server's value authoritative.
-func (h *Hub) pushConvPins(client *wsClient) {
-	h.pushChatScalar(client, chatMetaConvPinned, false, func(convID, v string) fap.ServerFrame {
-		pinned, known := decodeConvPin(v)
-		if !known {
-			return nil
-		}
-		return fap.ConvPinSync{ConversationID: convID, Pinned: pinned}
-	})
-}
