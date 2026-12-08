@@ -4254,6 +4254,10 @@ type wsClient struct {
 	// milliseconds rather than two real seconds (#2540).
 	blockWait time.Duration
 
+	// burst counts what is queued to this socket while its hello is handled
+	// (#3407); nil outside that window, so the send path pays one atomic load.
+	burst atomic.Pointer[connectBurst]
+
 	mu sync.Mutex
 	// No socket-wide "current agent": one socket multiplexes every agent's
 	// conversations concurrently. Each inbound frame names its agent (or its
@@ -4371,9 +4375,13 @@ func newWsClient(ws *websocket.Conn, h *Hub, ip string) *wsClient {
 }
 
 func (c *wsClient) enqueue(wire string) {
+	burst := c.burst.Load()
 	// Fast path: space available (or already closed).
 	select {
 	case c.send <- []byte(wire):
+		if burst != nil {
+			burst.queued(wire, len(c.send))
+		}
 		return
 	case <-c.done:
 		return
@@ -4386,6 +4394,9 @@ func (c *wsClient) enqueue(wire string) {
 	// briefly for space, and if the socket still won't drain it's stalled/dead:
 	// close it so the client reconnects and replays from its true contiguous
 	// mark, healing the gap.
+	if burst != nil {
+		burst.full(false)
+	}
 	wait := enqueueBlockWait
 	if c.blockWait > 0 {
 		wait = c.blockWait
@@ -4394,8 +4405,14 @@ func (c *wsClient) enqueue(wire string) {
 	defer t.Stop()
 	select {
 	case c.send <- []byte(wire):
+		if burst != nil {
+			burst.queued(wire, len(c.send))
+		}
 	case <-c.done:
 	case <-t.C:
+		if burst != nil {
+			burst.markStalled()
+		}
 		// Name the device AND the ip: this line is the ONLY record of the stall,
 		// and without them the culprit can be identified only by correlating
 		// adjacent connect / hello lines by timestamp (#1779, #1782). The ip
@@ -4429,12 +4446,19 @@ func (c *wsClient) enqueue(wire string) {
 // what the client's pull path expects, whereas a hole in the middle is the very
 // thing enqueue's no-drop rule exists to prevent.
 func (c *wsClient) enqueueReplay(wire string) bool {
+	burst := c.burst.Load()
 	select {
 	case c.send <- []byte(wire):
+		if burst != nil {
+			burst.queued(wire, len(c.send))
+		}
 		return true
 	case <-c.done:
 		return false
 	default:
+		if burst != nil {
+			burst.full(true)
+		}
 		return false // queue full: back-pressure, not failure
 	}
 }

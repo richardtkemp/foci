@@ -3024,6 +3024,16 @@ build is talking to it — #1782), `wsClient.helloSeen`, checked by
 device=… ip=…`** INFO line in `ServeWS`. The ip is resolved once by
 `clientIPForLog` and cached on `wsClient.ip`, so the disconnect line and the
 outbound-stall WARN can name it too without recomputing (#1782).
+The hello handler also logs one **`connect burst: device=… paletteRefs=<bool>
+resume=N frames=N bytes=N peak=N/256 first_full=N full_waits=N
+replay_refused=N stalled=<bool> took=… by_type=[type:frames/bytesB …]`** INFO
+line per hello (#3407). `wsClient.beginBurst` (just before `pushRoster`) arms a
+`connectBurst` counter on the socket; `enqueue` and `enqueueReplay` record each
+frame queued to that socket while it is armed (from any goroutine), plus each
+time the queue was full and whether the stall timer fired; `endBurst` (end of
+the hello case) disarms it and logs. `by_type` is sorted by bytes, so the frame
+type that fills the `sendBuffer` queue on a reconnect leads. Instrumentation
+only: it changes nothing that is sent.
 That last one exists because the other two cannot identify a socket that dies
 BEFORE its hello: before device-token auth the `deviceID` arrived only in the
 hello frame, which such a socket never sends, so a burst of hello-less connects was unattributable from

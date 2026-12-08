@@ -130,6 +130,11 @@ func (h *Hub) dispatchInbound(client *wsClient, data []byte) {
 		// The replay below catches this device up, consuming any wake it was
 		// sent: reopen its coalescing windows so the next offline message wakes it.
 		h.pusher.deviceConnected(devID)
+		// Count everything queued to this socket from here to the end of the
+		// hello handling, and log it as one INFO line (#3407): the reconnect
+		// burst's makeup by frame type, so the types that fill the queue are
+		// named from the log. Instrumentation only; nothing sent changes.
+		client.beginBurst()
 		roster := h.pushRoster(client)
 		h.pushSettings(client)
 		h.pushReads(client)
@@ -163,6 +168,7 @@ func (h *Hub) dispatchInbound(client *wsClient, data []byte) {
 				_ = idx.SetChatMetadata(b.agent(), "app", b.chatID, "features", b.featuresCSV())
 			}
 		}
+		client.endBurst(client.paletteRefs(), len(f.Resume), len(f.Features))
 
 	case fap.ConversationOpen:
 		h.handleConversationOpen(client, f)
