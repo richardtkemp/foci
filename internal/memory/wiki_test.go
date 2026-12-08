@@ -19,6 +19,19 @@ func TestWikiContent_FrontmatterBecomesTitleHeading(t *testing.T) {
 		{"invalid YAML: block dropped", "---\ntitle: a: b: [\n---\nIntro\n", "Intro"},
 		{"no frontmatter: unchanged", "Intro\n---\n## A\n", "Intro\n---\n## A"},
 		{"unterminated: unchanged", "---\ntitle: T\nIntro\n", "---\ntitle: T\nIntro"},
+		// #3426: a page that repeats its title as a '# Title' line after the
+		// frontmatter. The H1 is folded into the title heading; kept, it would
+		// end the title heading's section at once (an empty section).
+		{"leading H1 repeats title", "---\ntitle: Render\naliases: [render, render.com]\n---\n\n# Render\n\nIntro.\n\n## A\nx\n",
+			"## Render (aliases: render, render.com)\n\nIntro.\n\n## A\nx"},
+		{"leading H1 repeats an alias, other case", "---\ntitle: Render\naliases: [render.com]\n---\n# RENDER.COM\nIntro\n",
+			"## Render (aliases: render.com)\nIntro"},
+		{"leading H1 differs: kept as an alias", "---\ntitle: Render\naliases: [render]\n---\n\n# Render web service\n\nIntro\n",
+			"## Render (aliases: render, Render web service)\n\nIntro"},
+		{"leading H1, no aliases key", "---\ntitle: T\n---\n# Other name\nIntro\n", "## T (aliases: Other name)\nIntro"},
+		{"H1 after the intro: unchanged", "---\ntitle: T\n---\nIntro\n# T\nx\n", "## T\nIntro\n# T\nx"},
+		{"leading H2: unchanged", "---\ntitle: T\n---\n## T\nIntro\n", "## T\n## T\nIntro"},
+		{"no title: leading H1 kept", "---\nupdated: 2026-01-01\n---\n# T\nIntro\n", "# T\nIntro"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

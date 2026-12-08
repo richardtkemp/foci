@@ -160,3 +160,34 @@ func TestReadWikiSection_PreHeadingHitNamesPageNoFrontmatter(t *testing.T) {
 		})
 	}
 }
+
+// #3426: an OCN wiki page repeats its title as a '# Title' line after the
+// frontmatter. A hit on the title or alias line returns the page intro, not
+// an empty section ended at once by the H1.
+func TestReadWikiSection_LeadingH1TitleHitReturnsIntro(t *testing.T) {
+	const page = "---\ntitle: Render (OCN web service)\naliases: [render, render.com]\nupdated: 2026-12-08\n---\n\n" +
+		"# Render (OCN web service)\n\nRender hosts the OCN web service and its workers.[^1]\n\n[^1]: cam:memory/2026-12-01.md\n\n" +
+		"## Exit plan\n\n- Move to Hetzner.\n"
+	cases := []struct{ name, snippet string }{
+		{"alias", "(aliases: >render<, render.com)"},
+		{"title", "## >Render< (OCN web service)"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			p := writeNote(t, t.TempDir(), "render.md", page)
+			sec, err := ReadWikiSection(p, c.snippet, 1500)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if want := "Render (OCN web service) (aliases: render, render.com)"; sec.Heading != want {
+				t.Errorf("heading = %q, want %q", sec.Heading, want)
+			}
+			if !strings.Contains(sec.Text, "Render hosts the OCN web service") {
+				t.Errorf("section lost the intro: %q", sec.Text)
+			}
+			if strings.Contains(sec.Text, "Move to Hetzner") {
+				t.Errorf("section runs into the next section: %q", sec.Text)
+			}
+		})
+	}
+}

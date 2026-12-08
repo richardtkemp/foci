@@ -25,6 +25,9 @@ import (
 // intro without the block; a title or alias query still matches the
 // heading line. Level 2, not 1: a section ends at the next heading of the
 // same or a higher level, so a `#` line would swallow the whole page.
+// A `# Title` line that opens the page after the block is folded into the
+// heading (#3426, leadingH1): its text becomes an alias unless it repeats
+// the title or an alias.
 
 // WikiSkips reports whether relPath (relative to the wiki's dir) is not
 // wiki content: under `_meta/`, or the root `index.md`.
@@ -113,11 +116,60 @@ func frontmatterToHeading(text string) string {
 	default:
 		add(v)
 	}
+	if h1, after, ok := leadingH1(rest); ok {
+		rest = after
+		if !hasNameFold(title, aliases, h1) {
+			aliases = append(aliases, h1)
+		}
+	}
 	heading := "## " + title
 	if len(aliases) > 0 {
 		heading += " (aliases: " + strings.Join(aliases, ", ") + ")"
 	}
 	return heading + "\n" + rest
+}
+
+// leadingH1 reports whether text's first non-blank line is a level-1
+// heading (`# X`), and returns its text and what follows that line. A page
+// that repeats its title as a `# Title` line after the frontmatter (the OCN
+// wiki's pages do, #3426) has that line folded into the title heading:
+// kept, it would end the title heading's section at once, so a title or
+// alias hit would read an empty section.
+func leadingH1(text string) (h1, after string, ok bool) {
+	rest := text
+	for {
+		line, next, more := strings.Cut(rest, "\n")
+		l := strings.TrimRight(line, " \t\r")
+		if l == "" {
+			if !more {
+				return "", text, false
+			}
+			rest = next
+			continue
+		}
+		t, isH1 := strings.CutPrefix(l, "# ")
+		if !isH1 {
+			return "", text, false
+		}
+		if t = oneLine(strings.TrimRight(strings.TrimSpace(t), "#")); t == "" {
+			return "", text, false
+		}
+		return t, next, true
+	}
+}
+
+// hasNameFold reports whether name equals title or one of aliases, case
+// folded.
+func hasNameFold(title string, aliases []string, name string) bool {
+	if strings.EqualFold(title, name) {
+		return true
+	}
+	for _, a := range aliases {
+		if strings.EqualFold(a, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // oneLine collapses s's whitespace runs, newlines included, to one space.
