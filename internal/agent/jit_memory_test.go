@@ -395,3 +395,49 @@ func TestJITRunCtx_Default(t *testing.T) {
 		t.Fatalf("settings RunTimeout = %s", s.RunTimeout)
 	}
 }
+
+// #3421 (Dick 2026-12-08, "mine and agent's"): JIT runs in every root
+// session, a named one ('i', foci send -s) as well as a chat root. A typed or
+// spoken user message and a delivered agent message there each write a run
+// row; a branch or spawn under any root writes none.
+func TestJIT_RootSessions_NamedRunsBranchesDoNot(t *testing.T) {
+	roots := []string{"test/c1", "test/iiocn-wiki-seed", "test/i1700000000"}
+	for _, sk := range roots {
+		h := newJITHarness(t, true, time.Second)
+		close(h.release)
+		ts := jitTurn("what about Plex2Shell web search?")
+		ts.SessionKey = sk
+		p := h.a.startUserJIT(ts)
+		if p == nil {
+			t.Errorf("%s: a user message started no run", sk)
+			continue
+		}
+		<-p.done
+		p.abandon()
+		h.a.jitOnAgentMessage(sk, "I will look at the Plex2Shell web search now.", true, "voice")
+		if !waitFor(5*time.Second, func() bool { return len(h.rows(t)) == 2 }) {
+			t.Errorf("%s: rows = %q, want a user and an agent run", sk, h.rows(t))
+			continue
+		}
+		// The agent run finds the note the user run already sent ("no new
+		// hits", the dedupe): it ran, which is what the gate decides.
+		if got := h.rows(t); got[0] != "user|" || !strings.HasPrefix(got[1], "agent|") || strings.HasPrefix(got[1], "agent|agent:") {
+			t.Errorf("%s: rows = %q, want a user run then an agent run (not a gate skip)", sk, got)
+		}
+	}
+	children := []string{"test/c1/b1700000000", "test/c1/i1700000001", "test/iiocn-wiki-seed/b1700000000", "test/iiocn-wiki-seed/i1700000001"}
+	for _, sk := range children {
+		h := newJITHarness(t, true, time.Second)
+		close(h.release)
+		ts := jitTurn("what about Plex2Shell web search?")
+		ts.SessionKey = sk
+		if h.a.startUserJIT(ts) != nil {
+			t.Errorf("%s: a child session started a user-message run", sk)
+		}
+		h.a.jitOnAgentMessage(sk, "I will look at the Plex2Shell web search now.", true, "voice")
+		h.a.jitOnSteeredUserMessage(sk, "what about Plex2Shell web search?")
+		if h.runCount() != 0 || len(h.rows(t)) != 0 {
+			t.Errorf("%s: runs=%d rows=%q, want none", sk, h.runCount(), h.rows(t))
+		}
+	}
+}

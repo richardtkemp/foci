@@ -4,7 +4,8 @@
 // user's chat, foci searches the agent's memory; the fast model judges the
 // hits; the relevant notes go to the agent. The search itself is
 // internal/jitmemory; this file decides WHEN it runs and HOW its result
-// reaches the agent:
+// reaches the agent. It runs in every root session, a chat's own or a named
+// one (#3421), never in a branch or spawn:
 //
 //   - a user message (an interactive turn: a platform message or voice) starts
 //     its run when the turn starts and waits at most [jit_memory] wait for it
@@ -12,7 +13,7 @@
 //     foci-added context. A later one is sent as for an agent message;
 //   - a user message steered into a running turn has no turn start to wait
 //     at, so its result is sent as for an agent message;
-//   - an agent message on a chat session (its text reaching the chat) runs
+//   - an agent message on a root session (its text reaching the chat) runs
 //     only on a backend that steers mid-turn (CapMidTurnSteer, Q109); its
 //     result goes to the agent at once through JITDeliverFn, a SkipHolds
 //     injection under trigger jit_memory: it steers into a running turn,
@@ -133,11 +134,14 @@ func (a *Agent) jitForkJudge(sk string, role jitmemory.Role) jitmemory.ForkJudge
 	}
 }
 
-// jitChatSession reports whether sk is a chat's own session (not a spawn,
-// branch or independent session): the "user's chat" of the ticket.
-func jitChatSession(sk string) bool {
+// jitRootSession reports whether sk is a root session: a chat's own session
+// or a named/independent one (foci send -s), not a branch or spawn under
+// either. #3421 (Dick 2026-12-08, "mine and agent's"): JIT runs in every root
+// session, not only chat roots; #3175 asked for "user's chat" runs and the
+// chat-only gate was the implementer's choice, not a ruling.
+func jitRootSession(sk string) bool {
 	k, err := session.ParseSessionKey(sk)
-	return err == nil && k.Type == 'c' && k.IsRoot()
+	return err == nil && k.IsRoot()
 }
 
 // jitPending is one user message's run, which the turn waits for.
@@ -154,10 +158,10 @@ type jitPending struct {
 }
 
 // startUserJIT starts the run for ts's user message, or returns nil when the
-// feature is off or the turn is not a user message on a chat session.
+// feature is off or the turn is not a user message on a root session.
 func (a *Agent) startUserJIT(ts *TurnState) *jitPending {
 	s, on := a.jitSettings()
-	if !on || !isInteractiveTrigger(ts.Trigger) || !jitChatSession(ts.SessionKey) {
+	if !on || !isInteractiveTrigger(ts.Trigger) || !jitRootSession(ts.SessionKey) {
 		return nil
 	}
 	text := strings.TrimSpace(strings.Join(ts.Texts, "\n"))
@@ -276,7 +280,7 @@ func (a *Agent) deliverLateJIT(sk string, out jitmemory.Outcome) {
 // injection (it steers into the same turn when that is still running).
 func (a *Agent) jitOnSteeredUserMessage(sk, text string) {
 	s, on := a.jitSettings()
-	if !on || !jitChatSession(sk) || strings.TrimSpace(text) == "" {
+	if !on || !jitRootSession(sk) || strings.TrimSpace(text) == "" {
 		return
 	}
 	go func() {
@@ -288,7 +292,8 @@ func (a *Agent) jitOnSteeredUserMessage(sk, text string) {
 	}()
 }
 
-// jitOnAgentMessage runs one agent message that reached the user's chat.
+// jitOnAgentMessage runs one agent message that reached the user's chat (a
+// root session's, #3421).
 // delivers is whether the sink carrying the text delivers to a platform chat,
 // and trigger is the trigger of the turn that wrote it ("" = unknown). Both
 // come from the caller, not from a ctx: on a delegated backend the text
@@ -312,7 +317,7 @@ func (a *Agent) jitOnAgentMessage(sk, text string, delivers bool, trigger string
 	}()
 }
 
-// Why an agent message on a chat session was not searched (runs.skipped of
+// Why an agent message on a root session was not searched (runs.skipped of
 // its row; #3176: every such skip is recorded, so a gate that drops every
 // message shows in jit_memory.db instead of passing unseen).
 const (
@@ -328,12 +333,12 @@ const (
 // chains), a silent one, or one that reaches no chat. On a backend without
 // mid-turn steer (Q109) the message is only kept as context for the next
 // short user message. Each of these skips writes a skipped row with its
-// reason. The feature off, empty text or a session that is not a chat's own
-// (a spawn, a branch) returns without a row: those are not messages to the
+// reason. The feature off, empty text or a session that is not a root (a
+// spawn, a branch) returns without a row: those are not messages to the
 // user's chat.
 func (a *Agent) jitAgentMessageRuns(sk, text string, delivers bool, trigger string) (jitmemory.Settings, bool) {
 	s, on := a.jitSettings()
-	if !on || !jitChatSession(sk) || strings.TrimSpace(text) == "" {
+	if !on || !jitRootSession(sk) || strings.TrimSpace(text) == "" {
 		return s, false
 	}
 	skip := ""
