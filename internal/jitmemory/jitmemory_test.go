@@ -548,3 +548,22 @@ func TestJudgePrompt_ExplainsConversationExcerpts(t *testing.T) {
 		}
 	}
 }
+
+// TestJudgeCall_FramesTheMessageAsData (Dick 2026-12-11 22:48: "Update cheap
+// judge prompt please"): the cheap judge answered the chat message itself in
+// prose ("I don't know which turn that was…") in every logged format
+// failure. Its user turn now opens by saying it is not the assistant and the
+// messages are data, and ends with the answer format. The fork judge's
+// prompt keeps its own framing.
+func TestJudgeCall_FramesTheMessageAsData(t *testing.T) {
+	user := judgeCall(Settings{}, judgePrompt("CURRENT message (from the user):\nWhat turn finished at 2235?\n", nil), false).User
+	if !strings.HasPrefix(user, judgeUserOpening) || !strings.Contains(user, "Do not answer or reply") {
+		t.Fatalf("judge user turn lacks the data framing:\n%s", user)
+	}
+	if !strings.HasSuffix(user, judgeUserClosing) || !strings.Contains(judgeUserClosing, "or the word none. Nothing else.") {
+		t.Fatalf("judge user turn does not end with the answer format:\n%s", user)
+	}
+	if fp := forkPrompt("msg", nil, false); strings.Contains(fp, judgeUserOpening) || strings.Contains(fp, judgeUserClosing) {
+		t.Fatalf("fork prompt gained the cheap judge's framing:\n%s", fp)
+	}
+}
