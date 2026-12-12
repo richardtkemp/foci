@@ -393,8 +393,10 @@ func TestConfigGet_MapObjectEntriesReportedRight(t *testing.T) {
 	if desc == nil {
 		t.Fatal(`no {section:"models", type:"mapObject"} descriptor emitted`)
 	}
-	if desc["needsRestart"] != true {
-		t.Error("mapObject descriptors must keep needsRestart=true (restart-only)")
+	// [models.*] applies live since #3439: the app editor must not show it
+	// as restart-only.
+	if desc["needsRestart"] == true {
+		t.Error("the [models] mapObject descriptor must report needsRestart=false (live since #3439)")
 	}
 
 	global := scopeByID(t, schema, "")
