@@ -81,6 +81,28 @@ func AskFastModel(ctx context.Context, a FastAsk) (string, FastCallReport, error
 	return answer, rep, nil
 }
 
+// FastModelReady reports whether AskFastModel can call a model now: the app
+// provider is running and the fast-summary target (pin_summary_model, unset
+// = the [groups] fast model, #3437) resolves and is not off. reason says why
+// not when ready is false. foci's background jobs that default to the fast
+// model (#3440) take their old default when it is not ready.
+func FastModelReady() (ready bool, reason string) {
+	activeMu.RLock()
+	h := activeHub
+	activeMu.RUnlock()
+	if h == nil || h.pinSum == nil {
+		return false, "the app provider is not running"
+	}
+	t := h.pinSum.target(useShared)
+	switch {
+	case t.problem != "":
+		return false, t.problem
+	case t.off():
+		return false, "the fast summary model is off"
+	}
+	return true, ""
+}
+
 // summaryAsk is the fast-summary call a describes, its report written to rep.
 func (a FastAsk) summaryAsk(rep *FastCallReport) summaryAsk {
 	maxInput := a.MaxInput

@@ -26,7 +26,7 @@ When `nudge_auto_extract` is false, the LLM is never called; nudges still fire f
 
 The extraction prompt asks the model to keep `tool_pattern` (not just `every_n_tools`) frequency-disciplined, and to merge overlapping `tool_pattern`/`regex` rules into one instead of emitting several near-duplicates that would all fire on the same event (#1309) — this is best-effort at generation time; the runtime cross-rule cooldown/cap above is the enforced backstop.
 
-The extraction batch run (`ExtractViaBatch`, used by delegated agents — an ordinary turn on an ephemeral child session, recorded in api.db with `purpose='nudge_extraction'`, #1962) uses `nudge_extraction_model` when set; otherwise the backend's batch default (`sonnet` on Claude Code).
+The extraction batch run (`ExtractViaBatch`, used by delegated agents — an ordinary turn on an ephemeral child session, recorded in api.db with `purpose='nudge_extraction'`, #1962) runs only when `nudge_extraction_model` is set (passed to the backend as written). Unset or `""` (#3440), extraction is one direct call to foci's fast model (`ExtractViaFast`: the fast-summary target, `pin_summary_model`, unset the `[groups]` fast model; the character files as the system prompt), on API and delegated agents alike; only when no fast model can be called does it take the old path, on the agent's own model (the batch run, or the API branch session).
 
 ## Trigger types
 
@@ -100,7 +100,7 @@ All options are available in both `[nudge]` (global) and `[[agents]].nudge.*` (p
 | `nudge_cooldown` | int | `5` | Min tool calls between repeating the same rule (also the shared cross-rule window for `tool_pattern`, #1309) |
 | `nudge_max_per_batch` | int | `1` | Max reminders per tool batch (also caps simultaneous regex matches, #1309) |
 | `nudge_max_per_turn` | int | `0` | Max total reminders injected across a whole turn, summed over every trigger. `0` = unlimited (#1309) |
-| `nudge_extraction_model` | string | `""` | Model for the one-shot nudge-extraction LLM call. `""` uses the agent's own model |
+| `nudge_extraction_model` | string | `""` | Model for the one-shot nudge-extraction LLM call, passed to the agent's backend. Unset or `""`: foci's fast model answers directly; the agent's own model only when no fast model can be called (#3440) |
 | `nudge_pre_answer_gate` | bool | `false` | Enable pre-answer verification gate |
 | `nudge_pre_answer_min_tools` | int | `2` | Min tool iterations before pre-answer gate fires |
 | `nudge_default_enable` | bool | `true` | Enable built-in tool/skill reminders |

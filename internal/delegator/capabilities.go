@@ -285,7 +285,12 @@ type Spec struct {
 	// Caps MUST declare every Capability.
 	Caps map[Capability]Support
 
-	DefaultModel       string        // launch model when neither the session nor config picks one
+	DefaultModel string // launch model when neither the session nor config picks one
+	// FallbackBatchModel is the model foci's own small background jobs
+	// (foci_summary, the /prompts diff summary) run on as a batch when no
+	// batch_model is set and no fast model can be called (#3440); "" = the
+	// agent's own model. Unset batch_model otherwise goes to the fast model.
+	FallbackBatchModel string
 	ModelcapsKey       string        // modelcaps record key ("family") for this backend
 	LedgerKey          string        // cost-ledger backend its turns book under (required)
 	ClosesTurnActivity bool          // closes each turn's ledger activity itself (CC: background subagents outlive the turn)

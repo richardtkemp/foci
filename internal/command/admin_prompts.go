@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"foci/internal/config"
 	"foci/internal/delegator"
@@ -624,6 +625,8 @@ const promptDiffSystemPrompt = "You are a concise technical assistant. Compare t
 const (
 	promptDiffAPITimeout       = 30 * time.Second
 	promptDiffDelegatedTimeout = 90 * time.Second
+	// promptDiffMaxTokens caps the summary, on the API and fast-model paths.
+	promptDiffMaxTokens = 1024
 )
 
 func isDelegated(cc CommandContext) bool {
@@ -634,20 +637,25 @@ func isDelegated(cc CommandContext) bool {
 func buildDiffSummary(ctx context.Context, cc CommandContext, customText, defaultText, name string) (string, error) {
 	prompt := fmt.Sprintf("Below are two versions of the %q prompt. These prompts are injected into AI agent sessions to guide agent behaviour during specific operations (compaction, keepalive, memory formation, etc).\n\n--- DEFAULT (embedded) ---\n%s\n\n--- CURRENT (resolved from config) ---\n%s\n\nConcisely summarise: 1) what the default version instructs the agent to do, 2) what the current version instructs, 3) key differences.", name, defaultText, customText)
 
-	// Delegated agents have no model resolver or API client: run the summary
-	// as a batch on the agent's own backend, so it is costed and traced like
-	// any turn. The model is the agent's batch_model (backend_config), else
-	// the agent's own (#2032).
+	// Delegated agents have no model resolver or API client. With
+	// batch_model set the summary runs as a batch on the agent's backend
+	// (costed and traced like any turn, #2032); unset, foci's fast model
+	// answers directly; with no fast model, a batch on the fallback model
+	// (#3440, DelegatedManager.RunBackgroundJob).
 	if isDelegated(cc) {
 		callCtx, cancel := context.WithTimeout(ctx, promptDiffDelegatedTimeout)
 		defer cancel()
 		mgr := cc.Agent.DelegatedManager
-		text, err := mgr.RunBatch(callCtx, delegator.BatchRequest{
+		text, _, err := mgr.RunBackgroundJob(callCtx, delegator.BatchRequest{
 			Prompt:          prompt,
 			SystemPrompt:    promptDiffSystemPrompt,
-			Model:           mgr.BatchModel,
 			OwnerSessionKey: tools.SessionKeyFromContext(ctx),
 			Purpose:         delegator.BatchPurposePromptDiff,
+		}, delegator.FastCall{
+			What:      "prompt diff summary",
+			MaxTokens: promptDiffMaxTokens,
+			MaxInput:  utf8.RuneCountInString(prompt) + 1, // both prompt versions, uncut
+			Timeout:   promptDiffAPITimeout,
 		})
 		return strings.TrimSpace(text), err
 	}
@@ -678,7 +686,7 @@ func buildDiffSummary(ctx context.Context, cc CommandContext, customText, defaul
 
 	req := &provider.MessageRequest{
 		Model:      cheapModel,
-		MaxTokens:  1024,
+		MaxTokens:  promptDiffMaxTokens,
 		Messages:   []provider.Message{{Role: "user", Content: provider.TextContent(prompt)}},
 		RoutingFor: routingFor,
 	}

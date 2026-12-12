@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"foci/internal/delegator"
 )
@@ -19,13 +21,20 @@ type BatchRunner interface {
 	RunBatch(ctx context.Context, req delegator.BatchRequest) (string, error)
 }
 
-// BatchSummariser implements Summariser by dispatching through the agent's
-// own DelegatedManager.RunBatch — i.e. through whichever backend
-// (claude-code, codex, opencode) the agent is actually configured to use.
-//
-// It never names a model on its own: a model name is backend-specific, so it
-// passes the agent's configured batch_model (backend_config, #2032) verbatim,
-// and with none the batch runs on the agent's own model.
+// BackgroundJobRunner is what BatchSummariser needs from the agent's
+// DelegatedManager (foci/internal/agent; declared here for the reason
+// BatchRunner is): RunBackgroundJob picks the job's model (#3440): a set
+// batch_model runs a batch on the agent's backend, unset goes to foci's fast
+// model, and with no fast model a batch on the fallback model.
+type BackgroundJobRunner interface {
+	RunBackgroundJob(ctx context.Context, req delegator.BatchRequest, fast delegator.FastCall) (text, model string, err error)
+}
+
+// BatchSummariser implements Summariser for a delegated agent through its
+// DelegatedManager.RunBackgroundJob: with batch_model set, a batch on
+// whichever backend (claude-code, codex, opencode) the agent uses, the
+// model passed verbatim (#2032); unset, foci's fast model answers directly
+// (#3440).
 type BatchSummariser struct {
 	// runner is a lazy accessor rather than a captured value: the tool
 	// registry (and this summariser) is built by buildExecRegistry BEFORE
@@ -33,23 +42,28 @@ type BatchSummariser struct {
 	// configureDelegated) — capturing the manager at construction time would
 	// capture nil. By the time Summarise() actually executes at runtime,
 	// agent setup has long finished and the manager is live.
-	runner func() BatchRunner
+	runner func() BackgroundJobRunner
 
-	model         func() string // the agent's batch_model; "" = the agent's own model. Called fresh per Summarise
 	workDir       string
 	agentID       string
 	maxInputChars func() int // 0 disables cap; called fresh per Summarise
 }
 
-// NewBatchSummariser builds the batch-dispatch summariser. runner is called
-// fresh on each Summarise to resolve the current BatchRunner (nil if the
-// agent's delegation isn't wired up yet — reported as an error, not a panic).
-// model returns the agent's batch_model ("" = the agent's own model); workDir/agentID populate the delegator.BatchRequest (empty
-// values fall back to the manager's own StartOpts).
-func NewBatchSummariser(runner func() BatchRunner, model func() string, workDir, agentID string, maxInputChars func() int) *BatchSummariser {
+// Fast-model limits of a foci_summary call: the answer cap the API
+// summariser uses, and room for a cold provider.
+const (
+	summaryFastMaxTokens = 4096
+	summaryFastTimeout   = 120 * time.Second
+)
+
+// NewBatchSummariser builds the delegated-agent summariser. runner is called
+// fresh on each Summarise to resolve the current runner (nil if the agent's
+// delegation isn't wired up yet — reported as an error, not a panic).
+// workDir/agentID populate the delegator.BatchRequest (empty values fall back
+// to the manager's own StartOpts).
+func NewBatchSummariser(runner func() BackgroundJobRunner, workDir, agentID string, maxInputChars func() int) *BatchSummariser {
 	return &BatchSummariser{
 		runner:        runner,
-		model:         model,
 		workDir:       workDir,
 		agentID:       agentID,
 		maxInputChars: maxInputChars,
@@ -57,7 +71,7 @@ func NewBatchSummariser(runner func() BatchRunner, model func() string, workDir,
 }
 
 // Summarise dispatches the content+prompt envelope through the resolved
-// BatchRunner and returns its trimmed text response.
+// runner and returns its trimmed text response.
 func (s *BatchSummariser) Summarise(ctx context.Context, content []byte, prompt, filePath string) (string, error) {
 	content = CapInputChars(content, s.maxInputChars())
 
@@ -69,15 +83,21 @@ func (s *BatchSummariser) Summarise(ctx context.Context, content []byte, prompt,
 		return "", fmt.Errorf("batch summariser: no BatchRunner available (delegated manager not yet configured)")
 	}
 
-	model := s.model()
-	result, err := br.RunBatch(ctx, delegator.BatchRequest{
-		Prompt:          summaryUserMessage(content, prompt, filePath),
+	user := summaryUserMessage(content, prompt, filePath)
+	result, model, err := br.RunBackgroundJob(ctx, delegator.BatchRequest{
+		Prompt:          user,
 		SystemPrompt:    summarySystemPrompt,
-		Model:           model,
 		WorkDir:         s.workDir,
 		AgentID:         s.agentID,
 		OwnerSessionKey: SessionKeyFromContext(ctx),
 		Purpose:         delegator.BatchPurposeSummary,
+	}, delegator.FastCall{
+		What:      "foci_summary",
+		MaxTokens: summaryFastMaxTokens,
+		// The content is already capped above (max_summary_input_chars);
+		// the fast call must not cut it again at its own default.
+		MaxInput: utf8.RuneCountInString(user) + 1,
+		Timeout:  summaryFastTimeout,
 	})
 	if err != nil {
 		return "", err

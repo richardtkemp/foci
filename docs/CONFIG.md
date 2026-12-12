@@ -1144,7 +1144,7 @@ Available in both `[nudge]` and `[agents.nudge]`.
 | `nudge_cooldown` | int | `5` | Minimum tool calls between repeating the same reminder. Prevents spam. Also the shared cross-rule window for `tool_pattern` — see docs/NUDGE.md#1309. |
 | `nudge_max_per_batch` | int | `1` | Maximum reminders injected per tool batch. Also caps simultaneous regex matches on one message. |
 | `nudge_max_per_turn` | int | `0` | Maximum total reminders injected across a whole turn, summed over every trigger type. `0` = unlimited. |
-| `nudge_extraction_model` | string | `""` | Model for the one-shot nudge-extraction LLM call. `""` uses the agent's own model. |
+| `nudge_extraction_model` | string | `""` | Model for the one-shot nudge-extraction LLM call, passed to the agent's backend. Unset or `""`: foci's fast model answers directly (the fast-summary target: `pin_summary_model`, unset the `[groups]` fast model, #3440); the agent's own model only when no fast model can be called. |
 | `nudge_pre_answer_gate` | bool | `false` | Enable pre-answer verification gate. When the model wants to end a turn after 2+ tool calls, inject pre_answer reminders and let it reconsider once. |
 | `nudge_pre_answer_min_tools` | int | `2` | Minimum tool call iterations before the pre-answer gate fires. |
 | `nudge_default_enable` | bool | `true` | Enable built-in tool/skill reminders. When enabled, periodically reminds the agent which tools and skills are available. |
@@ -1812,7 +1812,7 @@ ID is sent in `thread/start`. `/model` uses the same resolver for per-session
 overrides and persists the canonical `codex/<id>` value; resumed sessions apply
 that override in their next `turn/start`.
 
-`batch_model` is the model foci's own small background jobs run on — the `foci_summary` tool and the `/prompts diff` summary — named as the agent's backend names models (`haiku` for Claude Code, `provider/model` for opencode) and passed to the backend as written. It wins over the global `[cc_backend]` / `[opencode_backend]` `batch_model`; with none set those jobs run on the agent's own model. foci never picks a model for a batch itself: consolidation, nudge extraction (unless `nudge_extraction_model` is set) and the spawn tool's one-shot modes (unless the spawn names a `model`) run on the agent's own model.
+`batch_model` is the model foci's own small background jobs run on — the `foci_summary` tool and the `/prompts diff` summary — named as the agent's backend names models (`haiku` for Claude Code, `provider/model` for opencode) and passed to the backend as written. It wins over the global `[cc_backend]` / `[opencode_backend]` `batch_model`; `""` runs those jobs on the agent's own model. With none set (#3440, Dick 2026-12-12: internal-use model keys default to the fast model), the jobs leave the backend and foci's fast model answers them directly (the fast-summary target: `[platforms.app] pin_summary_model`, unset the `[groups]` fast model), booked on the calling session; only when no fast model can be called (no fast or powerful group, `pin_summary_model = "off"`, the app provider not running) do they run as a batch on the old default: `haiku` on Claude Code, the agent's own model elsewhere. Live: a change applies to the next job. Nudge extraction follows the same rule with `nudge_extraction_model`. Consolidation and the spawn tool's one-shot modes (unless the spawn names a `model`) run on the agent's own model.
 
 Per-agent `allowed_tools` accepts either a comma-separated string (`"Bash(git:*), Read"`) or a TOML array (`["Bash(git:*)", "Read"]`). It is merged with the global `[cc_backend] default_allowed_tools` list (see below) before launch — you don't need to repeat the defaults here.
 
@@ -1849,9 +1849,10 @@ Applies to every agent whose `backend` is `claude-code`:
 
 # batch_model — model for foci's own small background jobs (foci_summary, the
 # /prompts diff summary) on every CC agent, passed to Claude Code as written.
-# Factory default (applied when the key is not set in TOML): "haiku".
-# Set "" to run them on each agent's own model. A per-agent
-# backend_config.batch_model overrides this.
+# Unset: foci's fast model answers them directly, outside Claude Code
+# (pin_summary_model, unset the [groups] fast model); haiku only when no fast
+# model can be called. Set "" to run them on each agent's own model. A
+# per-agent backend_config.batch_model overrides this. Live.
 # batch_model = "haiku"
 ```
 
@@ -2115,8 +2116,10 @@ Applies to every agent whose `backend` is `opencode`:
 
 # batch_model — model for foci's own small background jobs (foci_summary, the
 # /prompts diff summary) on every opencode agent, as opencode names it
-# (provider/model). No default: empty = each agent's own model. A per-agent
-# backend_config.batch_model overrides this.
+# (provider/model). Unset: foci's fast model answers them directly (as for
+# [cc_backend]); each agent's own model only when no fast model can be
+# called. Set "" for each agent's own model. A per-agent
+# backend_config.batch_model overrides this. Live.
 # batch_model = "zai-coding-plan/glm-4.6"
 ```
 

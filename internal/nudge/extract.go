@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
+	"unicode/utf8"
 
 	"foci/internal/delegator"
 	"foci/internal/log"
@@ -167,15 +169,13 @@ type Extractor struct {
 	canPostTool  bool
 	canPreAnswer bool
 
-	// Model optionally overrides the model ExtractViaBatch uses for the
-	// batch extraction run. Empty (the default, set by the constructor)
-	// leaves it to the backend's cheap batch default
-	// (delegator.BatchModelDefaulter; CC: sonnet). Set via the exported field
-	// rather than a constructor param so existing callers/tests are
-	// unaffected. The branch-session path (Extract) has no equivalent model
-	// override since it inherits the live session's own model. (#1309:
-	// extraction previously had no way to use a cheaper/different model than
-	// the hardcoded default.)
+	// Model is [nudge] nudge_extraction_model: the model ExtractViaBatch
+	// passes to the agent's backend. Empty (unset) = the caller uses
+	// ExtractViaFast, foci's fast model (#3440), and only when no fast model
+	// can be called the old path: a batch (or, on an API agent, a branch
+	// session) on the agent's own model. The branch-session path (Extract)
+	// has no model override: it inherits the live session's own model.
+	// (#1309: extraction previously had no way to use a cheaper model.)
 	Model string
 }
 
@@ -341,7 +341,55 @@ func (e *Extractor) ExtractViaBatch(ctx context.Context, runner BatchRunner, own
 	if err != nil {
 		return fmt.Errorf("nudge extraction (batch): %w", err)
 	}
+	return e.saveResponse(hash, response)
+}
 
+// Fast-model limits of an extraction call (#3440): the reply is a JSON
+// array of every rule, and the character files are tens of thousands of
+// characters.
+const (
+	extractFastMaxTokens = 16000
+	extractFastTimeout   = 5 * time.Minute
+)
+
+// ExtractViaFast runs rule extraction as one direct call to foci's fast
+// model (#3440: an unset nudge_extraction_model defaults to the fast model),
+// booked on ownerKey. The system prompt is the character files, as in
+// ExtractViaBatch. ok is false when no fast model can be called: nothing was
+// done, and the caller takes the old path (the agent's own model).
+func (e *Extractor) ExtractViaFast(ctx context.Context, call delegator.FastCaller, ownerKey string) (ok bool, err error) {
+	hash, needed := e.NeedsExtraction()
+	if !needed {
+		e.logger().Infof("character files unchanged, skipping extraction")
+		return true, nil
+	}
+	if call == nil {
+		return false, nil
+	}
+	prompt := e.buildExtractionPrompt()
+	response, model, ok, err := call(ctx, delegator.FastCall{
+		What:      "nudge extraction",
+		System:    e.characterSystemPrompt(),
+		User:      prompt,
+		MaxTokens: extractFastMaxTokens,
+		MaxInput:  utf8.RuneCountInString(prompt) + 1,
+		Timeout:   extractFastTimeout,
+		Session:   ownerKey,
+		AgentID:   e.agentID,
+	})
+	if !ok {
+		return false, nil
+	}
+	if err != nil {
+		return true, fmt.Errorf("nudge extraction (fast model): %w", err)
+	}
+	e.logger().Infof("extracted nudge rules via the fast model (hash=%s, model=%s)", hash[:16], model)
+	return true, e.saveResponse(hash, response)
+}
+
+// saveResponse parses an extraction response and saves its rules under
+// hash.
+func (e *Extractor) saveResponse(hash, response string) error {
 	rules, err := ParseExtractionResponse(response)
 	if err != nil {
 		return fmt.Errorf("parse nudge extraction: %w", err)

@@ -743,7 +743,7 @@ Each line is `ID: ccstream | opencode | codex`. A ✗ names the grep run in that
 - M4: `gw/main.go` modelcaps fetcher for `BackendCCStream` | ✗ grep `modelcaps` | `cx/modelcaps.go:refreshModelCaps` → `publishModelCaps`
 - M5: `cc/lifecycle.go:Start` (`--effort`), `cc/control.go:SendControl` | n/a | `cx/control.go` `pendingEffort`
 - `voice_mode`: `cc/voicemode.go` | n/a | `cx/voicemode.go`
-- M7: `gw/agents_delegated.go:foldGlobalBackendConfig` (`batch_model`) → `DelegatedManager.BatchModel` — backend-neutral
+- M7: the resolved snapshot's `BatchModel` keys → `gw/agents_delegated.go:batchModelFor` (by `Spec.ConfigFamily`, fallback `Spec.FallbackBatchModel`) → `DelegatedManager.BatchModelFn` / `RunBackgroundJob` — backend-neutral; unset goes to foci's fast model outside the backend (#3440)
 - M8: `cc/handlers.go:OnSystem` `model_refusal_fallback` | ✗ grep `fallback|reroute` | `cx/reader.go` `model/rerouted`
 - `streaming` (thinking): `cc/handlers.go:OnStreamEvent` | `oc/handlers.go:handleReasoningPart` | `cx/handlers.go:onReasoningDelta`
 

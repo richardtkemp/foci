@@ -13,12 +13,6 @@ var DefaultCCAllowedTools = []string{
 	"MultiEdit(/tmp/**)",
 }
 
-// DefaultCCBatchModel is the factory default for CCBackendConfig.BatchModel:
-// foci's own small background batches (foci_summary, the /prompts diff
-// summary) on Claude Code agents run on haiku unless [cc_backend] batch_model
-// says otherwise ("" = the agent's own model).
-const DefaultCCBatchModel = "haiku"
-
 // fociConfigApprovalSubcommands are the `foci config` subcommands that change
 // foci.toml only after the user approves the change in chat (#3232).
 var fociConfigApprovalSubcommands = []string{"set", "unset", "add"}

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"foci/internal/account"
+	"foci/internal/config"
 	"foci/internal/delegator"
 	"foci/internal/delegator/accounting"
 	"foci/internal/log"
@@ -106,12 +107,18 @@ type DelegatedManager struct {
 	// rather than probing an instance (#2154). The zero Spec supports nothing.
 	Spec delegator.Spec
 
-	// BatchModel is the model foci's own small background batches name
-	// (foci_summary, the /prompts diff summary): the agent's folded
-	// backend_config batch_model, passed to the backend as written. Empty =
-	// the agent's own model. RunBatch never applies it by itself: a caller
-	// that wants it puts it in BatchRequest.Model.
+	// BatchModel is a fixed batch_model for foci's own small background
+	// jobs, used only when BatchModelFn is nil (tests): non-empty counts as
+	// set. RunBatch never applies it by itself; RunBackgroundJob does.
 	BatchModel string
+	// BatchModelFn returns the agent's live batch_model resolution
+	// (config.ResolveBatchModel off the resolved snapshot, #3440), so a
+	// config edit reaches the next job. nil = BatchModel.
+	BatchModelFn func() config.ResolvedBatchModel
+	// FastCall answers a background job with foci's fast model when no
+	// batch_model is set (#3440). nil = no fast model: the job runs as a
+	// batch on the fallback model.
+	FastCall delegator.FastCaller
 
 	// AttachDelivery binds session-scoped delivery (SessionEvents) to a backend
 	// at creation/respawn (setBackendCallbacks), so it is attached ONCE per

@@ -836,6 +836,58 @@ func TestPromptsCommandDiffDelegatedRunsBatch(t *testing.T) {
 	}
 }
 
+// TestPromptsCommandDiffDelegatedUnsetUsesFastModel (#3440): with no
+// batch_model set, the delegated diff summary is answered by foci's fast
+// model, carrying both prompt versions, and no batch is launched. Fail-arm:
+// before #3440 it ran a batch on the agent's backend.
+func TestPromptsCommandDiffDelegatedUnsetUsesFastModel(t *testing.T) {
+	be := &startModelBackend{}
+	var fastCalls []delegator.FastCall
+	dm := &agent.DelegatedManager{
+		AgentID:      "helen",
+		StartOpts:    delegator.StartOptions{AgentID: "helen", WorkDir: t.TempDir(), Model: "opus"},
+		NewBackend:   func() (delegator.Delegator, error) { return be, nil },
+		BatchModelFn: func() config.ResolvedBatchModel { return config.ResolvedBatchModel{Fallback: "haiku"} },
+		FastCall: func(_ context.Context, c delegator.FastCall) (string, string, bool, error) {
+			fastCalls = append(fastCalls, c)
+			return "FAST SUMMARY", "vendor/fast", true, nil
+		},
+	}
+	batches := 0
+	dm.RunBatchTurn = func(context.Context, string, string, string) (string, error) {
+		batches++
+		return "BATCH SUMMARY", nil
+	}
+	cc := promptsCC(PromptsData{
+		AgentID:       "helen",
+		Prompts:       []PromptInfo{{Label: "keepalive"}},
+		ResolvedTexts: map[string]string{"keepalive": "custom keepalive"},
+		DefaultTexts:  map[string]string{"keepalive": "default keepalive"},
+	})
+	cc.Agent = &agent.Agent{AgentID: "helen", DelegatedManager: dm}
+	cc.ResolvedLive = config.NewLiveValue(&config.ResolvedAgentConfig{})
+
+	result, err := PromptsCommand().Execute(tools.WithSessionKey(context.Background(), "helen/c1"), Request{Args: "diff keepalive"}, cc)
+	if err != nil {
+		t.Fatalf("Execute diff: %v", err)
+	}
+	t.Cleanup(func() { _ = os.Remove(result.DocPath) })
+	if batches != 0 || len(be.models) != 0 || len(fastCalls) != 1 {
+		t.Fatalf("batches %d (models %q), fast calls %d; want one fast call and no batch", batches, be.models, len(fastCalls))
+	}
+	c := fastCalls[0]
+	if !strings.Contains(c.User, "custom keepalive") || !strings.Contains(c.User, "default keepalive") || c.Session != "helen/c1" || c.AgentID != "helen" {
+		t.Errorf("fast call = %+v, want both versions, the session and the agent", c)
+	}
+	body, err := os.ReadFile(result.DocPath)
+	if err != nil {
+		t.Fatalf("read DocPath: %v", err)
+	}
+	if !strings.Contains(string(body), "## Summary\n\nFAST SUMMARY") {
+		t.Errorf("diff file lacks the fast summary:\n%s", body)
+	}
+}
+
 // promptsCaptureClient records the one request buildDiffSummary's API path
 // sends. ProviderRouting/RoutingFor are json:"-" fields, invisible to a
 // wire-capture server, so this stub observes them on the request object.

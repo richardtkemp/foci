@@ -327,10 +327,11 @@ type CCBackendConfig struct {
 	// BatchModel is the model foci's own small background jobs (foci_summary,
 	// the /prompts diff summary) run on for every CC-backed agent, passed to
 	// Claude Code as written. Per-agent backend_config.batch_model wins. When
-	// the key is absent it is DefaultCCBatchModel (load.go); set to "" for the
-	// agent's own model. No tag default: a tag would re-apply over an
-	// explicit "".
-	BatchModel string `toml:"batch_model" desc:"Model for foci's own small background jobs (foci_summary, the /prompts diff summary) on Claude Code agents, passed to Claude Code as written. Default haiku; set \"\" for the agent's own model. Per-agent backend_config.batch_model wins"`
+	// the key is absent the jobs go to foci's fast model, with haiku
+	// (ccstream's Spec.FallbackBatchModel) only when no fast model can be
+	// called (#3440); set to "" for the agent's own model.
+	// No tag default: a tag would re-apply over an explicit "".
+	BatchModel string `toml:"batch_model" hot:"turn" desc:"Model for foci's own small background jobs (foci_summary, the /prompts diff summary) on Claude Code agents, passed to Claude Code as written; set \"\" for the agent's own model. Per-agent backend_config.batch_model wins (default: unset, foci's fast model answers the job directly, outside Claude Code: platforms.app.pin_summary_model, which unset is the [groups] fast model; haiku when no fast model can be called)"`
 }
 
 // SandboxConfig holds extra filesystem grants for delegated backend sandboxes.
@@ -369,7 +370,7 @@ type BackendConfig struct {
 	LogLevel          *string  `toml:"log_level"          desc:"opencode serve --log-level (empty = INFO)"`
 	Port              *int     `toml:"port"               desc:"TCP port for the opencode serve subprocess (0 = auto-pick)"`
 	DefaultPermission *string  `toml:"default_permission" desc:"opencode permission mode applied at Start to the session's own ruleset: ask, allow, or deny"`
-	BatchModel        *string  `toml:"batch_model"        desc:"Model for foci's own small background jobs on this agent (foci_summary, the /prompts diff summary), passed to the backend as written (e.g. haiku for Claude Code). Unset = the agent's own model. Overrides the [cc_backend] / [opencode_backend] batch_model"`
+	BatchModel        *string  `toml:"batch_model"        hot:"turn" desc:"Model for foci's own small background jobs on this agent (foci_summary, the /prompts diff summary), passed to the backend as written (e.g. haiku for Claude Code); \"\" = the agent's own model. Overrides the [cc_backend] / [opencode_backend] batch_model (default: the global batch_model; unset there too, foci's fast model answers the job directly, outside the backend: platforms.app.pin_summary_model, which unset is the [groups] fast model; when no fast model can be called, haiku on Claude Code and the agent's own model elsewhere)"`
 	// AddDirs (#3123): foci passes one --add-dir per entry to every Claude
 	// Code launch of the agent (chat sessions, branches, forks, spawns; not a
 	// restricted batch). Re-read from the config file at each CC launch.
@@ -597,7 +598,7 @@ type NudgeConfig struct {
 	NudgeCooldown                   *int    `toml:"nudge_cooldown"                                    hot:"turn" desc:"Minimum number of tool calls that must pass before the same nudge reminder can fire again, so it does not repeat every batch. Default 5"`
 	NudgeMaxPerBatch                *int    `toml:"nudge_max_per_batch"                               hot:"turn" desc:"Maximum number of different nudge reminders that can be injected after a single batch of tool calls. Default 1"`
 	NudgeMaxPerTurn                 *int    `toml:"nudge_max_per_turn"                                hot:"turn" desc:"Maximum total nudge reminders injected across a whole turn, summed over every trigger. 0 (default) = unlimited"`
-	NudgeExtractionModel            *string `toml:"nudge_extraction_model"                            hot:"turn" desc:"Model used for the one-shot LLM call that extracts nudge rules from character files. Leave unset to use the agent's own model"`
+	NudgeExtractionModel            *string `toml:"nudge_extraction_model"                            hot:"turn" desc:"Model used for the one-shot LLM call that extracts nudge rules from character files, passed to the agent's backend as written (default: unset or empty, foci's fast model answers the call directly, outside the backend: platforms.app.pin_summary_model, which unset is the [groups] fast model; the agent's own model when no fast model can be called)"`
 	NudgePreAnswerGate              *bool   `toml:"nudge_pre_answer_gate"                             hot:"turn" desc:"Before ending a turn, gives the agent one chance to reconsider against pre-answer reminders once it has made a few tool calls. Off by default"`
 	NudgePreAnswerMinTools          *int    `toml:"nudge_pre_answer_min_tools"          default:"2"   hot:"turn" desc:"Minimum tool calls in the current turn before the pre-answer verification gate is allowed to trigger"`
 	NudgeDefaultEnable              *bool   `toml:"nudge_default_enable"              default:"true"  hot:"turn" desc:"Turns on the built-in reminders that tell the agent which tools and skills are available"`

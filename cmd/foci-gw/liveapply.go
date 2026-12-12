@@ -312,6 +312,10 @@ var (
 	// snapshot, so any field a consumer reaches this way goes hot by adding
 	// it here + a `hot` tag.
 	liveApplyResolvedAddrs = []string{
+		// foci's own background jobs read batch_model off the snapshot
+		// (ResolvedAgentConfig.BatchModel, DelegatedManager.BatchModelFn,
+		// #3440).
+		"cc_backend.batch_model", "opencode_backend.batch_model", "agent.backend_config.batch_model",
 		"voice.tts", "voice.tts_order", "voice.tts_rate", "voice.stt",
 		"agent.voice.tts", "agent.voice.tts_order", "agent.voice.tts_rate", "agent.voice.stt",
 		"voice.stream_eot_threshold", "voice.stream_eot_timeout", "voice.stream_silence_timeout",

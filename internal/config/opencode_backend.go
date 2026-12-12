@@ -47,8 +47,10 @@ type OpencodeBackendConfig struct {
 	LogLevel string `toml:"log_level" desc:"opencode serve --log-level (empty = INFO)"`
 
 	// BatchModel is the model foci's own small background jobs run on for
-	// every opencode agent, as opencode names it (provider/model). No
-	// default: opencode has no model name foci could assume. Per-agent
+	// every opencode agent, as opencode names it (provider/model). Absent,
+	// the jobs go to foci's fast model, with the agent's own model only when
+	// no fast model can be called (#3440); an
+	// explicit "" is the agent's own model. Per-agent
 	// backend_config.batch_model wins.
-	BatchModel string `toml:"batch_model" desc:"Model for foci's own small background jobs (foci_summary, the /prompts diff summary) on opencode agents, named as opencode expects (provider/model). Empty = the agent's own model. Per-agent backend_config.batch_model wins"`
+	BatchModel string `toml:"batch_model" hot:"turn" desc:"Model for foci's own small background jobs (foci_summary, the /prompts diff summary) on opencode agents, named as opencode expects (provider/model); set \"\" for the agent's own model. Per-agent backend_config.batch_model wins (default: unset, foci's fast model answers the job directly, outside opencode: platforms.app.pin_summary_model, which unset is the [groups] fast model; the agent's own model when no fast model can be called)"`
 }

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"foci/internal/command"
 	"foci/internal/compaction"
 	"foci/internal/config"
+	"foci/internal/delegator"
 	"foci/internal/modelcaps"
 	"foci/internal/nudge"
 	"foci/internal/platform"
@@ -231,33 +233,40 @@ func setupNudgeSystem(ag *agent.Agent, acfg config.AgentConfig, nc config.Resolv
 			go func() {
 				ctx := context.Background()
 
-				// Select the extraction attempt; branch setup (API path) happens
-				// once, outside the retry loop, so only the extraction itself is
-				// re-run.
-				var attempt func() error
+				// Select the extraction attempt. legacy is the path on the
+				// agent's own backend; the API branch is created once, on
+				// first use, outside the retry loop, so only the extraction
+				// itself is re-run.
+				var legacy func() error
 				if ag.DelegatedManager != nil {
 					// Delegated: a batch run — an ordinary turn on an ephemeral
 					// child of the default session, no platform delivery (#1962).
-					nudgeLog.Infof("agent %s: delegated extraction via batch run", acfg.ID)
-					attempt = func() error { return extractor.ExtractViaBatch(ctx, ag.DelegatedManager, parentKey) }
+					legacy = func() error {
+						nudgeLog.Infof("agent %s: delegated extraction via batch run", acfg.ID)
+						return extractor.ExtractViaBatch(ctx, ag.DelegatedManager, parentKey)
+					}
 				} else {
 					// API: branch from the most recent session.
-					parentKey := defaultSessionKeyFor(ag, acfg.ID)
-					if parentKey == "" {
-						nudgeLog.Warnf("agent %s: no default session for extraction branch", acfg.ID)
-						return
+					var branchKey string
+					legacy = func() error {
+						if branchKey == "" {
+							if parentKey == "" {
+								return fmt.Errorf("no default session for extraction branch")
+							}
+							key, err := sessions.CreateBranchWithOptions(parentKey, session.BranchOptions{
+								NoResetHook: true,
+								BranchType:  "nudge-extraction",
+							})
+							if err != nil {
+								return fmt.Errorf("create branch: %w", err)
+							}
+							ag.SetSessionNoCompact(key, true)
+							branchKey = key
+						}
+						return extractor.Extract(ctx, ag, branchKey)
 					}
-					branchKey, err := sessions.CreateBranchWithOptions(parentKey, session.BranchOptions{
-						NoResetHook: true,
-						BranchType:  "nudge-extraction",
-					})
-					if err != nil {
-						nudgeLog.Warnf("agent %s: create branch: %v", acfg.ID, err)
-						return
-					}
-					ag.SetSessionNoCompact(branchKey, true)
-					attempt = func() error { return extractor.Extract(ctx, ag, branchKey) }
 				}
+				attempt := nudgeExtractAttempt(ctx, extractor, nudgeFastCaller, parentKey, legacy)
 
 				// Re-run the extractor up to nudgeExtractMaxAttempts times: the
 				// model occasionally returns malformed JSON, and a fresh sample
@@ -285,6 +294,28 @@ func setupNudgeSystem(ag *agent.Agent, acfg config.AgentConfig, nc config.Resolv
 		}
 	}
 }
+
+// nudgeExtractAttempt is one nudge extraction attempt for extractor: with
+// nudge_extraction_model unset, foci's fast model answers (#3440), and
+// legacy (the agent's own backend and model) runs only when no fast model
+// can be called; with it set, legacy runs, the model passed as written.
+// ownerKey is the session the fast call is booked on.
+func nudgeExtractAttempt(ctx context.Context, extractor *nudge.Extractor, fast delegator.FastCaller, ownerKey string, legacy func() error) func() error {
+	if extractor.Model != "" {
+		return legacy
+	}
+	return func() error {
+		ok, err := extractor.ExtractViaFast(ctx, fast, ownerKey)
+		if !ok {
+			return legacy()
+		}
+		return err
+	}
+}
+
+// nudgeFastCaller is the fast-model call an unset nudge_extraction_model
+// uses (#3440); a variable so a test can stand in for the app provider.
+var nudgeFastCaller delegator.FastCaller = fociFastCaller
 
 // setupRedaction configures secret redaction on the agent.
 func setupRedaction(ag *agent.Agent, p setupParams, agentStore *secrets.Store) {

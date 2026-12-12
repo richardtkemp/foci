@@ -198,7 +198,7 @@ func TestResolve_AllFieldsPopulated(t *testing.T) {
 			{ID: "telegram", Display: DisplayConfig{TableWrapLines: Ptr(7), TableStyle: Ptr("markdown")}, Telegram: &TelegramSpecific{LongPollTimeout: "45s"}},
 		},
 	}
-	acfg := AgentConfig{Backend: "codex"}
+	acfg := AgentConfig{Backend: "codex", BackendConfig: BackendConfig{BatchModel: Ptr("gpt-5-mini")}}
 
 	rc := Resolve(cfg, acfg)
 

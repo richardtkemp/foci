@@ -4,25 +4,26 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"foci/internal/delegator"
 )
 
-// mockBatchRunner is a tools.BatchRunner test double that records the request
-// it received and returns a canned response (or error).
+// mockBatchRunner is a tools.BackgroundJobRunner test double that records the
+// request and fast-call limits it received and returns a canned response (or
+// error). The model choice is DelegatedManager.RunBackgroundJob's
+// (internal/agent tests).
 type mockBatchRunner struct {
-	gotReq delegator.BatchRequest
-	resp   string
-	err    error
+	gotReq  delegator.BatchRequest
+	gotFast delegator.FastCall
+	resp    string
+	err     error
 }
 
-func (m *mockBatchRunner) RunBatch(_ context.Context, req delegator.BatchRequest) (string, error) {
-	m.gotReq = req
-	return m.resp, m.err
+func (m *mockBatchRunner) RunBackgroundJob(_ context.Context, req delegator.BatchRequest, fast delegator.FastCall) (string, string, error) {
+	m.gotReq, m.gotFast = req, fast
+	return m.resp, "model", m.err
 }
-
-// noModel is an unset batch_model: the batch runs on the agent's own model.
-func noModel() string { return "" }
 
 func TestBatchSummariser_DispatchesViaRunner(t *testing.T) {
 	// Proves BatchSummariser routes the summarise call through the resolved
@@ -31,7 +32,7 @@ func TestBatchSummariser_DispatchesViaRunner(t *testing.T) {
 	t.Parallel()
 
 	runner := &mockBatchRunner{resp: "  the summary  "}
-	s := NewBatchSummariser(func() BatchRunner { return runner }, func() string { return "sonnet" }, "/workdir", "agent-1", func() int { return 0 })
+	s := NewBatchSummariser(func() BackgroundJobRunner { return runner }, "/workdir", "agent-1", func() int { return 0 })
 
 	got, err := s.Summarise(context.Background(), []byte("file content"), "what does this do?", "foo.go")
 	if err != nil {
@@ -41,8 +42,13 @@ func TestBatchSummariser_DispatchesViaRunner(t *testing.T) {
 		t.Errorf("result = %q, want trimmed %q", got, "the summary")
 	}
 
-	if runner.gotReq.Model != "sonnet" || runner.gotReq.Access != delegator.BatchAccessDefault {
-		t.Errorf("Model/Access = %q/%s, want the configured sonnet, default access", runner.gotReq.Model, runner.gotReq.Access)
+	if runner.gotReq.Model != "" || runner.gotReq.Access != delegator.BatchAccessDefault {
+		t.Errorf("Model/Access = %q/%s, want no model (RunBackgroundJob picks it, #3440), default access", runner.gotReq.Model, runner.gotReq.Access)
+	}
+	// The fast-model call must not cut the (already capped) content again
+	// at the fast model's 8000-rune default.
+	if runner.gotFast.MaxInput <= utf8.RuneCountInString(runner.gotReq.Prompt) || runner.gotFast.MaxTokens != summaryFastMaxTokens || runner.gotFast.What == "" {
+		t.Errorf("fast call = %+v, want MaxInput above the prompt's %d runes, MaxTokens %d, a name", runner.gotFast, len(runner.gotReq.Prompt), summaryFastMaxTokens)
 	}
 	if runner.gotReq.WorkDir != "/workdir" || runner.gotReq.AgentID != "agent-1" {
 		t.Errorf("workdir/agent not threaded: %+v", runner.gotReq)
@@ -68,7 +74,7 @@ func TestBatchSummariser_EmptyResponse(t *testing.T) {
 	t.Parallel()
 
 	runner := &mockBatchRunner{resp: "   "}
-	s := NewBatchSummariser(func() BatchRunner { return runner }, noModel, "", "", func() int { return 0 })
+	s := NewBatchSummariser(func() BackgroundJobRunner { return runner }, "", "", func() int { return 0 })
 
 	got, err := s.Summarise(context.Background(), []byte("x"), "prompt", "")
 	if err != nil {
@@ -84,7 +90,7 @@ func TestBatchSummariser_RunnerError(t *testing.T) {
 	t.Parallel()
 
 	runner := &mockBatchRunner{err: errBoom}
-	s := NewBatchSummariser(func() BatchRunner { return runner }, noModel, "", "", func() int { return 0 })
+	s := NewBatchSummariser(func() BackgroundJobRunner { return runner }, "", "", func() int { return 0 })
 
 	_, err := s.Summarise(context.Background(), []byte("x"), "prompt", "")
 	if err == nil {
@@ -101,7 +107,7 @@ func TestBatchSummariser_NilRunner(t *testing.T) {
 	// ag.DelegatedManager (see agents_delegated.go).
 	t.Parallel()
 
-	s := NewBatchSummariser(func() BatchRunner { return nil }, noModel, "", "", func() int { return 0 })
+	s := NewBatchSummariser(func() BackgroundJobRunner { return nil }, "", "", func() int { return 0 })
 
 	_, err := s.Summarise(context.Background(), []byte("x"), "prompt", "")
 	if err == nil || !strings.Contains(err.Error(), "no BatchRunner available") {
@@ -115,7 +121,7 @@ func TestBatchSummariser_CapsInput(t *testing.T) {
 	t.Parallel()
 
 	runner := &mockBatchRunner{resp: "ok"}
-	s := NewBatchSummariser(func() BatchRunner { return runner }, noModel, "", "", func() int { return 5 })
+	s := NewBatchSummariser(func() BackgroundJobRunner { return runner }, "", "", func() int { return 5 })
 
 	_, err := s.Summarise(context.Background(), []byte("0123456789"), "prompt", "")
 	if err != nil {

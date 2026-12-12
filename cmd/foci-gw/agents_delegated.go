@@ -393,7 +393,10 @@ func configureDelegated(ag *agent.Agent, p setupParams, shared *sharedAgentSetup
 		AgentID:      agentID,
 		BackendType:  backendName,
 		Spec:         spec,
-		BatchModel:   config.DerefStr(bc.BatchModel),
+		// foci's own background jobs: the live batch_model, else the fast
+		// model, else the fallback (#3440).
+		BatchModelFn: func() config.ResolvedBatchModel { return batchModelFor(p.resolvedLive.Load().BatchModel, spec) },
+		FastCall:     fociFastCaller,
 		// A depth leaf's backend refuses every subagent path but foci_spawn
 		// (#2625). Asked at each backend Start, so a resumed leaf keeps it.
 		DepthLeaf: tools.InDepthLeaf,
@@ -649,6 +652,22 @@ func foldGlobalBackendConfig(cfg *config.Config, spec delegator.Spec, bc config.
 		}
 	}
 	return bc
+}
+
+// batchModelFor picks the batch_model that applies to an agent of spec's
+// backend (#3440): its own backend_config key, else the global key of the
+// backend's config family; Fallback is the backend's FallbackBatchModel.
+func batchModelFor(keys config.ResolvedBatchModels, spec delegator.Spec) config.ResolvedBatchModel {
+	k := keys.Agent
+	if !k.Set {
+		switch spec.ConfigFamily {
+		case delegator.ConfigFamilyClaudeCode:
+			k = keys.CCBackend
+		case delegator.ConfigFamilyOpencode:
+			k = keys.OpencodeBackend
+		}
+	}
+	return config.ResolvedBatchModel{Model: k.Model, Set: k.Set, Fallback: spec.FallbackBatchModel}
 }
 
 // backendPromptKind selects which chat a backend prompt is shown in (#2275):
@@ -1737,18 +1756,17 @@ func liveValue[T any](agentID, configPath string, protect func(string) error, wh
 func newBatchSummariser(p setupParams, agLazy func() *agent.Agent) *tools.BatchSummariser {
 	acfg := p.acfg
 	// Delegated agents dispatch the summary tool through the agent's own
-	// DelegatedManager.RunBatch (BatchSummariser) — i.e. through whichever
-	// backend (claude-code, codex, opencode) the agent is actually configured
-	// to use (#1317). The model is the agent's batch_model (its folded
-	// backend_config) when set, else the agent's own model — never a fixed
-	// name the backend may not resolve (#2032). (API agents use
-	// APISummariser.)
+	// DelegatedManager.RunBackgroundJob (BatchSummariser): with batch_model
+	// set, a batch on whichever backend (claude-code, codex, opencode) the
+	// agent is configured to use (#1317), the model passed verbatim (#2032);
+	// unset, foci's fast model answers directly, and with no fast model a
+	// batch on the fallback model (#3440). (API agents use APISummariser.)
 	//
 	// The runner closure resolves ag.DelegatedManager lazily: buildExecRegistry
 	// runs BEFORE configureDelegated assigns ag.DelegatedManager (see below),
 	// so capturing it now would capture nil — by the time Summarise() actually
 	// executes, setup has long finished.
-	return tools.NewBatchSummariser(func() tools.BatchRunner {
+	return tools.NewBatchSummariser(func() tools.BackgroundJobRunner {
 		if agLazy == nil {
 			return nil
 		}
@@ -1757,11 +1775,6 @@ func newBatchSummariser(p setupParams, agLazy func() *agent.Agent) *tools.BatchS
 			return nil
 		}
 		return a.DelegatedManager
-	}, func() string {
-		if a := agLazy(); a != nil && a.DelegatedManager != nil {
-			return a.DelegatedManager.BatchModel
-		}
-		return ""
 	},
 		acfg.Workspace, acfg.ID, func() int { return p.resolvedLive.Load().Summary.MaxSummaryInputChars })
 }

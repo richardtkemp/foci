@@ -103,7 +103,9 @@ var spec = delegator.Spec{
 		delegator.CapAccounts:                 delegator.Yes(),
 	},
 
-	DefaultModel:       "opus",
+	DefaultModel: "opus",
+	// Claude Code's cheap batch model, the batch_model default before #3440.
+	FallbackBatchModel: "haiku",
 	ModelcapsKey:       modelcaps.BackendCCStream,
 	LedgerKey:          accounting.BackendCCStream,
 	ClosesTurnActivity: true,
