@@ -30,6 +30,7 @@ import (
 // the two cannot drift apart.
 type agentEnv struct {
 	cfg             *config.Config // the startup config: frozen, read-only (liveapply.go rule)
+	models          *liveModels    // the live [models.*] table: cfg's, then each live edit's (#3439)
 	configPath      string
 	clients         *clientRegistry
 	si              sessionInfra
@@ -101,6 +102,7 @@ func (e *agentEnv) buildAgent(acfg config.AgentConfig) *agentInstance {
 	inst := setupAgent(setupParams{
 		acfg:            acfg,
 		cfg:             e.cfg,
+		models:          e.models,
 		configPath:      e.configPath,
 		clientProvider:  e.clients,
 		sessions:        e.si.sessions,
@@ -197,7 +199,7 @@ func (e *agentEnv) buildAgent(acfg config.AgentConfig) *agentInstance {
 	// not on its next reconnect (#2157).
 	inst.ag.SetOnAliasChanged(app.NotifyAliasChanged)
 
-	mainLog.Infof("agent %q ready (model=%s, workspace=%s)", acfg.ID, inst.ag.Model, acfg.Workspace)
+	mainLog.Infof("agent %q ready (model=%s, workspace=%s)", acfg.ID, inst.ag.DefaultModel(), acfg.Workspace)
 	return inst
 }
 

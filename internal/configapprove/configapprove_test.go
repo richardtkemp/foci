@@ -41,6 +41,8 @@ type harness struct {
 	// (a restart-only key); applyErr makes it fail.
 	notLive  bool
 	applyErr error
+	// liveNote is what the fake LiveNote returns for every path (#3439).
+	liveNote string
 }
 
 func newHarness(t *testing.T) *harness {
@@ -78,6 +80,11 @@ func newHarness(t *testing.T) *harness {
 			h.mu.Lock()
 			defer h.mu.Unlock()
 			return !h.notLive
+		},
+		LiveNote: func(config.KeyPath) string {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			return h.liveNote
 		},
 		AfterFunc: func(_ time.Duration, f func()) func() bool {
 			h.mu.Lock()
@@ -549,6 +556,39 @@ func TestApprove_LiveApplyErrorNeedsRestart(t *testing.T) {
 	got := h.outcome(st.ID)
 	if got.Outcome != Applied || !strings.Contains(got.Restart, "restart") || !strings.Contains(got.Restart, "applier broke") {
 		t.Fatalf("outcome = %+v, want applied with Restart naming the error", got)
+	}
+}
+
+// TestApprove_LiveNoteSaysWhen proves #3439 requirement 3: a live-applied
+// path whose change reaches some consumers later (a model group: the next
+// turn, not a running one) carries that note in the outcome and the edited
+// prompt, and no restart notice.
+func TestApprove_LiveNoteSaysWhen(t *testing.T) {
+	h := newHarness(t)
+	h.liveNote = "each API agent's next turn uses it"
+	st := h.set("agent_loop.max_tool_loops", "20")
+	reply := h.prompt(0).OnAnswer(true)
+	if !strings.Contains(reply, "Applied live: each API agent's next turn uses it") || strings.Contains(reply, "restart") {
+		t.Errorf("reply = %q, want the live note and no restart notice", reply)
+	}
+	got := h.outcome(st.ID)
+	if got.Outcome != Applied || got.Live != h.liveNote || got.Restart != "" {
+		t.Fatalf("outcome = %+v, want applied with Live = the note and no Restart", got)
+	}
+}
+
+// TestApprove_LiveNoteNotOnRestartOnly is its control: a path that did not
+// apply live says restart, never "applied live", even if a note exists.
+func TestApprove_LiveNoteNotOnRestartOnly(t *testing.T) {
+	h := newHarness(t)
+	h.notLive = true
+	h.liveNote = "each API agent's next turn uses it"
+	st := h.set("agent_loop.max_tool_loops", "20")
+	if reply := h.prompt(0).OnAnswer(true); strings.Contains(reply, "Applied live") {
+		t.Errorf("reply = %q, want no live note on a restart-only path", reply)
+	}
+	if got := h.outcome(st.ID); got.Live != "" || got.Restart == "" {
+		t.Fatalf("outcome = %+v, want Restart set and no Live", got)
 	}
 }
 

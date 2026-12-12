@@ -149,7 +149,7 @@ func resolveSharedSetup(p setupParams) *sharedAgentSetup {
 	// here would also trip the resolver's no-API-agent guard on every use.
 	var groupResolver *config.GroupResolver
 	if !p.acfg.IsDelegated() {
-		groupResolver = config.NewGroupResolver(p.resolved.Groups, p.cfg.Models, p.cfg.HasAPIAgent()) // static-cfg:ignore: initial construction only — live edits arrive via GroupResolver.Update(), registered per-agent in registerLiveAppliers (liveapply.go)
+		groupResolver = config.NewGroupResolver(p.resolved.Groups, p.modelsOf(), p.cfg.HasAPIAgent()) // static-cfg:ignore: initial construction only — live edits arrive via GroupResolver.Update(), registered per-agent in registerLiveAppliers (liveapply.go)
 	}
 
 	return &sharedAgentSetup{
@@ -207,7 +207,7 @@ func configureUniversal(ag *agent.Agent, p setupParams, compactor *compaction.Co
 	ag.CompactionHandoffMsg = cpc.CompactionHandoffMsg
 	ag.ReloadOnCompact = cpc.ReloadOnCompact
 	ag.TurnLockWarnThreshold = parseDurationDefault(bc.TurnLockWarnThreshold, 0)
-	ag.ModelDefaultsFn = modelDefaultsFn(p.cfg.Models)
+	ag.ModelDefaultsFn = modelDefaultsFn(p.modelsFn())
 
 	// Turn limits (#2281): the per-agent cap from the resolved behavior
 	// cascade; the gateway-wide cap is the one shared limiter built in main.
@@ -248,6 +248,7 @@ type finalizeParams struct {
 	client              provider.Client         // nil for delegated agents
 	clientProvider      provider.ClientProvider // nil for delegated agents
 	fallbackFn          provider.FallbackFunc   // nil for delegated agents
+	fallback            *liveFallback           // fallbackFn's resolver, swapped live (#3439); nil for delegated agents
 	compactionThreshold float64                 // 0 for delegated agents
 	tmuxTool            *tools.Tool             // nil for delegated agents
 	tmuxClearAll        func()                  // nil for delegated agents
@@ -327,6 +328,7 @@ func (s *sharedAgentSetup) finalize(ag *agent.Agent, fp finalizeParams) *agentIn
 		promptSearchDirs:    s.promptSearchDirs,
 		compactionThreshold: fp.compactionThreshold,
 		cfg:                 p.cfg,
+		models:              p.models,
 		configPath:          p.configPath,
 		sessions:            p.sessions,
 		sessionIndex:        p.sessionIndex,
@@ -417,6 +419,8 @@ func (s *sharedAgentSetup) finalize(ag *agent.Agent, fp finalizeParams) *agentIn
 		resolved:         p.resolvedLive,
 		promptSearchDirs: s.promptSearchDirs,
 		skillsDirs:       fp.skillsDirs,
+		fallback:         fp.fallback,
+		models:           p.models,
 		tmuxClearAll:     fp.tmuxClearAll,
 		tmuxWatchCount:   fp.tmuxWatchCount,
 		mcpManager:       fp.mcpManager,

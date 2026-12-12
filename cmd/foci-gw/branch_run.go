@@ -237,7 +237,7 @@ func runBranchTurn(d httpHandlerDeps, inst *agentInstance, parentKey string, par
 	// NoCompact latch is a branch-session property — the send fallback never
 	// had a branch session to latch, so it ignores it (as it always did).
 	if o.Model != "" {
-		if err := applyModelOverride(inst, runKey, o.Model, d.cfg.Models); err != nil {
+		if err := applyModelOverride(inst, runKey, o.Model, inst.modelsOf(d.cfg)); err != nil {
 			return branchTurnResult{}, fmt.Errorf("%w: %w", errBranchBadModel, err)
 		}
 	}

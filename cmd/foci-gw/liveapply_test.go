@@ -414,11 +414,11 @@ func TestLiveApply_RestartRequiredWarns(t *testing.T) {
 	if applied, err := la.Apply("message_transforms", ""); applied || err != nil {
 		t.Fatalf(`Apply("message_transforms", "") = %v, %v; want false, nil`, applied, err)
 	}
-	if applied, err := la.Apply("notify", "startup_notify"); applied || err != nil {
-		t.Fatalf(`Apply("notify", "startup_notify") = %v, %v; want false, nil`, applied, err)
+	if applied, err := la.Apply("sandbox", "writable_roots"); applied || err != nil {
+		t.Fatalf(`Apply("sandbox", "writable_roots") = %v, %v; want false, nil`, applied, err)
 	}
 	out := buf.String()
-	for _, want := range []string{"message_transforms written", "notify.startup_notify written"} {
+	for _, want := range []string{"message_transforms written", "sandbox.writable_roots written"} {
 		if !strings.Contains(out, want) || !strings.Contains(out, "restart") {
 			t.Errorf("no restart-required WARN containing %q; log:\n%s", want, out)
 		}

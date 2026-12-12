@@ -61,13 +61,15 @@ func resolveShowToolCalls(rc *config.ResolvedAgentConfig) string {
 // from [models.*] config by matching the developer/model_id string.
 // Matching is case-insensitive on the whole string (config.ModelKey):
 // "OpenRouter/Qwen/X" in config matches "openrouter/qwen/x" at lookup.
-func modelMetaFn(models map[string]config.ModelConfig) func(string) modelinfo.ModelMeta {
-	if len(models) == 0 {
+// models is read on every lookup, so a live [models.*] edit applies (#3439);
+// a nil getter (no table at all) returns nil.
+func modelMetaFn(models func() map[string]config.ModelConfig) func(string) modelinfo.ModelMeta {
+	if models == nil {
 		return nil
 	}
 	return func(model string) modelinfo.ModelMeta {
 		key := config.ModelKey(model)
-		for _, mc := range models {
+		for _, mc := range models() {
 			if config.ModelKey(mc.Model) == key {
 				return modelinfo.ModelMeta{
 					ContextWindow: int(mc.Context),
@@ -80,14 +82,15 @@ func modelMetaFn(models map[string]config.ModelConfig) func(string) modelinfo.Mo
 
 // modelDefaultsFn returns a function that looks up per-model defaults
 // from [models.*] config by matching the developer/model_id string,
-// case-insensitively (config.ModelKey) — see modelMetaFn.
-func modelDefaultsFn(models map[string]config.ModelConfig) func(string) config.ModelDefaults {
-	if len(models) == 0 {
+// case-insensitively (config.ModelKey) — see modelMetaFn, including the
+// live read of models.
+func modelDefaultsFn(models func() map[string]config.ModelConfig) func(string) config.ModelDefaults {
+	if models == nil {
 		return nil
 	}
 	return func(model string) config.ModelDefaults {
 		key := config.ModelKey(model)
-		for _, mc := range models {
+		for _, mc := range models() {
 			if config.ModelKey(mc.Model) == key {
 				return config.ModelDefaults{
 					Thinking:        string(mc.Thinking),

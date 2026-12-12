@@ -226,7 +226,7 @@ func newAgentLister(agents *agentRegistry) func() []command.AgentInfo {
 			sk := defaultSessionKeyFor(inst.ag, id)
 			var mc int
 			var lastAct string
-			model := inst.ag.Model
+			model := inst.ag.DefaultModel()
 			if sk != "" {
 				mc, _ = inst.ag.Sessions.MessageCount(sk)
 				lastAct = inst.ag.Sessions.LastActivity(sk)

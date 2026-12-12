@@ -280,7 +280,15 @@ procx.PassOpenFileLimitToChildren()                       ← internal/procx, ri
   → newLiveAgentStarter(env, agents, load, warnHook)        ← agent_lifecycle.go; the `/agents new` live start (below)
   → setupTmuxMemoryMonitor(...)                            ← post_agent_setup.go
   → setupMemoryGuard(...)                                  ← post_agent_setup.go
-  → registerLiveAppliers(gwLiveApply, agents)              ← liveapply.go; wires each agent's hot-reloadable config fields (`hot:"turn"` etc.) into the registry created earlier
+  → registerLiveAppliers(gwLiveApply, agents)              ← liveapply.go; wires each agent's hot-reloadable config fields (`hot:"turn"` etc.) into the registry created earlier.
+       [groups]/[groups.calls]/[groups.fallbacks] (map sections; a per-agent key only when it starts with one,
+       mapSectionOf) and [models] (mapObject, Live) share applyModelConfig (#3439): liveModels.Set (the one
+       [models.*] table main builds, newLiveModels, and hands to every agent build as setupParams.models —
+       modelDefaultsFn/modelMetaFn/override resolution read it per call), clients.Reconfigure, then per agent
+       resolved.Store + applyAgentModels (live_models.go): GroupResolver.Update, liveFallback.Set (the one
+       FallbackFunc the agent, compactor, summariser and spawns hold) and Agent.SetDefaultModel (the default
+       tuple SessionModelTuple falls back to, under Agent.defaultMu). liveApply.LiveNote gives config set's
+       "live:" line (configapprove Status.Live)
 
   → signal.Notify(SIGINT, SIGTERM)
   → tools.Spawns.SetStore(sessionIndex)                    ← #2589: background spawns persist to agent_metadata `spawn:<id>`; API direct one-shots too (#2979), their conversation appended to a fresh `spawn` branch session file named in the record (#2984)

@@ -39,6 +39,7 @@ type cmdRegParams struct {
 
 	// Shared infrastructure
 	cfg            *config.Config
+	models         *liveModels // the live [models.*] table (#3439); nil = cfg.Models
 	configPath     string
 	sessions       *session.Store
 	sessionIndex   *session.SessionIndex
@@ -176,7 +177,7 @@ func registerAgentCommands(p cmdRegParams, lastMsgStore *command.LastMessageStor
 			return p.plat.AgentPreFlight(agentID)
 		},
 		ResolveModel: func(input string) string {
-			resolved, err := config.ResolveModel(input, "", p.cfg.Models)
+			resolved, err := config.ResolveModel(input, "", modelsTable(p.models, p.cfg))
 			if err != nil {
 				return input
 			}
@@ -219,7 +220,7 @@ func registerAgentCommands(p cmdRegParams, lastMsgStore *command.LastMessageStor
 		StartTime:             p.startTime,
 		CompactionThreshold:   p.compactionThreshold,
 		ActivityFunc:          app.ResolvedActivity,
-		ModelMetaFn:           modelMetaFn(p.cfg.Models),
+		ModelMetaFn:           modelMetaFn(modelsGetter(p.models, p.cfg)),
 		SecretsStore:          p.store,
 		BitwardenStore:        p.bwStore,
 		BitwardenEnabled:      p.cfg.Bitwarden.Enabled,

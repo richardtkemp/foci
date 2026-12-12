@@ -276,6 +276,7 @@ type Agent struct {
 	turnLocks          map[string]*sync.Mutex // per-session turn serialization
 	metaMu             sync.Mutex
 	meta               map[string]*sessionMeta // per-session metadata
+	defaultMu          sync.RWMutex            // guards Model/Endpoint/Format/Client/CacheStrategy after construction (default_model.go, #3439)
 
 	// branchRootWarms holds, per inheriting branch, the root stamp its first
 	// evidenced model response will make (#2509, cache_evidence.go).

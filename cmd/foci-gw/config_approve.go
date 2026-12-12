@@ -80,6 +80,13 @@ func newConfigApproveService(cfg *config.Config, configPath string, agents *agen
 			section, key := p.LiveApplyAddress()
 			return gwLiveApply.Live(section, key)
 		},
+		LiveNote: func(p config.KeyPath) string {
+			if gwLiveApply == nil {
+				return ""
+			}
+			section, key := p.LiveApplyAddress()
+			return gwLiveApply.LiveNote(section, key)
+		},
 	})
 }
 

@@ -85,8 +85,8 @@ func buildCompactor(p setupParams, fallbackFn provider.FallbackFunc) (*compactio
 		p.cfg.Sessions.CompactionMinMessages,
 		preserveMessages,
 	)
-	compactor.ModelDefaultsFn = modelDefaultsFn(p.cfg.Models)
-	compactor.ModelMetaFn = modelMetaFn(p.cfg.Models)
+	compactor.ModelDefaultsFn = modelDefaultsFn(p.modelsFn())
+	compactor.ModelMetaFn = modelMetaFn(p.modelsFn())
 	compactorBackend := modelcaps.BackendKey(p.acfg.Backend)
 	compactor.ModelCapsFn = func(model string) (modelcaps.Caps, bool) {
 		return modelcaps.LookupFor(compactorBackend, model)

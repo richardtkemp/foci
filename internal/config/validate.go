@@ -464,6 +464,9 @@ func (cfg *Config) Validate(knownBackends []string) error {
 			return fmt.Errorf("[groups] powerful = %q: %w", powerful, err)
 		}
 	}
+	if err := validateGroupModels(cfg); err != nil {
+		return err
+	}
 
 	// Validate endpoint configs
 	validFormats := map[string]bool{"anthropic": true, "openai": true, "gemini": true, "": true}
@@ -856,6 +859,49 @@ func validateModelKeys(models map[string]ModelConfig) error {
 				first.name, first.model, name, model)
 		}
 		seen[key] = seenEntry{name: name, model: model}
+	}
+	return nil
+}
+
+// validateGroupModels checks that every model group, global or per-agent,
+// names a model that resolves (a [models.*] entry or a developer/model_id),
+// and that every groups.calls entry names a group that exists (#3439). A
+// group or call that does not resolve is otherwise accepted, and the call
+// sites that use it fail at runtime; with the groups applying live, config
+// set refuses the change instead.
+func validateGroupModels(cfg *Config) error {
+	for _, name := range sortedKeys(cfg.Groups.Groups) {
+		model := cfg.Groups.Groups[name]
+		if name == GroupPowerful || model == "" {
+			continue // powerful is checked by the caller; "" is an unset group
+		}
+		if _, err := ResolveModel(model, "", cfg.Models); err != nil {
+			return fmt.Errorf("[groups] %s = %q: %w", name, model, err)
+		}
+	}
+	if err := validateCallGroups("groups.calls", cfg.Groups.Calls, cfg.Groups.Groups, nil); err != nil {
+		return err
+	}
+	for _, a := range cfg.Agents {
+		if err := validateCallGroups(fmt.Sprintf("agent %q groups.calls", a.ID), a.Groups.Calls, cfg.Groups.Groups, a.Groups.Groups); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validateCallGroups checks that each call site override in calls names a
+// group defined in global or perAgent.
+func validateCallGroups(section string, calls, global, perAgent map[string]string) error {
+	for _, site := range sortedKeys(calls) {
+		group := calls[site]
+		if _, ok := perAgent[group]; ok {
+			continue
+		}
+		if _, ok := global[group]; ok {
+			continue
+		}
+		return fmt.Errorf("[%s] %s = %q: no such model group (define it in [groups])", section, site, group)
 	}
 	return nil
 }

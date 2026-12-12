@@ -637,6 +637,8 @@ enable_keepalive = true
 
 **Model defaults hierarchy:** Per-model settings (thinking, effort, speed) act as defaults for any session using that model. Session-level overrides via `/thinking`, `/effort`, `/speed` take precedence. Clearing a session override (e.g. `/effort none`) reverts to the model default.
 
+**Live edits (#3439).** Adding, changing or removing a `[models.*]` entry applies without a restart, so a group can point at a model added in the same session (see `[groups]` below for when each agent picks it up).
+
 ### `[[modelinfo]]`
 
 Model registry overrides — pricing, capabilities, and context window for models not in the built-in registry, or partial overrides of existing ones. Each `[[modelinfo]]` block defines one model entry.
@@ -732,6 +734,8 @@ opus = "sonnet"                                          # name → name
 sonnet = "haiku"                                         # chains: opus → sonnet → haiku
 "google/gemini-2.5-pro" = "anthropic/claude-sonnet-4-6"  # cross-endpoint fallback
 ```
+
+**Live edits (#3439).** A change to any `[groups]` key (a group, `calls`, `fallbacks`, global or per-agent) applies without a restart. Each API agent's next turn and side call use it: a session with no `/model` override moves to the new chat model, and fallbacks, per-model defaults and the summary/spawn groups follow. A turn already running finishes on its current model. Delegated agents (claude-code, codex, opencode) keep the model in their `backend_config`; for them a group edit changes only side calls that resolve through the groups, such as the app's fast-summary target. `foci config set` prints this on a `live:` line. A group that names a model that does not resolve (no `[models.*]` entry and not `developer/model_id`), or a `calls` entry that names no defined group, is refused at load and by `foci config set`.
 
 All `[groups]` keys can be overridden per-agent via `[agents.groups]`. Per-agent group values override global; `calls` and `fallbacks` maps are merged (per-agent keys win).
 

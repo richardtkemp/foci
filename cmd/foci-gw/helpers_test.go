@@ -28,7 +28,7 @@ func TestModelDefaultsFn_ThreadsProviderRouting(t *testing.T) {
 		},
 	}
 
-	fn := modelDefaultsFn(models)
+	fn := modelDefaultsFn(func() map[string]config.ModelConfig { return models })
 	if fn == nil {
 		t.Fatal("modelDefaultsFn returned nil for non-empty models map")
 	}
@@ -81,7 +81,7 @@ func TestModelDefaultsFn_CaseInsensitiveModelKey(t *testing.T) {
 		},
 	}
 
-	fn := modelDefaultsFn(models)
+	fn := modelDefaultsFn(func() map[string]config.ModelConfig { return models })
 	if fn == nil {
 		t.Fatal("modelDefaultsFn returned nil for non-empty models map")
 	}
@@ -133,7 +133,7 @@ func TestModelMetaFn_CaseInsensitiveModelKey(t *testing.T) {
 		},
 	}
 
-	fn := modelMetaFn(models)
+	fn := modelMetaFn(func() map[string]config.ModelConfig { return models })
 	if fn == nil {
 		t.Fatal("modelMetaFn returned nil for non-empty models map")
 	}

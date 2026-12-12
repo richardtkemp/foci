@@ -635,7 +635,7 @@ type MapObjectFieldSpec struct {
 // the app config schema reports and edits as named entries with typed
 // sub-fields.
 var mapObjectFieldSpecs = []MapObjectFieldSpec{
-	{Section: "models", Description: "Named model definitions with per-model settings", Required: "model", Fields: []ObjectSubField{
+	{Section: "models", Description: "Named model definitions with per-model settings", Required: "model", Live: true, Fields: []ObjectSubField{
 		{Key: "model", Type: FieldString, Description: "Developer/model ID (e.g. anthropic/claude-sonnet-4-20250514)"},
 		{Key: "endpoint", Type: FieldString, Description: "Explicit endpoint override (empty = auto-select from developer)"},
 		{Key: "thinking", Type: FieldString, Description: "Thinking mode: adaptive, off"},

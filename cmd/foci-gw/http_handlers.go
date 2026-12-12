@@ -406,7 +406,7 @@ func handleSend(d httpHandlerDeps, resolveAgent agentResolver, gate gateEvaluato
 		}
 
 		if req.Model != "" {
-			if err := applyModelOverride(inst, sessionKey, req.Model, d.cfg.Models); err != nil {
+			if err := applyModelOverride(inst, sessionKey, req.Model, inst.modelsOf(d.cfg)); err != nil {
 				http.Error(w, fmt.Sprintf("bad model: %v", err), http.StatusBadRequest)
 				return
 			}

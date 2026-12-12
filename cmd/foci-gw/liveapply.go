@@ -42,6 +42,11 @@ type liveApply struct {
 	// address has no applier. Any key under a registered section triggers the
 	// same whole-section rebuild.
 	mapSectionAppliers map[string]func(fresh *config.Config) error
+
+	// models is the process's live [models.*] table (#3439), replaced by
+	// the [groups]/[models] applier so an agent built later (a live
+	// /agents new) reads the current table too. nil in tests.
+	models *liveModels
 }
 
 // gwLiveApply is the process-wide instance, set early in main (same pattern
@@ -118,7 +123,7 @@ func (la *liveApply) applierFor(section, key string) (func(*config.Config) error
 	defer la.mu.RUnlock()
 	fn := la.appliers[addr]
 	if fn == nil {
-		fn = la.mapSectionAppliers[section]
+		fn = la.mapSectionAppliers[mapSectionOf(section, key)]
 	}
 	if fn == nil {
 		// A mapObject section ([endpoints.*]) edited by key path: section
@@ -130,6 +135,49 @@ func (la *liveApply) applierFor(section, key string) (func(*config.Config) error
 		}
 	}
 	return fn, addr
+}
+
+// mapSectionOf returns the map section an edit at (section, key) falls
+// under, or "" for none. A per-agent edit ("agent", "groups.myteam") is
+// under the map section its key starts with: only those keys, not every
+// per-agent key, take the map applier (#3439 — "agent" used to be a
+// catch-all, so a restart-only per-agent key such as backend reported
+// live).
+func mapSectionOf(section, key string) string {
+	if section != "agent" {
+		return section
+	}
+	best := ""
+	for _, s := range config.MapFieldSections() {
+		if (key == s || strings.HasPrefix(key, s+".")) && len(s) > len(best) {
+			best = s
+		}
+	}
+	return best
+}
+
+// modelSections are the sections whose edit goes through the [groups] /
+// [models] applier (applyModelConfig): its change reaches an API agent's
+// next turn and call, not one already running (LiveNote).
+var modelSections = map[string]bool{"groups": true, "groups.calls": true, "groups.fallbacks": true, "models": true}
+
+// modelsLiveNote is LiveNote's text for a model group or [models.*] edit.
+const modelsLiveNote = "each API agent's next turn and side call use it; a turn already running finishes on its current model. " +
+	"Delegated agents (claude-code, codex, opencode) keep the model in their backend_config; for them it changes only side calls that resolve through the groups, such as the fast-summary target"
+
+// LiveNote says when a live-applied edit at (section, key) reaches its
+// consumers, for an edit that does not reach them all at once (#3439); ""
+// otherwise, and for an edit with no applier (Restart says that instead).
+func (la *liveApply) LiveNote(section, key string) string {
+	if fn, _ := la.applierFor(section, key); fn == nil {
+		return ""
+	}
+	ms := mapSectionOf(section, key)
+	head, _, _ := strings.Cut(section, ".")
+	if modelSections[ms] || head == "models" {
+		return modelsLiveNote
+	}
+	return ""
 }
 
 // Live reports whether Apply(section, key) would find an applier: false
@@ -181,6 +229,15 @@ var (
 	// Apply's mapObject fallback. The client registry swaps each changed
 	// endpoint's client behind the handle callers hold.
 	liveApplyEndpointsAddrs = []string{"endpoints"}
+
+	// A per-agent [[agents.platforms]] element edit (#3439): see the
+	// re-resolve registration in registerLiveAppliers. Not a registry row,
+	// so it is not in TestLiveApplyCoversHotFields' list.
+	liveApplyAgentPlatformsAddrs = []string{"agent.platforms"}
+
+	// [models.*] (#3439) is a mapObject section like [endpoints.*]: one
+	// address for the whole section, served by the [groups] applier.
+	liveApplyModelsAddrs = []string{"models"}
 
 	// #2956: the pin label summary's model and provider order, pushed into
 	// the app hub's summariser (a derived handle).
@@ -287,6 +344,10 @@ var (
 		"behavior.steer_mode", "agent.behavior.steer_mode",
 		"behavior.group_throttle", "agent.behavior.group_throttle",
 		"notify.compaction_notify", "agent.notify.compaction_notify", "platforms.notify.compaction_notify",
+		// #3439: read through LiveConfig().PlatformNotify when a connection
+		// attaches (notifications.go), so a platform still connecting after
+		// startup reads the current value.
+		"notify.startup_notify", "agent.notify.startup_notify", "platforms.notify.startup_notify",
 		"notify.task_list_notify", "agent.notify.task_list_notify", "platforms.notify.task_list_notify",
 		"notify.compaction_debug", "agent.notify.compaction_debug", "platforms.notify.compaction_debug",
 		// #1857: read live by the ccstream rate-limit hook off LiveConfig().
@@ -448,14 +509,27 @@ func registerLiveAppliers(la *liveApply, agents *agentRegistry) {
 		return nil
 	})
 
-	la.register(liveApplyResolvedAddrs, func(fresh *config.Config) error {
+	reResolve := func(fresh *config.Config) error {
 		for _, freshAcfg := range fresh.Agents {
 			if inst, _ := agents.Get(freshAcfg.ID); inst != nil {
 				inst.resolved.Store(config.Resolve(fresh, freshAcfg))
 			}
 		}
 		return nil
-	})
+	}
+	la.register(liveApplyResolvedAddrs, reResolve)
+
+	// A per-agent [[agents.platforms]] element edit is addressed as
+	// ("agent", "platforms") whatever key inside the element it changes
+	// (KeyPath.LiveApplyAddress drops the selector and sub-key). Its
+	// display and notify cascade (PlatformDisplay, PlatformNotify,
+	// StatuslineFor: show_tool_calls, statusline, the notify toggles) is read
+	// through the snapshot, so the re-resolve applies those live. Before
+	// #3439 the "agent" catch-all did this; it stays live here (Dick
+	// 2026-11-11: a touched key never goes from live to restart-only). A
+	// restart-only key in the element (e.g. a bot token) is still reported
+	// live, as it was before.
+	la.register(liveApplyAgentPlatformsAddrs, reResolve)
 
 	// Warning-queue injection levels + rate limit are derived handles (the
 	// queues hold their own live state, not read from the resolved snapshot on
@@ -503,23 +577,44 @@ func registerLiveAppliers(la *liveApply, agents *agentRegistry) {
 	// The SAME applier body already covers it: config.Resolve(fresh, freshAcfg)
 	// merges the per-agent override in regardless of which agent's edit
 	// triggered the reload, since it just re-resolves every agent.
-	mapSections := append([]string{"agent"}, config.MapFieldSections()...)
-	la.registerMapSection(mapSections, func(fresh *config.Config) error {
+	//
+	// The same applier serves [models.*] (#3439, a mapObject section
+	// registered at its bare address): a group names a model entry, so a
+	// group edit and a model edit refresh the same consumers — the live
+	// [models.*] table (gwModels), the client registry (a group or model
+	// may now name an endpoint no client was built for), and per API agent
+	// its group resolver, fallback resolver and default chat model
+	// (applyAgentModels). A running turn finishes on the model it started
+	// with; delegated agents take their model from backend_config and are
+	// untouched (LiveNote says so).
+	mapSections := config.MapFieldSections()
+	applyModelConfig := func(fresh *config.Config) error {
+		if la.models != nil {
+			la.models.Set(fresh.Models)
+		}
+		if gwClients != nil {
+			gwClients.Reconfigure(fresh)
+		}
 		for _, freshAcfg := range fresh.Agents {
 			inst, _ := agents.Get(freshAcfg.ID)
 			if inst == nil {
 				continue
 			}
+			if inst.models != nil && inst.models != la.models {
+				inst.models.Set(fresh.Models)
+			}
 			resolved := config.Resolve(fresh, freshAcfg)
 			inst.resolved.Store(resolved)
-			if inst.ag != nil && inst.ag.GroupResolver != nil {
-				inst.ag.GroupResolver.Update(resolved.Groups, fresh.Models, fresh.HasAPIAgent())
+			if model := applyAgentModels(inst, resolved, fresh); model != "" {
+				configLog.Infof("agent %q: default model now %s", inst.id, model)
 			}
 		}
 		// An unset pin_summary_model follows the fast group (#3437).
 		app.ConfigurePinSummary(fresh)
 		return nil
-	})
+	}
+	la.registerMapSection(mapSections, applyModelConfig)
+	la.register(liveApplyModelsAddrs, applyModelConfig)
 
 	la.register(liveApplyPinSummaryAddrs, func(fresh *config.Config) error {
 		app.ConfigurePinSummary(fresh)

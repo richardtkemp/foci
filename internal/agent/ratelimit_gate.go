@@ -194,7 +194,7 @@ func (a *Agent) sessionRateLimitGate(sessionKey string) (*RateLimitGate, string)
 // acct (nil = no account), creating it if it doesn't exist yet. Thread-safe.
 func (a *Agent) rateLimitGate(endpoint string, acct *account.Account) *RateLimitGate {
 	if endpoint == "" {
-		endpoint = a.Endpoint
+		endpoint = a.defaultEndpoint()
 	}
 	key := rateLimitGateKey{endpoint: endpoint, account: acct.Key()}
 
@@ -344,7 +344,7 @@ func (a *Agent) KeepaliveRateLimited(sessionKey string) (limited bool, reason st
 // user API turns already receive the returned RateLimitedError directly.
 func (a *Agent) engageRateLimit(endpoint string, acct *account.Account, signal ratelimit.Signal, notify bool) time.Time {
 	if endpoint == "" {
-		endpoint = a.Endpoint
+		endpoint = a.defaultEndpoint()
 	}
 	gate := a.rateLimitGate(endpoint, acct)
 	wasLimited, prev := gate.IsLimited()
@@ -371,7 +371,7 @@ func (a *Agent) engageRateLimit(endpoint string, acct *account.Account, signal r
 // hooks. User-triggered delegated turns still run through their coding agent
 // and may probe the limit.
 func (a *Agent) EngageRateLimit(acct *account.Account, signal ratelimit.Signal) {
-	a.engageRateLimit(a.Endpoint, acct, signal, true)
+	a.engageRateLimit(a.defaultEndpoint(), acct, signal, true)
 }
 
 // ReleaseRateLimit opens acct's default-endpoint gate early, when the
@@ -382,14 +382,15 @@ func (a *Agent) EngageRateLimit(acct *account.Account, signal ratelimit.Signal) 
 // Queued system work replays at the next drain tick, as after a natural
 // reopen. An open gate is left as it is, silently.
 func (a *Agent) ReleaseRateLimit(acct *account.Account) {
-	gate := a.rateLimitGate(a.Endpoint, acct)
+	endpoint := a.defaultEndpoint()
+	gate := a.rateLimitGate(endpoint, acct)
 	limited, until := gate.IsLimited()
 	if !gate.Open() {
 		return
 	}
-	a.persistRateLimitDeadline(rateLimitGateKey{endpoint: a.Endpoint, account: acct.Key()}, time.Time{})
+	a.persistRateLimitDeadline(rateLimitGateKey{endpoint: endpoint, account: acct.Key()}, time.Time{})
 	if limited {
-		a.logger().Infof("rate limit gate (%s) released early: the backend reports the limit cleared (was until %s)", a.Endpoint, until.Format(time.Kitchen))
+		a.logger().Infof("rate limit gate (%s) released early: the backend reports the limit cleared (was until %s)", endpoint, until.Format(time.Kitchen))
 	}
 }
 
@@ -397,7 +398,7 @@ func (a *Agent) ReleaseRateLimit(acct *account.Account) {
 // Queued system work remains queued until the normal drain tick replays it.
 func (a *Agent) releaseRateLimit(endpoint string) {
 	if endpoint == "" {
-		endpoint = a.Endpoint
+		endpoint = a.defaultEndpoint()
 	}
 	gate := a.getOrCreateRateLimitGate(endpoint)
 	if gate.Open() {

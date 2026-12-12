@@ -48,6 +48,8 @@ type agentInstance struct {
 	tmuxClearAll     func()                                         // clears tmux tool state (watches, owned sessions)
 	tmuxWatchCount   func() int                                     // returns number of active tmux watches
 	kaRunner         *periodic.Runner                               // keepalive & background work timer
+	models           *liveModels                                    // the live [models.*] table this agent's lookups read (#3439); nil = the config's own (tests)
+	fallback         *liveFallback                                  // the API agent's model fallback resolver, swapped by the live [groups]/[models] applier (#3439); nil for a delegated agent
 	// cancel ends the agent's own context, the parent of every goroutine
 	// its build started (periodic runner, warning dispatchers, notifiers):
 	// the live stop of this one agent (#2787). nil for a test instance.
@@ -108,6 +110,7 @@ type testCanFireState struct {
 type setupParams struct {
 	acfg            config.AgentConfig
 	cfg             *config.Config
+	models          *liveModels // the live [models.*] table (#3439); nil = cfg.Models (tests)
 	resolved        *config.ResolvedAgentConfig
 	resolvedLive    *config.LiveValue[*config.ResolvedAgentConfig] // hot-swappable; same instance as agentInstance.resolved once finalize() runs
 	configPath      string
@@ -205,7 +208,7 @@ func configureAPI(ag *agent.Agent, p setupParams, shared *sharedAgentSetup, comp
 	groupResolver := shared.groupResolver
 	promptSearchDirs := shared.promptSearchDirs
 
-	gc := p.resolved.Groups // static-cfg:ignore: groups.* fields are all maps, invisible to the field registry (walkType skips maps) — no /config set path exists yet, see bucket D (7cc4e649)
+	gc := p.resolved.Groups // static-cfg:ignore: initial construction only — a live [groups]/[models] edit reaches the resolvers and the default model through applyAgentModels (live_models.go, #3439)
 
 	// Resolve agent's primary model via the chat call site
 	primaryResolved := groupResolver.ResolveCall(config.CallChat)
@@ -228,23 +231,15 @@ func configureAPI(ag *agent.Agent, p setupParams, shared *sharedAgentSetup, comp
 		return finalizeParams{}, false
 	}
 
-	// Create fallback resolver for automatic model failover
-	fallbackResolver := config.NewFallbackResolver(gc.Fallbacks, nil, p.cfg.Models)
-
-	// Build provider-level fallback function from config resolver.
-	var fallbackFn provider.FallbackFunc
-	if fallbackResolver != nil {
-		fallbackFn = func(model string) (string, string, string, bool) {
-			rm := fallbackResolver.Resolve(model)
-			if rm == nil {
-				return "", "", "", false
-			}
-			return rm.Developer + "/" + rm.ModelID, rm.Endpoint, rm.Format, true
-		}
-	}
+	// Fallback resolver for automatic model failover. It lives in a holder
+	// the live [groups.fallbacks]/[models.*] applier replaces (#3439), so
+	// every consumer holds the one fallbackFn and follows the swap; with no
+	// fallbacks configured it reports none, as a nil func did.
+	fallback := newLiveFallback(config.NewFallbackResolver(gc.Fallbacks, nil, p.modelsOf()))
+	var fallbackFn provider.FallbackFunc = fallback.Func
 
 	// Set fallback on the compactor now that we have the resolved fallbackFn
-	if compactor != nil && fallbackFn != nil {
+	if compactor != nil {
 		compactor.FallbackFunc = fallbackFn
 	}
 
@@ -285,7 +280,7 @@ func configureAPI(ag *agent.Agent, p setupParams, shared *sharedAgentSetup, comp
 		connMgr:    connMgr,
 		agLazy:     agLazy,
 		summariser: tools.NewAPISummariser(client, p.clientProvider, groupResolver, fallbackFn, func() int { return p.resolvedLive.Load().Summary.MaxSummaryInputChars }).
-			WithRoutingFor(config.RoutingFor(modelDefaultsFn(p.cfg.Models))),
+			WithRoutingFor(config.RoutingFor(modelDefaultsFn(p.modelsFn()))),
 		wakeFn:           shared.wakeScheduleFn,
 		wakeCancelFn:     shared.wakeCancelFn,
 		sessionNotify:    newSessionNotifyFn(p.agentResolverFn, p.ctx, connMgr, "session_notify", app.DeliverAgentMessage),
@@ -390,6 +385,7 @@ func configureAPI(ag *agent.Agent, p setupParams, shared *sharedAgentSetup, comp
 		client:         client,
 		clientProvider: p.clientProvider,
 		fallbackFn:     fallbackFn,
+		fallback:       fallback,
 		tmuxTool:       out.tmuxTool,
 		tmuxClearAll:   out.tmuxClearAll,
 		tmuxWatchCount: out.tmuxWatchCount,

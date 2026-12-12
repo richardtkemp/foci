@@ -126,7 +126,7 @@ func (a *Agent) onAccountLimitReset(acct *account.Account) {
 func (a *Agent) applyLimitReset(acct *account.Account) (gateUntil time.Time, woken int) {
 	// The gates: the default endpoint's (restored from its stored deadline if
 	// this process has not built it yet) and every gate of acct built so far.
-	a.rateLimitGate(a.Endpoint, acct)
+	a.rateLimitGate(a.defaultEndpoint(), acct)
 	a.rateLimitGatesMu.RLock()
 	gates := make(map[rateLimitGateKey]*RateLimitGate, len(a.rateLimitGates))
 	for key, g := range a.rateLimitGates {

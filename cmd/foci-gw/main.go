@@ -319,6 +319,9 @@ Subcommands:
 
 	clients := newClientRegistry(cfg, sec.store, ctx)
 	gwClients = clients
+	// The live [models.*] table every agent's model lookups read (#3439);
+	// the live applier replaces it on a [models.*] or [groups] edit.
+	models := newLiveModels(cfg.Models)
 
 	// ========== Sessions & State ==========
 	si := initSessions(cfg)
@@ -345,6 +348,7 @@ Subcommands:
 	// registered after agent setup (registerLiveAppliers), edits before that
 	// are file-only like any restart-required field.
 	gwLiveApply = newLiveApply(configPath, gwConfigProtect)
+	gwLiveApply.models = models
 	registerTTSLiveApplier(gwLiveApply, ttsVoices, app.NotifySpeechSourcesChanged)
 	registerSTTLiveApplier(gwLiveApply, sttProviders, app.NotifySpeechSourcesChanged)
 
@@ -414,6 +418,7 @@ Subcommands:
 
 	env := &agentEnv{
 		cfg:          cfg,
+		models:       models,
 		configPath:   configPath,
 		clients:      clients,
 		si:           si,
@@ -722,7 +727,7 @@ Subcommands:
 	// Log startup
 	var agentNames []string
 	for _, inst := range agents.All() {
-		agentNames = append(agentNames, fmt.Sprintf("%s(%s)", inst.id, inst.ag.Model))
+		agentNames = append(agentNames, fmt.Sprintf("%s(%s)", inst.id, inst.ag.DefaultModel()))
 	}
 	mainLog.Infof("started %d agent(s): %s", agents.Len(), strings.Join(agentNames, ", "))
 

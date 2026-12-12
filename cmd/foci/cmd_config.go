@@ -286,6 +286,9 @@ func printConfigOutcome(w io.Writer, st configapprove.Status) int {
 		if st.Restart != "" { // written, but the running gateway did not pick it up (#3227)
 			line += "\nrestart needed: " + st.Restart
 		}
+		if st.Live != "" { // applied live, but reaches some consumers later (#3439)
+			line += "\nlive: " + st.Live
+		}
 	case configapprove.Denied:
 		line = fmt.Sprintf("denied: the user did not approve %s; nothing was changed", st.Path)
 	case configapprove.TimedOut:

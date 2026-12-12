@@ -207,6 +207,21 @@ func TestPrintConfigOutcome_RestartNeeded(t *testing.T) {
 	}
 }
 
+// A change that applied live but reaches some consumers later (#3439: a
+// model group reaches the next turn) prints when, on its own "live:" line.
+func TestPrintConfigOutcome_LiveNote(t *testing.T) {
+	var out strings.Builder
+	code := printConfigOutcome(&out, configapprove.Status{Outcome: configapprove.Applied, Path: "groups.fast", New: `"qwen4"`, Old: `"qwen36"`,
+		Live: "each API agent's next turn and side call use it"})
+	if code != 0 {
+		t.Errorf("exit = %d, want 0", code)
+	}
+	want := "applied: groups.fast = \"qwen4\" (was \"qwen36\")\nlive: each API agent's next turn and side call use it\n"
+	if got := out.String(); got != want {
+		t.Errorf("output = %q\nwant     %q", got, want)
+	}
+}
+
 // TestConfigSet_NamesStrayFlag proves #3199 part 2: a flag config does not
 // know is named in the error (not just the usage line), a known flag with no
 // value says so, an attached value never reaches the error line, and a

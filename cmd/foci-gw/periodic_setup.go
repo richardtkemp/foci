@@ -46,7 +46,7 @@ func setupPeriodic(inst *agentInstance, acfg config.AgentConfig, p periodicParam
 	// leave `resolved` nil; the `if resolved != nil` guards below handle it.
 	var resolved *config.ResolvedModel
 	if inst.ag.DelegatedManager == nil {
-		groupResolver := config.NewGroupResolver(inst.LiveConfig().Groups, p.cfg.Models, p.cfg.HasAPIAgent())
+		groupResolver := config.NewGroupResolver(inst.LiveConfig().Groups, inst.modelsOf(p.cfg), p.cfg.HasAPIAgent())
 		resolved = groupResolver.ResolveCall(config.CallChat)
 	}
 
@@ -106,7 +106,7 @@ func setupPeriodic(inst *agentInstance, acfg config.AgentConfig, p periodicParam
 	// It comes from agent.CacheTTL, the resolution the warmth indicator also
 	// uses ([models.*] cache_ttl, then the backend's constant), for the agent's
 	// default model; the runner re-resolves per session via CacheTTLFor.
-	cacheTTL, _ := inst.ag.CacheTTL(inst.ag.Model)
+	cacheTTL, _ := inst.ag.CacheTTL(inst.ag.DefaultModel())
 
 	// Warn on a self-defeating config: if the interval is >= the cache TTL the
 	// window is empty and keepalive can never fire, so warming is silently off.

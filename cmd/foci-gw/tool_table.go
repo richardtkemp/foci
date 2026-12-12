@@ -958,7 +958,7 @@ func (d *toolDeps) getSpawner() *tools.Spawner {
 		spawnDeps.FallbackFunc = d.fallbackFn
 		spawnDeps.FallbackModel = d.resolvedModel
 		spawnDeps.FallbackFormat = d.defaultFormat
-		spawnDeps.ProviderRoutingFor = config.RoutingFor(modelDefaultsFn(d.p.cfg.Models))
+		spawnDeps.ProviderRoutingFor = config.RoutingFor(modelDefaultsFn(d.p.modelsFn()))
 		spawnDeps.MaxToolLoops = func() int { return live.Load().Loop.MaxToolLoops }
 		spawnDeps.ExploreMaxDepth = func() int { return live.Load().Tools.ExploreMaxDepth }
 		// #3100: the explore spawn's read is the main read with the #3076

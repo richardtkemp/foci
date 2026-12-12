@@ -97,6 +97,12 @@ type Status struct {
 	// failed. It says the change takes effect after a foci restart, and why.
 	// Empty when the change applied live.
 	Restart string `json:"restart,omitempty"`
+	// Live is set on an applied path edit that applied live but reaches
+	// some consumers only at a later point (#3439): e.g. a model group
+	// edit reaches each API agent's next turn, not a turn already running.
+	// It says exactly when the change takes effect. Empty when the change
+	// has no such caveat, or did not apply live (Restart is set instead).
+	Live string `json:"live,omitempty"`
 }
 
 // Prompt is what the presenter shows the user.
@@ -136,6 +142,10 @@ type Deps struct {
 	// say before the user decides that the change needs a restart. nil: not
 	// known, and the prompt says nothing.
 	Live func(p config.KeyPath) bool
+	// LiveNote says when a live-applied path reaches its consumers, for a
+	// path whose change does not reach every consumer at once (#3439);
+	// "" when it does. nil: no notes.
+	LiveNote func(p config.KeyPath) string
 	// Now and AfterFunc are the clock, injectable for tests.
 	Now       func() time.Time
 	AfterFunc func(d time.Duration, f func()) (stop func() bool)
@@ -536,8 +546,12 @@ func (s *Service) answer(id string, approve bool) string {
 			return "✅ Approved: " + r.status.Path + "\n\n" + s.statusOf(r).Result
 		}
 		reply := "✅ Applied: " + r.status.Path + " = " + r.status.New
-		if note := s.statusOf(r).Restart; note != "" {
-			reply += "\n\n⚠️ Restart needed: " + note + "."
+		st := s.statusOf(r)
+		if st.Restart != "" {
+			reply += "\n\n⚠️ Restart needed: " + st.Restart + "."
+		}
+		if st.Live != "" {
+			reply += "\n\nℹ️ Applied live: " + st.Live + "."
 		}
 		return reply
 	case Failed:
@@ -570,6 +584,12 @@ func (s *Service) approve(r *request) Outcome {
 			s.mu.Lock()
 			r.status.Restart = note
 			s.mu.Unlock()
+		} else if s.d.LiveNote != nil {
+			if note := s.d.LiveNote(r.path); note != "" {
+				s.mu.Lock()
+				r.status.Live = note
+				s.mu.Unlock()
+			}
 		}
 	}
 	s.resolve(r, Applied, "")

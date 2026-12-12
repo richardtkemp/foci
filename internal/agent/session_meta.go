@@ -322,17 +322,18 @@ func (a *Agent) SessionModelTuple(sessionKey string) ModelTuple {
 			t = a.readModelTuple(rootKey)
 		}
 	}
+	def := a.defaultModelTuple()
 	if t.Model == "" || t.Model == SyntheticModel {
-		return ModelTuple{Model: a.Model, Endpoint: a.Endpoint, Format: a.Format, Client: a.Client}
+		return def
 	}
 	if t.Endpoint == "" {
-		t.Endpoint = a.Endpoint
+		t.Endpoint = def.Endpoint
 	}
 	if t.Format == "" {
-		t.Format = a.Format
+		t.Format = def.Format
 	}
 	if t.Client == nil {
-		t.Client = a.Client
+		t.Client = def.Client
 	}
 	return t
 }

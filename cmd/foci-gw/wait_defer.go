@@ -227,7 +227,7 @@ func refuseDeferred(d httpHandlerDeps, rec defersend.Record) (int, string) {
 		}
 	default:
 		if rec.Model != "" {
-			if err := checkModelOverride(inst, rec.SessionKey, rec.Model, d.cfg.Models); err != nil {
+			if err := checkModelOverride(inst, rec.SessionKey, rec.Model, inst.modelsOf(d.cfg)); err != nil {
 				return http.StatusBadRequest, fmt.Errorf("%w: %w", errBranchBadModel, err).Error()
 			}
 		}
@@ -659,7 +659,7 @@ func (s *deferSweeper) deliver(inst *agentInstance, r defersend.Record) (queued 
 // (queued=false) — the pre-#3063 behaviour, kept for that path only.
 func (s *deferSweeper) deliverSend(inst *agentInstance, r defersend.Record) (queued bool, err error) {
 	if r.Model != "" {
-		if err := applyModelOverride(inst, r.SessionKey, r.Model, s.deps.cfg.Models); err != nil {
+		if err := applyModelOverride(inst, r.SessionKey, r.Model, inst.modelsOf(s.deps.cfg)); err != nil {
 			return false, fmt.Errorf("%w: %w", errBranchBadModel, err)
 		}
 	}

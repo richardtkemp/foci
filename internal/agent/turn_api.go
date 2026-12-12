@@ -250,12 +250,12 @@ func (t *APITransport) InjectNudges(ts *TurnState) {
 // A nil ModelDefaultsFn (no models configured) keeps the agent strategy.
 func (a *Agent) cacheSettingsFor(model string) (strategy, ttl string) {
 	if a.ModelDefaultsFn == nil {
-		return a.CacheStrategy, ""
+		return a.defaultCacheStrategy(), ""
 	}
 	md := a.ModelDefaultsFn(model)
 	strategy = md.CacheStrategy
 	if strategy == "" {
-		strategy = a.CacheStrategy
+		strategy = a.defaultCacheStrategy()
 	}
 	return strategy, md.CacheTTL
 }
