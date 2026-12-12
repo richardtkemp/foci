@@ -40,13 +40,12 @@ import (
 // tasks can be tuned to what the model can take.
 
 const (
-	defaultPinSummaryModel    = "meta-llama/llama-3.1-8b-instruct"
-	defaultPinSummaryProvider = "groq"
-	// defaultPinSummaryEndpoint is the [endpoints] entry the model is called
-	// on. When the config has no such entry (the built-in openrouter entry
-	// exists only when a model group uses it), openRouterChatURL and
-	// pinSummarySecret are used, as before #3012.
-	defaultPinSummaryEndpoint = "openrouter"
+	// openRouterEndpoint is the name of the built-in OpenRouter endpoint.
+	// When the config has no [endpoints] entry of that name (the built-in
+	// entry exists only when a model group uses it), openRouterChatURL and
+	// pinSummarySecret are used, as before #3012. It is not a default: no
+	// fast-summary model, endpoint or provider is hard-coded (#3437).
+	openRouterEndpoint = "openrouter"
 	// pinSummaryOff as the model turns the feature off: every request is
 	// answered at once with an empty summary.
 	pinSummaryOff = "off"
@@ -126,8 +125,11 @@ type summaryTarget struct {
 	maxInFlight int
 }
 
+// off reports whether the target is turned off: its model is off, or it has
+// no model and no problem. A target that has no model because it could not
+// be resolved (problem set) is not off: its calls fail with the problem.
 func (t summaryTarget) off() bool {
-	return t.model == "" || strings.EqualFold(t.model, pinSummaryOff)
+	return (t.model == "" && t.problem == "") || strings.EqualFold(t.model, pinSummaryOff)
 }
 
 // label names the target in the log and the load figures.
@@ -171,44 +173,155 @@ func secretReader(deps platform.ProviderDeps) func(string) (string, bool) {
 	return deps.SecretStore.Get
 }
 
-func newPinSummariser(app *config.AppSpecific, endpoints map[string]config.EndpointConfig, secret func(string) (string, bool)) *pinSummariser {
+func newPinSummariser(app *config.AppSpecific, endpoints map[string]config.EndpointConfig, groups summaryGroups, secret func(string) (string, bool)) *pinSummariser {
 	s := &pinSummariser{openRouterURL: openRouterChatURL, secret: secret}
-	s.configure(app, endpoints)
+	s.configure(app, endpoints, groups)
 	return s
+}
+
+// summaryGroups is what an unset fast-summary key resolves through (#3437,
+// Dick 2026-12-12: "Unset, it should default to the fast group ... i.e.
+// resolve through the same model-group mechanism as everything else"): the
+// model of the [groups] fast group, and the [models] entries.
+type summaryGroups struct {
+	// fast is the fast group's model as [groups] names it (a [models] key
+	// or a developer/model_id); the powerful group's when fast is unset
+	// (the GroupsConfig rule); "" = neither is set.
+	fast   string
+	models map[string]config.ModelConfig
+}
+
+// summaryGroupsOf reads cfg's global [groups] and [models] (zero for a nil
+// cfg).
+func summaryGroupsOf(cfg *config.Config) summaryGroups {
+	if cfg == nil {
+		return summaryGroups{}
+	}
+	fast := strings.TrimSpace(cfg.Groups.Groups[config.GroupFast])
+	if fast == "" {
+		fast = strings.TrimSpace(cfg.Groups.Groups[config.GroupPowerful])
+	}
+	return summaryGroups{fast: fast, models: cfg.Models}
+}
+
+// summaryModelRef is one fast-summary model resolved to what a call needs.
+type summaryModelRef struct {
+	model     string   // the model id sent on the wire
+	endpoint  string   // the [endpoints] entry
+	providers []string // the [models] entry's OpenRouter provider order; nil = none
+	problem   string   // why it could not be resolved ("" = it was)
+}
+
+// resolveSummaryModel resolves ref, a model as a [groups] value or
+// pin_summary_model names it, with the model-group mechanism
+// (config.ResolveModel): a [models] key gives that entry's model id, its
+// endpoint and its provider order; a developer/model_id gives the endpoint
+// its developer selects. endpoint, when set, is used in place of the
+// resolved one. asWritten keeps ref as the wire id when it is not a
+// [models] key (pin_summary_model is "sent as written", #3012).
+func resolveSummaryModel(ref, endpoint string, asWritten bool, models map[string]config.ModelConfig) summaryModelRef {
+	r := summaryModelRef{model: ref, endpoint: endpoint}
+	mc, named := models[strings.ToLower(ref)]
+	if !named && asWritten && endpoint != "" {
+		return r // an explicit model on an explicit endpoint: nothing to resolve
+	}
+	rm, err := config.ResolveModel(ref, endpoint, models)
+	if err != nil {
+		r.problem = fmt.Sprintf("model %q cannot be resolved (%v); name a [models] entry or set its endpoint", ref, err)
+		return r
+	}
+	r.endpoint = rm.Endpoint
+	if named {
+		r.model = rm.ModelID
+		if mc.Provider != nil && len(mc.Provider.Order) > 0 {
+			r.providers = append([]string(nil), mc.Provider.Order...)
+		}
+	} else if !asWritten {
+		r.model = rm.ModelID
+	}
+	return r
 }
 
 // configure applies [platforms.app] pin_summary_model, pin_summary_endpoint,
 // pin_summary_provider and the per-task model and endpoint keys, against the
-// [endpoints] entries. A nil app or an empty field takes the code default (or
-// the pin_summary_* value, for a per-task key), exactly as the platform
-// default layer would.
-func (s *pinSummariser) configure(app *config.AppSpecific, endpoints map[string]config.EndpointConfig) {
-	model, prov, ep := defaultPinSummaryModel, defaultPinSummaryProvider, defaultPinSummaryEndpoint
-	var nameModel, nameEP, secModel, secEP string
+// [endpoints] entries and the model groups. No model, endpoint or provider
+// is hard-coded (#3437): an unset pin_summary_model takes the fast group's
+// model (powerful when fast is unset) on that model's endpoint; an unset
+// pin_summary_endpoint takes the endpoint the model resolves to; an unset
+// pin_summary_provider takes the [models] entry's provider order, else
+// none (OpenRouter picks). An empty per-task key takes the pin_summary_*
+// value, as before.
+func (s *pinSummariser) configure(app *config.AppSpecific, endpoints map[string]config.EndpointConfig, groups summaryGroups) {
+	var model, prov, ep, nameModel, nameEP, secModel, secEP string
 	if app != nil {
-		if m := strings.TrimSpace(app.PinSummaryModel); m != "" {
-			model = m
-		}
-		if p := strings.TrimSpace(app.PinSummaryProvider); p != "" {
-			prov = p
-		}
-		if e := strings.TrimSpace(app.PinSummaryEndpoint); e != "" {
-			ep = e
-		}
+		model = strings.TrimSpace(app.PinSummaryModel)
+		prov = strings.TrimSpace(app.PinSummaryProvider)
+		ep = strings.TrimSpace(app.PinSummaryEndpoint)
 		nameModel, nameEP = strings.TrimSpace(app.AutoNameModel), strings.TrimSpace(app.AutoNameEndpoint)
 		secModel, secEP = strings.TrimSpace(app.ChatSectionsModel), strings.TrimSpace(app.ChatSectionsEndpoint)
 	}
-	providers := parseProviderOrder(prov)
-	or := func(v, def string) string {
-		if v != "" {
-			return v
+	var shared summaryTarget
+	var providers []string
+	switch {
+	case strings.EqualFold(model, pinSummaryOff):
+		shared = summaryTarget{model: model, endpoint: ep}
+	default:
+		var ref summaryModelRef
+		switch {
+		case model != "":
+			ref = resolveSummaryModel(model, ep, true, groups.models)
+		case groups.fast != "":
+			ref = resolveSummaryModel(groups.fast, ep, false, groups.models)
+			if ref.problem != "" {
+				ref.problem = "the fast group's " + ref.problem
+			}
+		default:
+			ref.problem = "pin_summary_model is unset and [groups] sets no fast or powerful model"
 		}
-		return def
+		model, ep, providers = ref.model, ref.endpoint, ref.providers
+		if prov != "" {
+			providers = parseProviderOrder(prov)
+		}
+		if ref.problem != "" {
+			shared = summaryTarget{endpoint: ep, problem: ref.problem}
+		} else {
+			shared = resolveSummaryTarget(model, ep, providers, endpoints)
+		}
+	}
+	if shared.off() || shared.problem != "" {
+		model = "" // a per-task key with no model of its own then has none
+	}
+	// task resolves one task's own keys; both empty = the shared target.
+	task := func(m, e string) summaryTarget {
+		switch {
+		case m == "" && e == "":
+			return shared
+		case strings.EqualFold(m, pinSummaryOff):
+			return summaryTarget{model: m, endpoint: e}
+		case m == "" && model == "":
+			t := shared
+			t.endpoint = e
+			return t
+		case m == "":
+			return resolveSummaryTarget(model, e, providers, endpoints)
+		}
+		if e == "" {
+			e = shared.endpoint
+		}
+		r := resolveSummaryModel(m, e, true, groups.models)
+		if r.problem != "" {
+			return summaryTarget{endpoint: r.endpoint, problem: r.problem}
+		}
+		taskProviders := providers
+		if r.providers != nil && prov == "" {
+			taskProviders = r.providers
+		}
+		return resolveSummaryTarget(r.model, r.endpoint, taskProviders, endpoints)
 	}
 	targets := map[summaryUse]summaryTarget{
-		useShared:   resolveSummaryTarget(model, ep, providers, endpoints),
-		useAutoName: resolveSummaryTarget(or(nameModel, model), or(nameEP, ep), providers, endpoints),
-		useSections: resolveSummaryTarget(or(secModel, model), or(secEP, ep), providers, endpoints),
+		useShared:   shared,
+		useAutoName: task(nameModel, nameEP),
+		useSections: task(secModel, secEP),
 	}
 	s.mu.Lock()
 	s.targets = targets
@@ -232,13 +345,17 @@ func parseProviderOrder(prov string) []string {
 }
 
 // resolveSummaryTarget finds where model on endpoint is called. An endpoint
-// absent from endpoints is an error, except the default (openrouter), which
+// absent from endpoints is an error, except the built-in openrouter, which
 // falls back to the built-in OpenRouter URL and key.
 func resolveSummaryTarget(model, endpoint string, providers []string, endpoints map[string]config.EndpointConfig) summaryTarget {
 	t := summaryTarget{model: model, endpoint: endpoint}
+	if endpoint == "" {
+		t.problem = fmt.Sprintf("model %q has no endpoint; set its endpoint key", model)
+		return t
+	}
 	ec, ok := endpoints[endpoint]
 	if !ok {
-		if endpoint == defaultPinSummaryEndpoint {
+		if endpoint == openRouterEndpoint {
 			t.secret, t.openRouter, t.providers = pinSummarySecret, true, providers
 			return t
 		}
@@ -256,7 +373,7 @@ func resolveSummaryTarget(model, endpoint string, providers []string, endpoints 
 	t.url = strings.TrimRight(base, "/") + "/chat/completions"
 	t.secret = ec.APIKey
 	t.maxInFlight = ec.MaxInFlight
-	t.openRouter = endpoint == defaultPinSummaryEndpoint || strings.Contains(base, "openrouter.ai")
+	t.openRouter = endpoint == openRouterEndpoint || strings.Contains(base, "openrouter.ai")
 	if t.openRouter {
 		t.providers = providers
 	} else if d, err := time.ParseDuration(strings.TrimSpace(ec.HTTPTimeout)); err == nil && d > 0 {
@@ -364,20 +481,33 @@ func (s *pinSummariser) problems() []string {
 // ConfigurePinSummary is the live applier for [platforms.app]
 // pin_summary_model, pin_summary_endpoint, pin_summary_provider,
 // auto_name_model, auto_name_endpoint, chat_sections_model and
-// chat_sections_endpoint, and for [endpoints] (cmd/foci-gw/liveapply.go). A
-// no-op when the app provider is not running. A target that cannot be called
-// after the edit is logged as a warning.
-func ConfigurePinSummary(app *config.AppSpecific, endpoints map[string]config.EndpointConfig) {
+// chat_sections_endpoint, for [endpoints], and for [groups] (an unset
+// pin_summary_model follows the fast group, #3437) (cmd/foci-gw/liveapply.go).
+// A no-op when the app provider is not running. A target that cannot be
+// called after the edit is logged as a warning.
+func ConfigurePinSummary(cfg *config.Config) {
 	activeMu.RLock()
 	h := activeHub
 	activeMu.RUnlock()
 	if h == nil || h.pinSum == nil {
 		return
 	}
-	h.pinSum.configure(app, endpoints)
+	h.pinSum.configure(appSpecificOf(cfg), endpointsOf(cfg), summaryGroupsOf(cfg))
 	if p := h.pinSum.problems(); len(p) > 0 {
 		appLog.Warnf("fast summary: %s; those model calls are off", strings.Join(p, "; "))
 	}
+}
+
+// appSpecificOf returns cfg's [platforms.app] settings (nil when cfg or
+// the app platform is absent).
+func appSpecificOf(cfg *config.Config) *config.AppSpecific {
+	if cfg == nil {
+		return nil
+	}
+	if p := cfg.Platform("app"); p != nil {
+		return p.App
+	}
+	return nil
 }
 
 // openRouterChatRequest is the subset of the OpenAI-compatible chat request
@@ -558,14 +688,14 @@ func summaryWordsOK(summary string, maxWords int) bool {
 // where the call is booked in the cost ledger ("" = no session).
 func (s *pinSummariser) ask(ctx context.Context, a summaryAsk, text, session, agentID string) (string, error) {
 	t := s.target(a.use)
-	if a.model != "" && !t.off() {
+	if a.model != "" && !t.off() && t.problem == "" {
 		t.model = a.model
-	}
-	if t.off() {
-		return "", nil
 	}
 	if t.problem != "" {
 		return "", fmt.Errorf("%s", t.problem)
+	}
+	if t.off() {
+		return "", nil
 	}
 	text = strings.TrimSpace(text)
 	if text == "" {

@@ -17,6 +17,7 @@ import (
 	"foci/internal/epdispatch"
 	"foci/internal/fap"
 	"foci/internal/fastload"
+	"foci/internal/provider"
 )
 
 // openRouterStub is a chat-completions endpoint that records each request and
@@ -66,15 +67,25 @@ func (s *openRouterStub) requests() []map[string]any {
 	return append([]map[string]any(nil), s.bodies...)
 }
 
+// testFastModel is the model of testGroups' fast group, as sent on the wire.
+const testFastModel = "meta-llama/llama-3.1-8b-instruct"
+
+// testGroups is a fast group naming a [models] entry on OpenRouter with a
+// provider order: what an unset pin_summary_* resolves through (#3437).
+var testGroups = summaryGroups{fast: "llama8b", models: map[string]config.ModelConfig{
+	"llama8b": {Model: "openrouter/" + testFastModel, Provider: &provider.ProviderRouting{Order: []string{"groq"}}},
+}}
+
 func testSummariser(url string, app *config.AppSpecific) *pinSummariser {
-	s := newPinSummariser(app, nil, func(string) (string, bool) { return "sk-test", true })
+	s := newPinSummariser(app, nil, testGroups, func(string) (string, bool) { return "sk-test", true })
 	s.openRouterURL = url
 	s.load = fastload.New()
 	return s
 }
 
-// TestPinSummary_Request pins what goes to OpenRouter by default: the Llama
-// 3.1 8B model pinned to Groq with fallbacks allowed, a system prompt with the
+// TestPinSummary_Request pins what goes to OpenRouter with no pin_summary_*
+// set: the fast group's model with its [models] entry's provider order and
+// fallbacks allowed, a system prompt with the
 // strict ten-word limit, the key as a bearer token, and a long message cut to
 // its start.
 func TestPinSummary_Request(t *testing.T) {
@@ -95,8 +106,8 @@ func TestPinSummary_Request(t *testing.T) {
 		t.Fatalf("requests = %d, want 1", len(reqs))
 	}
 	body := reqs[0]
-	if body["model"] != "meta-llama/llama-3.1-8b-instruct" {
-		t.Errorf("model = %v, want the Llama 3.1 8B default", body["model"])
+	if body["model"] != testFastModel {
+		t.Errorf("model = %v, want the fast group's model", body["model"])
 	}
 	prov, _ := body["provider"].(map[string]any)
 	if order, _ := prov["order"].([]any); len(order) != 1 || order[0] != "groq" || prov["allow_fallbacks"] != true {
@@ -130,11 +141,11 @@ func TestPinSummary_LiveConfigure(t *testing.T) {
 	srv := stub.serve(t)
 	s := testSummariser(srv.URL, nil)
 
-	s.configure(&config.AppSpecific{PinSummaryModel: "meta-llama/llama-3.3-70b-instruct", PinSummaryProvider: "any"}, nil)
+	s.configure(&config.AppSpecific{PinSummaryModel: "meta-llama/llama-3.3-70b-instruct", PinSummaryProvider: "any"}, nil, testGroups)
 	if _, err := s.summarise(context.Background(), "hi", "", ""); err != nil {
 		t.Fatalf("summarise: %v", err)
 	}
-	s.configure(&config.AppSpecific{PinSummaryProvider: "cerebras, groq"}, nil)
+	s.configure(&config.AppSpecific{PinSummaryProvider: "cerebras, groq"}, nil, testGroups)
 	if _, err := s.summarise(context.Background(), "hi", "", ""); err != nil {
 		t.Fatalf("summarise: %v", err)
 	}
@@ -148,15 +159,15 @@ func TestPinSummary_LiveConfigure(t *testing.T) {
 	if _, has := reqs[0]["provider"]; has {
 		t.Errorf("provider=any still sent a preference: %v", reqs[0]["provider"])
 	}
-	if reqs[1]["model"] != defaultPinSummaryModel {
-		t.Errorf("second model = %v, want the default back", reqs[1]["model"])
+	if reqs[1]["model"] != testFastModel {
+		t.Errorf("second model = %v, want the fast group's back", reqs[1]["model"])
 	}
 	order, _ := reqs[1]["provider"].(map[string]any)["order"].([]any)
 	if len(order) != 2 || order[0] != "cerebras" || order[1] != "groq" {
 		t.Errorf("order = %v, want [cerebras groq]", order)
 	}
 
-	s.configure(&config.AppSpecific{PinSummaryModel: "OFF"}, nil)
+	s.configure(&config.AppSpecific{PinSummaryModel: "OFF"}, nil, testGroups)
 	got, err := s.summarise(context.Background(), "hi", "", "")
 	if got != "" || err != nil {
 		t.Errorf("off: summary=%q err=%v, want empty and nil", got, err)
@@ -172,7 +183,7 @@ func TestPinSummary_Failures(t *testing.T) {
 	stub := &openRouterStub{status: http.StatusInternalServerError}
 	srv := stub.serve(t)
 
-	noKey := newPinSummariser(nil, nil, func(string) (string, bool) { return "", false })
+	noKey := newPinSummariser(nil, nil, testGroups, func(string) (string, bool) { return "", false })
 	noKey.openRouterURL = srv.URL
 	if _, err := noKey.summarise(context.Background(), "hi", "", ""); err == nil {
 		t.Error("no key: want an error")
@@ -350,7 +361,7 @@ func TestFastSummary_PerTaskEndpoint(t *testing.T) {
 	endpoints := map[string]config.EndpointConfig{
 		"local": {Format: "openai", URL: localSrv.URL + "/v1/", HTTPTimeout: "10m"},
 	}
-	s := newPinSummariser(app, endpoints, func(name string) (string, bool) {
+	s := newPinSummariser(app, endpoints, testGroups, func(name string) (string, bool) {
 		if name == pinSummarySecret {
 			return "sk-or", true
 		}
@@ -411,14 +422,14 @@ func TestFastSummary_PerTaskEndpoint(t *testing.T) {
 	if lt.Runs != 2 || lt.ByTask["auto chat name"] != 1 || lt.ByTask["chat sections"] != 1 {
 		t.Errorf("local load = %+v, want 2 runs (1 name, 1 sections)", lt)
 	}
-	if rt := loads[fastload.Target(defaultPinSummaryModel, "openrouter")]; rt.Runs != 1 {
+	if rt := loads[fastload.Target(testFastModel, "openrouter")]; rt.Runs != 1 {
 		t.Errorf("openrouter load = %+v, want 1 run", rt)
 	}
 
 	// The endpoint is edited to need a key that is not set: the tasks on it
 	// stop, the pin label does not.
 	endpoints["local"] = config.EndpointConfig{Format: "openai", URL: localSrv.URL + "/v1", APIKey: "local.api_key"}
-	s.configure(app, endpoints)
+	s.configure(app, endpoints, testGroups)
 	if s.usable(useAutoName) || s.usable(useSections) {
 		t.Error("local tasks still usable with their key missing")
 	}
@@ -431,7 +442,7 @@ func TestFastSummary_PerTaskEndpoint(t *testing.T) {
 
 	// An endpoint that does not speak the OpenAI format is refused.
 	endpoints["local"] = config.EndpointConfig{Format: "anthropic", URL: localSrv.URL}
-	s.configure(app, endpoints)
+	s.configure(app, endpoints, testGroups)
 	if _, err := s.ask(context.Background(), name, "the chat", "", ""); err == nil || !strings.Contains(err.Error(), "OpenAI") {
 		t.Errorf("anthropic-format endpoint: err = %v, want the format refusal", err)
 	}
@@ -455,7 +466,7 @@ func TestFastSummary_TargetTimeout(t *testing.T) {
 	app := &config.AppSpecific{AutoNameModel: "m", AutoNameEndpoint: "local"}
 	s := newPinSummariser(app, map[string]config.EndpointConfig{
 		"local": {Format: "openai", URL: srv.URL, HTTPTimeout: "50ms"},
-	}, nil)
+	}, testGroups, nil)
 	s.load = fastload.New()
 	ask := summaryAsk{what: "auto chat name", use: useAutoName, system: "s", maxInputRunes: 10, maxTokens: 5, timeout: time.Hour}
 	guard, cancel := context.WithTimeout(context.Background(), 30*time.Second) // hang guard only
@@ -504,7 +515,7 @@ func TestFastSummary_DispatchTiers(t *testing.T) {
 	s := newPinSummariser(app, map[string]config.EndpointConfig{
 		// 2: the cap leaves room, so the chat name waits by the tier rule.
 		ep: {Format: "openai", URL: srv.URL, HTTPTimeout: "10m", MaxInFlight: 2},
-	}, nil)
+	}, testGroups, nil)
 	s.load = fastload.New()
 	d := epdispatch.For(ep)
 	waitFor := func(what string, ok func(epdispatch.Status) bool) {
@@ -602,7 +613,7 @@ func TestFastSummary_NoMaxInFlightHoldsNothing(t *testing.T) {
 	app := &config.AppSpecific{PinSummaryModel: "m", PinSummaryEndpoint: ep}
 	s := newPinSummariser(app, map[string]config.EndpointConfig{
 		ep: {Format: "openai", URL: srv.URL, HTTPTimeout: "10m"},
-	}, nil)
+	}, testGroups, nil)
 	s.load = fastload.New()
 
 	pinDone := make(chan error, 1)

@@ -381,10 +381,10 @@ func TestAutoName_Settings(t *testing.T) {
 
 	// Unusable summariser: no key, or the model off.
 	for name, sum := range map[string]*pinSummariser{
-		"no key":           newPinSummariser(nil, nil, func(string) (string, bool) { return "", false }),
-		"model off":        newPinSummariser(&config.AppSpecific{PinSummaryModel: "off"}, nil, func(string) (string, bool) { return "k", true }),
-		"name model off":   newPinSummariser(&config.AppSpecific{AutoNameModel: "off"}, nil, func(string) (string, bool) { return "k", true }),
-		"unknown endpoint": newPinSummariser(&config.AppSpecific{AutoNameEndpoint: "nowhere"}, nil, func(string) (string, bool) { return "k", true }),
+		"no key":           newPinSummariser(nil, nil, testGroups, func(string) (string, bool) { return "", false }),
+		"model off":        newPinSummariser(&config.AppSpecific{PinSummaryModel: "off"}, nil, testGroups, func(string) (string, bool) { return "k", true }),
+		"name model off":   newPinSummariser(&config.AppSpecific{AutoNameModel: "off"}, nil, testGroups, func(string) (string, bool) { return "k", true }),
+		"unknown endpoint": newPinSummariser(&config.AppSpecific{AutoNameEndpoint: "nowhere"}, nil, testGroups, func(string) (string, bool) { return "k", true }),
 	} {
 		stub2 := &nameStub{reply: "Name"}
 		h2, _, b2 := autoNameHub(t, stub2, nil)

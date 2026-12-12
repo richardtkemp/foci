@@ -75,7 +75,7 @@ func thinkingSummariser(url string) *pinSummariser {
 	app := &config.AppSpecific{PinSummaryModel: "qwen3.8:27b-mlx", PinSummaryEndpoint: "local"}
 	s := newPinSummariser(app, map[string]config.EndpointConfig{
 		"local": {Format: "openai", URL: url + "/v1"},
-	}, nil)
+	}, testGroups, nil)
 	s.load = fastload.New()
 	return s
 }
@@ -116,7 +116,7 @@ func TestFastSummary_ReasoningFieldRejected(t *testing.T) {
 	app := &config.AppSpecific{PinSummaryModel: "llama", PinSummaryEndpoint: "plain"}
 	s := newPinSummariser(app, map[string]config.EndpointConfig{
 		"plain": {Format: "openai", URL: srv.URL + "/v1"},
-	}, nil)
+	}, testGroups, nil)
 	s.load = fastload.New()
 
 	// The stub answers a request without the field as a thinking model, so
@@ -141,7 +141,7 @@ func TestFastSummary_ReasoningFieldRejected(t *testing.T) {
 
 	// A config edit forgets the refusal: the endpoint may now be another
 	// server.
-	s.configure(app, map[string]config.EndpointConfig{"plain": {Format: "openai", URL: srv.URL + "/v1"}})
+	s.configure(app, map[string]config.EndpointConfig{"plain": {Format: "openai", URL: srv.URL + "/v1"}}, testGroups)
 	_, _ = s.summarise(context.Background(), "hi", "", "")
 	if reqs = stub.requests(); len(reqs) != 5 {
 		t.Errorf("requests after the edit = %d, want 5 (the field tried again)", len(reqs))

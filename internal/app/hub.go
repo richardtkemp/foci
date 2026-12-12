@@ -393,7 +393,7 @@ func newHub(deps platform.ProviderDeps) *Hub {
 		frames:        frames,
 		checkboxes:    checkboxes,
 		deps:          deps,
-		pinSum:        newPinSummariser(appCfg, endpointsOf(deps.Config), secretReader(deps)),
+		pinSum:        newPinSummariser(appCfg, endpointsOf(deps.Config), summaryGroupsOf(deps.Config), secretReader(deps)),
 		autoName:      newAutoNamer(appCfg),
 		sections:      newSectioner(appCfg),
 		subAct:        newSubagentActivityStore(),

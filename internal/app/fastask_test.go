@@ -88,7 +88,7 @@ func TestFastAsk_ReasoningOnOtherEndpoint(t *testing.T) {
 	stub := &openRouterStub{reply: "none"}
 	srv := stub.serve(t)
 	s := newPinSummariser(&config.AppSpecific{PinSummaryModel: "m", PinSummaryEndpoint: "local"},
-		map[string]config.EndpointConfig{"local": {Format: "openai", URL: srv.URL + "/v1"}}, nil)
+		map[string]config.EndpointConfig{"local": {Format: "openai", URL: srv.URL + "/v1"}}, testGroups, nil)
 	s.load = fastload.New()
 	for effort, want := range map[string]string{"low": `"low"`, "off": `"none"`, "": `"none"`} {
 		body := fastAskOnce(t, s, stub, FastAsk{What: "judge", MaxTokens: 40, Reasoning: effort, Provider: "groq", NoFallbacks: true})
@@ -111,7 +111,7 @@ func TestFastAsk_ExplicitReasoningRefusedIsNotRetried(t *testing.T) {
 	stub := &thinkingStub{reply: "1", rejectField: true}
 	srv := stub.serve(t)
 	s := newPinSummariser(&config.AppSpecific{PinSummaryModel: "m", PinSummaryEndpoint: "plain"},
-		map[string]config.EndpointConfig{"plain": {Format: "openai", URL: srv.URL + "/v1"}}, nil)
+		map[string]config.EndpointConfig{"plain": {Format: "openai", URL: srv.URL + "/v1"}}, testGroups, nil)
 	s.load = fastload.New()
 	var rep FastCallReport
 	if _, err := s.ask(context.Background(), FastAsk{What: "judge", MaxTokens: 40, Reasoning: "low"}.summaryAsk(&rep), "msg", "", ""); err == nil {
