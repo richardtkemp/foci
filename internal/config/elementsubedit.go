@@ -1,7 +1,9 @@
 package config
 
 import (
+	"errors"
 	"fmt"
+	"sort"
 	"strings"
 )
 
@@ -56,6 +58,31 @@ func planElementSubEdit(content string, p KeyPath, value string, unset bool) (st
 	}
 
 	kvs, spaced, err := elementKVs(content, arrP, k)
+	if errors.Is(err, errSubTables) {
+		// The element cannot be written as one inline table without
+		// rewriting its sub-tables: edit its lines in place (#3438).
+		wantArrs := [][]any{append([]any{}, arr...)}
+		wantArrs[0][k] = want
+		if unset && len(p.Sub) > 1 {
+			// Removing the last key of a [path.x] sub-table leaves its
+			// header, an empty table, as a plain unset does: accept that
+			// too.
+			kept, _ := copyValue(old).(map[string]any)
+			if parent, ok := lookupIn(kept, p.Sub[:len(p.Sub)-1]); ok {
+				if pm, ok := parent.(map[string]any); ok {
+					delete(pm, p.Sub[len(p.Sub)-1])
+					alt := append([]any{}, arr...)
+					alt[k] = kept
+					wantArrs = append(wantArrs, alt)
+				}
+			}
+		}
+		next, err := planBlockSubEdit(content, arrP, k, p.Sub, strings.TrimSpace(value), unset, want, wantArrs)
+		if err != nil {
+			return "", fmt.Errorf("cannot edit %s in place without changing anything else: %w%s", p, err, elementSetHint(elemP, want))
+		}
+		return next, nil
+	}
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", p, err)
 	}
@@ -75,7 +102,130 @@ func planElementSubEdit(content string, p KeyPath, value string, unset bool) (st
 	if lastErr == nil {
 		lastErr = fmt.Errorf("cannot edit %s in place without changing anything else", p)
 	}
-	return "", lastErr
+	return "", fmt.Errorf("%w%s", lastErr, elementSetHint(elemP, want))
+}
+
+// errSubTables is elementKVs's refusal for a [[path]] element with
+// [path.x] sub-tables: its keys are not one inline table's pairs.
+var errSubTables = errors.New("the element has sub-tables")
+
+// elementSetHint is the whole-element command a refused single-key edit
+// can be replaced by: set the element to its wanted value (#3438).
+func elementSetHint(elemP KeyPath, want map[string]any) string {
+	return fmt.Sprintf("; to set the whole element instead (its comments and layout are not kept), run: foci config set %s %s",
+		shellQuote(elemP.String()), shellQuote(RenderTOMLValue(want)))
+}
+
+// shellQuote quotes s for a POSIX shell.
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+// planBlockSubEdit sets (or, with unset, removes) the key sub inside element
+// k of the [[arrP]] sections, an element with [arrP.x] sub-tables, by
+// editing only the lines that define sub: the one assignment is rewritten
+// in place (its key text and trailing comment kept), a new key goes into the
+// deepest table of the element that holds sub, an unset removes the
+// definitions. The result must read back as one of wantArrs (the array with
+// element k equal to want) and nothing else changed.
+func planBlockSubEdit(content string, arrP KeyPath, k int, sub []string, value string, unset bool, want map[string]any, wantArrs [][]any) (string, error) {
+	ed := &tableArray{content: content, p: arrP}
+	d, bs, err := ed.block(k)
+	if err != nil {
+		return "", err
+	}
+	b := bs[k]
+	// rel is each section of the block's path inside the element.
+	rel := map[int][]string{}
+	for si, s := range d.sections {
+		if s.start >= b.start && s.start < b.end {
+			rel[si] = s.rel[len(arrP.Keys):]
+		}
+	}
+	var pd pathDefs
+	deleted := map[int]bool{}
+	for si, r := range rel {
+		if si != b.sec && hasPrefix(r, sub) {
+			pd.sections = append(pd.sections, si)
+			deleted[si] = true
+		}
+	}
+	sort.Ints(pd.sections)
+	for _, key := range d.keys {
+		r, ok := rel[key.sec]
+		if !ok || deleted[key.sec] {
+			continue
+		}
+		full := append(append([]string{}, r...), key.keys...)
+		switch {
+		case equalKeys(full, sub):
+			pd.exact = append(pd.exact, key)
+		case hasPrefix(full, sub):
+			pd.under = append(pd.under, key)
+		case hasPrefix(sub, full):
+			pd.outer = append(pd.outer, key)
+		}
+	}
+
+	var next string
+	switch {
+	case len(pd.outer) > 0:
+		// sub is inside an inline value (key = {...}): rewrite that one
+		// assignment to its new whole value.
+		key := pd.outer[0]
+		full := append(append([]string{}, rel[key.sec]...), key.keys...)
+		v, ok := lookupIn(want, full)
+		if !ok {
+			return "", fmt.Errorf("%s would be removed", renderDottedKey(full))
+		}
+		next = strings.Join(rewriteAssignment(d.lines, key.start, key.end, key.keyText, RenderTOMLValue(v)), "\n")
+	case unset:
+		if pd.empty() {
+			return "", fmt.Errorf("%s is not set in element %d", renderDottedKey(sub), k)
+		}
+		next = strings.Join(d.withoutDefs(pd), "\n")
+	case len(pd.exact) == 1 && len(pd.under) == 0 && len(pd.sections) == 0:
+		key := pd.exact[0]
+		next = strings.Join(rewriteAssignment(d.lines, key.start, key.end, key.keyText, value), "\n")
+	default:
+		base := content
+		if !pd.empty() {
+			base = strings.Join(d.withoutDefs(pd), "\n")
+		}
+		next, err = blockInsertKey(base, arrP, k, sub, value)
+		if err != nil {
+			return "", err
+		}
+	}
+	var verr error
+	for _, wantArr := range wantArrs {
+		if verr = VerifyPathEdit(content, next, arrP, wantArr, false); verr == nil {
+			return next, nil
+		}
+	}
+	return "", verr
+}
+
+// blockInsertKey adds sub = value to element k of the [[arrP]] sections, in
+// the deepest table of the element whose path is a proper prefix of sub
+// (the element's own table at least), as a dotted key relative to it.
+func blockInsertKey(content string, arrP KeyPath, k int, sub []string, value string) (string, error) {
+	d, bs, err := (&tableArray{content: content, p: arrP}).block(k)
+	if err != nil {
+		return "", err
+	}
+	b := bs[k]
+	at, depth := b.sec, 0
+	for si, s := range d.sections {
+		if si == b.sec || s.start < b.start || s.start >= b.end || s.array {
+			continue
+		}
+		r := s.rel[len(arrP.Keys):]
+		if len(r) < len(sub) && hasPrefix(sub, r) && len(r) > depth {
+			at, depth = si, len(r)
+		}
+	}
+	return d.insertKey(at, renderDottedKey(sub[depth:])+" = "+value), nil
 }
 
 // elementKVs returns the key = value pairs of element k of the array at arrP
@@ -108,7 +258,7 @@ func elementKVs(content string, arrP KeyPath, k int) ([]kvText, bool, error) {
 		}
 		b := bs[k]
 		if b.sub {
-			return nil, false, fmt.Errorf("element %d has sub-tables ([%s.…] sections), so one key in it cannot be edited; set the whole element instead", k, renderDottedKey(arrP.Keys))
+			return nil, false, errSubTables
 		}
 		var kvs []kvText
 		for _, key := range d.keys {

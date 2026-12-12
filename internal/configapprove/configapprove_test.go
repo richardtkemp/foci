@@ -551,3 +551,37 @@ func TestApprove_LiveApplyErrorNeedsRestart(t *testing.T) {
 		t.Fatalf("outcome = %+v, want applied with Restart naming the error", got)
 	}
 }
+
+// TestElement_SetKeyInElementWithSubTables proves `set arr[name].key` on a
+// [[platforms]] element that has a [platforms.app] sub-table (#3438): the
+// prompt shows only that key's old and new value, and Approve changes only
+// that key's line.
+func TestElement_SetKeyInElementWithSubTables(t *testing.T) {
+	const cfg = `[[platforms]]
+id = "telegram"
+
+# the app
+[[platforms]]
+id = "app"
+pin_summary_model = "old" # pins
+
+[platforms.app]
+fcm = true # push
+`
+	h := newHarness(t)
+	if err := os.WriteFile(h.path, []byte(cfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	st := h.svc.Submit(Submission{AgentID: "main", SessionKey: "main/app/1", Op: OpSet, Path: "platforms[app].pin_summary_model", Value: `"x"`})
+	if st.Outcome != Pending {
+		t.Fatalf("submit: %+v", st)
+	}
+	if st.Old != `"old"` || st.New != `"x"` {
+		t.Errorf("old = %s, new = %s", st.Old, st.New)
+	}
+	h.prompt(0).OnAnswer(true)
+	want := strings.Replace(cfg, `pin_summary_model = "old" # pins`, `pin_summary_model = "x" # pins`, 1)
+	if got := h.file(); got != want {
+		t.Errorf("file:\n%s\nwant:\n%s", got, want)
+	}
+}

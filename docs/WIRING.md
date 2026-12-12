@@ -3981,7 +3981,10 @@ foci config set|unset|add <path> [<value>]   (cmd/foci/cmd_config.go)
       → configapprove.Service.Submit
           → config.ParseKeyPath ([sel] = one array element, KeyPath.Elem, #2938; a dotted key after it
                                 = a key inside that element, KeyPath.Sub, #2991: elementsubedit.go
-                                builds the element's new text and hands it to the element replace)
+                                builds the element's new text and hands it to the element replace;
+                                a [[...]] element with [arr.x] sub-tables is edited line by line
+                                instead, planBlockSubEdit, #3438; a refusal names the whole-element
+                                `foci config set` command)
             → read file → config.LookupPath (old value: the key, or the one element)
           → config.PlanSetPath / PlanUnsetPath / PlanAddElement
                                                     ← any TOML key path; candidates tried in order,

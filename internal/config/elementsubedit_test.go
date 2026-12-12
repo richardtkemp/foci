@@ -124,3 +124,111 @@ func TestParseKeyPath_KeyAfterSelector(t *testing.T) {
 		}
 	}
 }
+
+// platformsSubFixture is [[platforms]] elements where one has a
+// [platforms.app] sub-table (#3438), with comments throughout.
+const platformsSubFixture = `# platforms
+[[platforms]]
+id = "telegram"
+display.display_width = 51
+
+# the app
+[[platforms]]
+id = "app" # native client
+pin_summary_model = "old" # pins
+access.allowed_users = ["1"]
+
+# app-only settings
+[platforms.app]
+fcm = true # push
+# tail note
+
+[[platforms]]
+id = "discord"
+
+[other]
+k = 1
+`
+
+// TestElementSub_ArrayOfTablesWithSubTables proves a key of an element that
+// has [path.x] sub-tables can be set and unset alone, top-level and inside
+// the sub-table, with every other byte of the file unchanged (#3438).
+func TestElementSub_ArrayOfTablesWithSubTables(t *testing.T) {
+	for _, tc := range []struct {
+		name, path, value string
+		unset             bool
+		old, new          string // the one text change the edit must make
+	}{
+		{"set top key", "platforms[app].pin_summary_model", `"x"`, false,
+			`pin_summary_model = "old" # pins`, `pin_summary_model = "x" # pins`},
+		{"unset top key", "platforms[app].pin_summary_model", "", true,
+			"pin_summary_model = \"old\" # pins\n", ""},
+		{"set new top key", "platforms[app].fast_model", `"f"`, false,
+			"access.allowed_users = [\"1\"]\n", "access.allowed_users = [\"1\"]\nfast_model = \"f\"\n"},
+		{"set key in sub-table", "platforms[app].app.fcm", "false", false,
+			"fcm = true # push", "fcm = false # push"},
+		{"set new key in sub-table", "platforms[app].app.voice", `"v"`, false,
+			"fcm = true # push\n", "fcm = true # push\nvoice = \"v\"\n"},
+		{"unset key in sub-table", "platforms[app].app.fcm", "", true,
+			"fcm = true # push\n", ""},
+		{"set dotted key", "platforms[app].access.allowed_users", `["2"]`, false,
+			`access.allowed_users = ["1"]`, `access.allowed_users = ["2"]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			p := mustPath(t, tc.path)
+			var next string
+			if tc.unset {
+				next = mustPlan(t)(PlanUnsetPath(platformsSubFixture, p))
+			} else {
+				next = mustPlan(t)(PlanSetPath(platformsSubFixture, p, tc.value))
+			}
+			if !strings.Contains(platformsSubFixture, tc.old) {
+				t.Fatalf("fixture lacks %q", tc.old)
+			}
+			want := strings.Replace(platformsSubFixture, tc.old, tc.new, 1)
+			if next != want {
+				t.Errorf("got:\n%s\nwant:\n%s", next, want)
+			}
+		})
+	}
+}
+
+// TestElementSub_RefusalHint: where a single-key edit cannot be made, the
+// error names the whole-element command to run instead (#3438).
+func TestElementSub_RefusalHint(t *testing.T) {
+	hint := elementSetHint(mustPath(t, "platforms[app]"), map[string]any{"id": "app", "note": "it's"})
+	want := `run: foci config set 'platforms[app]' '{id = "app", note = "it'\''s"}'`
+	if !strings.HasSuffix(hint, want) {
+		t.Errorf("hint = %s\nwant it to end %s", hint, want)
+	}
+	// The command it names works on an element with sub-tables.
+	p := mustPath(t, "platforms[app]")
+	el := map[string]any{"id": "app", "pin_summary_model": "x", "access": map[string]any{"allowed_users": []any{"1"}}, "app": map[string]any{"fcm": true}}
+	next := mustPlan(t)(PlanSetPath(platformsSubFixture, p, RenderTOMLValue(el)))
+	got, ok, err := LookupPath(next, p)
+	if err != nil || !ok || !valuesEqual(got, el) {
+		t.Errorf("whole-element set: got=%v ok=%v err=%v\n%s", got, ok, err, next)
+	}
+}
+
+// TestElementSub_SubTablesOtherShapes covers the other ways a key of an
+// element with sub-tables can be written: inside an inline table value, and
+// a whole sub-table replaced by a value (#3438).
+func TestElementSub_SubTablesOtherShapes(t *testing.T) {
+	const inl = "[[p]]\nid = \"a\"\nnotify = {startup = true, x = 1} # n\n\n[p.app]\nfcm = true\n"
+	next := mustPlan(t)(PlanSetPath(inl, mustPath(t, "p[a].notify.startup"), "false"))
+	want := strings.Replace(inl, "notify = {startup = true, x = 1} # n", "notify = {startup = false, x = 1} # n", 1)
+	if next != want {
+		t.Errorf("inline value: got:\n%s\nwant:\n%s", next, want)
+	}
+
+	p := mustPath(t, "platforms[app].app")
+	next = mustPlan(t)(PlanSetPath(platformsSubFixture, p, "{fcm = false}"))
+	got, ok, err := LookupPath(next, p)
+	if err != nil || !ok || !valuesEqual(got, map[string]any{"fcm": false}) {
+		t.Errorf("whole sub-table: got=%v ok=%v err=%v\n%s", got, ok, err, next)
+	}
+	if !strings.Contains(next, "id = \"app\" # native client\npin_summary_model = \"old\" # pins\n") {
+		t.Errorf("whole sub-table set touched other keys:\n%s", next)
+	}
+}
