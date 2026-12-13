@@ -160,6 +160,14 @@ func (d *toolDeps) getDepth() *tools.DepthManager {
 			// (Held wakes re-resolve through DepthManager.HandoverSignal.)
 			app.NotifyRemindersChanged(agentID)
 		},
+		// #3447: spawn results held for a fan-in go inside its
+		// [DEPTH RESULTS], after their leaf's report.
+		TakeHeld: func(fanParent string) ([]tools.HeldFanInResult, func()) {
+			if sp := d.spawner; sp != nil {
+				return sp.TakeHeldForFanIn(fanParent)
+			}
+			return nil, func() {}
+		},
 	})
 	app.SetDepthController(tools.DepthDispatch{})
 	if d.out != nil {

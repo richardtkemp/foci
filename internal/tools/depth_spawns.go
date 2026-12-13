@@ -4,10 +4,11 @@ package tools
 // spawn a leaf started, and when a reported leaf's spawns may hand over.
 //
 // Handover point (Dick 2026-10-28): a reported node's spawns pass to its
-// parent only once the parent has RECEIVED the report, i.e. its [DEPTH
-// RESULTS] fan-in turn has run. Until then the spawn's messages are held. So
+// parent only once the parent has RECEIVED the report, i.e. its turn has
+// taken the [DEPTH RESULTS] fan-in (the turn began, #3447; before #3447 it
+// was when that turn ended). Until then the spawn's messages are held. So
 // nothing from a reparented spawn ever reaches a fanned parent mid-tree: it
-// arrives after the fan-in, as the parent carries on.
+// arrives after the fan-in, in or after the turn that carries it.
 
 import (
 	"encoding/json"
@@ -61,6 +62,7 @@ func (m *DepthManager) SpawnRoute(parent string) SpawnRoute {
 		}
 		if !off && !m.handedOverLocked(n, q) {
 			r.Hold = true
+			r.HeldFor, r.HeldNode = q.Key, n.Key
 			return r
 		}
 		r.Owner = q.Key
@@ -102,13 +104,13 @@ func (m *DepthManager) SessionLive(sessionKey string) bool {
 
 // handedOverLocked reports whether done node n's report has reached parent
 // q: q's current fan-out no longer includes n (q fanned in and fanned out
-// again, or a reset cleared it), or q's fan-in turn for it has run. Caller
-// holds m.mu.
+// again, or a reset cleared it), or q's fan-in turn for it has taken the
+// [DEPTH RESULTS] (it began, #3447) or run. Caller holds m.mu.
 func (m *DepthManager) handedOverLocked(n, q *depthNode) bool {
 	if !slices.Contains(q.Children, n.Key) {
 		return true
 	}
-	return q.State != depthFanned && q.Results == "" && !m.fanning[q.Key]
+	return q.State != depthFanned && (q.Results == "" || q.ResultsTaken) && !m.fanning[q.Key]
 }
 
 // storedNodes reads every persisted node record of the agent. Caller holds

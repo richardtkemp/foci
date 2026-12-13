@@ -26,6 +26,7 @@ func newReparentHarness(t *testing.T, agent SpawnAgent, store *memSpawnStore) *r
 	h.depth = newDepthHarness(t, h.sp.store)
 	h.sp.spawner.deps.Route = h.depth.m.SpawnRoute
 	h.depth.m.deps.OnHandover = h.sp.spawner.Reown
+	h.depth.m.deps.TakeHeld = h.sp.spawner.TakeHeldForFanIn
 	return h
 }
 
@@ -57,10 +58,38 @@ func (h *reparentHarness) status(t *testing.T, key, id string) (string, error) {
 	return res.Text, err
 }
 
+// fanInHolds asserts the one [DEPTH RESULTS] delivery carries the spawn
+// result held for leaf title (#3447: in the same message, after that leaf's
+// report, as a block of its own) and returns it.
+func fanInHolds(t *testing.T, h *depthHarness, report, nextHeading string, wants ...string) string {
+	t.Helper()
+	ds := h.deliveries()
+	if len(ds) != 1 || ds[0].trigger != "depth_results" || ds[0].target != depthRoot {
+		t.Fatalf("fan-in deliveries = %+v", ds)
+	}
+	msg := ds[0].msg
+	rep, blk := strings.Index(msg, report), strings.Index(msg, "### Spawn ")
+	if rep < 0 || blk < rep {
+		t.Fatalf("held result is not a block after the report %q:\n%s", report, msg)
+	}
+	if nextHeading != "" {
+		if next := strings.Index(msg, nextHeading); next < blk {
+			t.Errorf("held result is not before %q:\n%s", nextHeading, msg)
+		}
+	}
+	for _, want := range wants {
+		if !strings.Contains(msg[blk:], want) {
+			t.Errorf("held result block lacks %q:\n%s", want, msg[blk:])
+		}
+	}
+	return msg
+}
+
 // A leaf may report while its spawn runs. The spawn's result is then held
-// until the leaf's report reaches its parent's fan-in, and only after that
-// fan-in is it delivered, to the parent, saying which leaf started it. The
-// new owner can check on it with spawn_status.
+// until the leaf's report reaches its parent's fan-in. It reaches the parent
+// INSIDE that [DEPTH RESULTS], after the leaf's report, in a block of its own
+// saying which leaf started it (#3447, Dick 2026-12-13), not as a turn of
+// its own.
 func TestReportedLeafSpawnHeldUntilFanIn(t *testing.T) {
 	agent := newScriptedSpawnAgent(1)
 	h := newReparentHarness(t, agent, nil)
@@ -85,24 +114,10 @@ func TestReportedLeafSpawnHeldUntilFanIn(t *testing.T) {
 	if err := h.depth.report(t, kids[1], "beta settled"); err != nil {
 		t.Fatal(err)
 	}
-	if ds := h.depth.deliveries(); len(ds) != 1 || ds[0].trigger != "depth_results" {
-		t.Fatalf("fan-in deliveries = %+v", ds)
-	}
-	d := h.sp.nextDelivery(t)
-	if d.session != depthRoot {
-		t.Fatalf("held result went to %s, want the root %s", d.session, depthRoot)
-	}
-	for _, want := range []string{"[REPARENTED SPAWN]", `"Alpha"`, kids[0], rec.Result} {
-		if !strings.Contains(d.msg, want) {
-			t.Errorf("delivered result lacks %q:\n%s", want, d.msg)
-		}
-	}
-	if txt, err := h.status(t, depthRoot, id); err != nil || !strings.Contains(txt, id) {
-		t.Errorf("spawn_status from the new owner = %q, %v", txt, err)
-	}
-	d.done(true)
+	fanInHolds(t, h.depth, "alpha settled", "## Beta", `"Alpha"`, kids[0], id, rec.Result)
+	h.sp.noDelivery(t) // not again, as a turn of its own
 	if _, ok := h.sp.store.record(t, id); ok {
-		t.Error("record kept after the new owner took the result")
+		t.Error("record kept after the result went into the stored [DEPTH RESULTS]")
 	}
 }
 
@@ -159,13 +174,10 @@ func TestHeldSpawnResultSurvivesRestart(t *testing.T) {
 	if err := h2.depth.report(t, kids[1], "beta settled"); err != nil {
 		t.Fatal(err)
 	}
-	d := h2.sp.nextDelivery(t)
-	if d.session != depthRoot || !strings.Contains(d.msg, "[REPARENTED SPAWN]") {
-		t.Fatalf("delivered to %s: %q", d.session, d.msg)
-	}
-	d.done(true)
+	fanInHolds(t, h2.depth, "alpha settled", "## Beta", id, "[SPAWN RESULT]")
+	h2.sp.noDelivery(t)
 	if _, ok := h2.sp.store.record(t, id); ok {
-		t.Error("record kept after delivery")
+		t.Error("record kept after the result went into the stored [DEPTH RESULTS]")
 	}
 }
 

@@ -149,6 +149,11 @@ type DepthDeps struct {
 	// back on. The spawner re-reads every spawn's owner, moves what the app
 	// shows, and delivers the results it held (Spawner.Reown). Nil = none.
 	OnHandover func()
+	// TakeHeld takes the spawn results held for fanParent's fan-in, to go
+	// inside its [DEPTH RESULTS] after each leaf's report (#3447,
+	// Spawner.TakeHeldForFanIn); commit clears them once the message is
+	// persisted. Nil = none.
+	TakeHeld func(fanParent string) (held []HeldFanInResult, commit func())
 	// UsageHold reports whether sessionKey's account is in a usage hold (or
 	// stop), and when it lifts (zero = unknown) (#3256, #3214): a leaf's turn
 	// waits for the lift then, and status and fan-out say so. Nil = never.
@@ -327,8 +332,14 @@ type depthNode struct {
 	Children []string `json:"children,omitempty"`
 	// Results is a [DEPTH RESULTS] message the node has not taken yet; a
 	// restart delivers it.
-	Results  string         `json:"results,omitempty"`
-	Approval *depthApproval `json:"approval,omitempty"`
+	Results string `json:"results,omitempty"`
+	// ResultsTaken marks that the node's turn has taken Results (the turn
+	// began, or it was steered into one) but has not ended yet, so Results
+	// is still kept for a restart. The leaves' report has reached the node
+	// then: their spawns are its from that moment (#3447). In memory only:
+	// after a restart Results is delivered again and taken anew.
+	ResultsTaken bool           `json:"-"`
+	Approval     *depthApproval `json:"approval,omitempty"`
 	// Claims is the tree's claims board (root only).
 	Claims []depthClaim `json:"claims,omitempty"`
 }
@@ -1173,14 +1184,24 @@ func (m *DepthManager) checkFanIn(parentKey string) {
 	m.fanning[parentKey] = true
 	m.mu.Unlock()
 
-	msg := m.resultsMessage(kids)
+	// Spawn results held for this fan-in go inside it (#3447). Taken while
+	// fanning, so none is handed over separately meanwhile.
+	var held []HeldFanInResult
+	commit := func() {}
+	if m.deps.TakeHeld != nil {
+		held, commit = m.deps.TakeHeld(parentKey)
+	}
+	msg := m.resultsMessage(kids, held)
 	m.mu.Lock()
 	delete(m.fanning, parentKey)
 	p.Results = msg
+	p.ResultsTaken = false
 	rec := snap(p)
 	tree := p.Tree
 	m.mu.Unlock()
 	m.persist(rec...)
+	// The message (with the held results) is stored: their own records may go.
+	commit()
 	m.pushFeed(tree)
 	m.deliverResults(parentKey, msg)
 }
@@ -1188,8 +1209,14 @@ func (m *DepthManager) checkFanIn(parentKey string) {
 // depthFanoutTimeFormat is how a [DEPTH RESULTS] message names its fan-out.
 const depthFanoutTimeFormat = "2 Jan 15:04"
 
-// resultsMessage builds the one [DEPTH RESULTS] turn of a fan-out.
-func (m *DepthManager) resultsMessage(kids []depthNode) string {
+// resultsMessage builds the one [DEPTH RESULTS] turn of a fan-out. Each
+// spawn result held for a leaf (held, #3447) follows that leaf's report as
+// a block of its own.
+func (m *DepthManager) resultsMessage(kids []depthNode, held []HeldFanInResult) string {
+	blocks := map[string][]string{}
+	for _, h := range held {
+		blocks[h.Node] = append(blocks[h.Node], h.Text)
+	}
 	var b strings.Builder
 	started := ""
 	if len(kids) > 0 {
@@ -1200,36 +1227,77 @@ func (m *DepthManager) resultsMessage(kids []depthNode) string {
 	for _, c := range kids {
 		b.WriteString("\n## ")
 		b.WriteString(c.Title)
-		switch c.State {
-		case depthDismissed:
-			b.WriteString(" — cancelled by the user\n")
-			continue
-		case depthLost:
-			b.WriteString(" — lost: " + c.Reason + "\n")
-			continue
-		case depthDropped:
-			b.WriteString(" — dropped by reset\n")
-			continue
+		m.writeLeafResult(&b, c)
+		for _, blk := range blocks[c.Key] {
+			b.WriteString("\n")
+			b.WriteString(blk)
+			b.WriteString("\n")
 		}
-		meta := []string{fmt.Sprintf("level %d", c.Level)}
-		if !c.ReportedAt.IsZero() {
-			meta = append(meta, "reported "+c.ReportedAt.Local().Format("15:04"))
+		delete(blocks, c.Key)
+	}
+	// A held result whose leaf is not in this fan-out (not expected): kept
+	// at the end rather than lost.
+	for _, h := range held {
+		if _, left := blocks[h.Node]; left {
+			b.WriteString("\n")
+			b.WriteString(h.Text)
+			b.WriteString("\n")
 		}
-		if cost := m.costText(c.Key); cost != "" {
-			meta = append(meta, cost)
-		}
-		fmt.Fprintf(&b, " (%s)\n%s\n", strings.Join(meta, ", "), c.Report)
 	}
 	return strings.TrimRight(b.String(), "\n")
 }
 
+// writeLeafResult writes leaf c's outcome after its "## <title>" heading.
+func (m *DepthManager) writeLeafResult(b *strings.Builder, c depthNode) {
+	switch c.State {
+	case depthDismissed:
+		b.WriteString(" — cancelled by the user\n")
+		return
+	case depthLost:
+		b.WriteString(" — lost: " + c.Reason + "\n")
+		return
+	case depthDropped:
+		b.WriteString(" — dropped by reset\n")
+		return
+	}
+	meta := []string{fmt.Sprintf("level %d", c.Level)}
+	if !c.ReportedAt.IsZero() {
+		meta = append(meta, "reported "+c.ReportedAt.Local().Format("15:04"))
+	}
+	if cost := m.costText(c.Key); cost != "" {
+		meta = append(meta, cost)
+	}
+	fmt.Fprintf(b, " (%s)\n%s\n", strings.Join(meta, ", "), c.Report)
+}
+
 // deliverResults injects msg into parentKey; the record keeps it until a turn
 // took it, so a refused delivery is retried by the next process.
+//
+// The handover point (#2624) is the parent RECEIVING its leaves' reports:
+// the moment its turn takes msg, before that turn's prompt is built (#3447).
+// So the [DEPTH RESULTS] turn itself owns the reported leaves' spawns on
+// every surface ([running], spawn_status, spawn_send/stop), and their held
+// results are released then: they reach the parent after the fan-in, folded
+// or steered into that turn or queued behind it, never before it.
 func (m *DepthManager) deliverResults(parentKey, msg string) {
 	if m.deps.Notifier == nil {
 		return
 	}
-	m.deps.Notifier.InjectToAgentThen(parentKey, msg, "depth_results", func(delivered bool) {
+	taken := func() {
+		m.mu.Lock()
+		p := m.nodes[parentKey]
+		ok := p != nil && p.Results == msg
+		if ok {
+			p.ResultsTaken = true
+		}
+		m.mu.Unlock()
+		if ok {
+			// The parent has received its leaves' reports: their spawns
+			// are its now (#2624, #3447).
+			m.handover()
+		}
+	}
+	m.deps.Notifier.InjectToAgentTakenThen(parentKey, msg, "depth_results", taken, func(delivered bool) {
 		if !delivered {
 			depthLog.Infof("[DEPTH RESULTS] for %s not taken (shutting down?) — left for the next process", parentKey)
 			return
@@ -1241,11 +1309,12 @@ func (m *DepthManager) deliverResults(parentKey, msg string) {
 			return
 		}
 		p.Results = ""
+		p.ResultsTaken = false
 		rec := snap(p)
 		m.mu.Unlock()
 		m.persist(rec...)
-		// The parent has received its leaves' reports: their spawns are
-		// its now (#2624).
+		// Normally a no-op: taken already handed the spawns over. Kept for
+		// a delivery that reports done without taken.
 		m.handover()
 	})
 }
@@ -1472,6 +1541,7 @@ func (m *DepthManager) OnReset(rootKey string) {
 	root.State = depthActive
 	root.Children = nil
 	root.Results = ""
+	root.ResultsTaken = false
 	root.Updated = m.now()
 	recs = append(recs, root)
 	rec := snap(recs...)

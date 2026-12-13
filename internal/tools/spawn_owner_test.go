@@ -5,6 +5,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // ownerEventObserver records every SpawnObserver event with the session it
@@ -72,6 +73,7 @@ func newOwnerHarness(t *testing.T, agent SpawnAgent, store *memSpawnStore, obs S
 	h.depth = newDepthHarness(t, h.sp.store)
 	h.sp.spawner.deps.Route = h.depth.m.SpawnRoute
 	h.depth.m.deps.OnHandover = h.sp.spawner.Reown
+	h.depth.m.deps.TakeHeld = h.sp.spawner.TakeHeldForFanIn
 	return h
 }
 
@@ -288,5 +290,86 @@ func TestDepthOffReportMovesSpawnAtOnce(t *testing.T) {
 	}
 	close(agent.gates[0])
 	waitResult(t, h.sp.store, id)
+	h.sp.noDelivery(t)
+}
+
+// fanInTurn is one [DEPTH RESULTS] delivery a test holds open (#3447).
+type fanInTurn struct {
+	target, msg string
+	taken       func()
+	done        func(bool)
+}
+
+// #3447: the handover point is the parent TAKING its [DEPTH RESULTS] fan-in,
+// i.e. that turn's start, not its end. So the turn that acts on the leaves'
+// reports already owns their spawns on every surface ([running], spawn_status
+// and spawn_send/stop), and a result held for the parent is released then:
+// after the fan-in was received, never before. Between the fan-in's delivery
+// and the turn taking it, the spawns are still held by their leaves.
+func TestFanInTurnOwnsLeafSpawnsFromItsStart(t *testing.T) {
+	agent := newScriptedSpawnAgent(2)
+	h := newOwnerHarness(t, agent, nil, &ownerEventObserver{})
+	tr := h.sp.tracker
+	kids := h.depth.fanout(t, depthRoot, "Alpha", "Beta")
+	running := h.spawnFrom(t, kids[0], "keep digging")
+	<-agent.started
+	t.Cleanup(func() { close(agent.gates[0]) })
+	finishing := h.spawnFrom(t, kids[1], "quick look")
+	<-agent.started
+
+	turns := make(chan fanInTurn, 2)
+	h.depth.mu.Lock()
+	h.depth.turn = func(target, msg, trigger string, taken func(), done func(bool)) {
+		turns <- fanInTurn{target, msg, taken, done}
+	}
+	h.depth.mu.Unlock()
+
+	if err := h.depth.report(t, kids[0], "alpha settled"); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.depth.report(t, kids[1], "beta settled"); err != nil {
+		t.Fatal(err)
+	}
+	var turn fanInTurn
+	select {
+	case turn = <-turns:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no [DEPTH RESULTS] delivery")
+	}
+	if turn.target != depthRoot || !strings.Contains(turn.msg, "[DEPTH RESULTS]") {
+		t.Fatalf("fan-in = %+v", turn)
+	}
+
+	// Delivered but not yet taken: the leaves still hold their spawns, and
+	// a result that arrives now is held, not sent ahead of the fan-in.
+	close(agent.gates[1])
+	waitResult(t, h.sp.store, finishing)
+	h.sp.noDelivery(t)
+	if got := runningIDs(tr, depthRoot); len(got) != 0 {
+		t.Errorf("before the fan-in turn: Running(root) = %v, want none", got)
+	}
+
+	// The fan-in turn begins: from here the root owns them.
+	turn.taken()
+	if got := runningIDs(tr, depthRoot); !slices.Equal(got, []string{running}) {
+		t.Errorf("in the fan-in turn: Running(root) = %v, want [%s]", got, running)
+	}
+	if got := runningIDs(tr, kids[0]); len(got) != 0 {
+		t.Errorf("in the fan-in turn: Running(leaf) = %v, want none", got)
+	}
+	if txt, err := h.status(t, depthRoot, running); err != nil || !strings.Contains(txt, running) {
+		t.Errorf("in the fan-in turn: spawn_status from the root = %q, %v", txt, err)
+	}
+	d := h.sp.nextDelivery(t)
+	if d.session != depthRoot || !strings.Contains(d.msg, "[REPARENTED SPAWN]") || !strings.Contains(d.msg, `"Beta"`) {
+		t.Fatalf("held result: delivered to %s: %q", d.session, d.msg)
+	}
+	d.done(true)
+
+	// The turn ends: nothing changes owner again.
+	turn.done(true)
+	if got := runningIDs(tr, depthRoot); !slices.Equal(got, []string{running}) {
+		t.Errorf("after the fan-in turn: Running(root) = %v, want [%s]", got, running)
+	}
 	h.sp.noDelivery(t)
 }

@@ -413,8 +413,8 @@ func TestShellJob_SpawnSendRefused(t *testing.T) {
 }
 
 // A leaf may report while its job runs; the job's result is then held until
-// the leaf's report reaches the fan-in, and goes to the parent, saying which
-// leaf started it (#2624).
+// the leaf's report reaches the fan-in, and goes to the parent inside it,
+// saying which leaf started it (#2624, #3447).
 func TestShellJob_ReportedLeafResultPassesUp(t *testing.T) {
 	h := newShellJobHarness(t, ShellJobAllow, nil)
 	h.jobs.runGate = make(chan usercmd.Result, 1)
@@ -433,16 +433,9 @@ func TestShellJob_ReportedLeafResultPassesUp(t *testing.T) {
 	if err := h.depth.report(t, kids[1], "beta done"); err != nil {
 		t.Fatal(err)
 	}
-	d := h.sp.nextDelivery(t)
-	if d.session != depthRoot {
-		t.Fatalf("delivered to %s, want the root", d.session)
-	}
-	for _, want := range []string{"[REPARENTED SPAWN]", kids[0], "Shell job ci", "CI failed", "Command: gh run watch", "spawn_stop"} {
-		if !strings.Contains(d.msg, want) {
-			t.Errorf("result lacks %q:\n%s", want, d.msg)
-		}
-	}
-	d.done(true)
+	// #3447: inside the fan-in, after Alpha's report.
+	fanInHolds(t, h.depth, "alpha: waiting on CI", "## Beta", kids[0], "Shell job ci", "CI failed", "Command: gh run watch", "spawn_stop")
+	h.sp.noDelivery(t)
 }
 
 // A job running when foci restarts is reported lost and never run again

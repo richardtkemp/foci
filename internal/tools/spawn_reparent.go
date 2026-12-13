@@ -2,11 +2,13 @@ package tools
 
 // Spawn ownership across a depth tree (#2624). A depth leaf may report while
 // its spawns still run. Its spawns then pass to its parent node, but only at
-// the handover point: when the parent RECEIVES the leaf's report (its
-// [DEPTH RESULTS] fan-in turn has run). Between the report and that fan-in,
-// whatever the spawn sends its owner is held, neither delivered nor dropped;
-// after it, it goes to the new owner. This repeats node by node up to the
-// root chat.
+// the handover point: when the parent RECEIVES the leaf's report (its turn
+// takes the [DEPTH RESULTS] fan-in, before that turn's prompt is built,
+// #3447). Between the report and that fan-in, whatever the spawn sends its
+// owner is held, neither delivered nor dropped. A result held when the
+// fan-in message is built goes inside it, after the leaf's report
+// (TakeHeldForFanIn, #3447); anything later goes to the new owner. This
+// repeats node by node up to the root chat.
 //
 // The owner is one piece of state, read by every surface (#3206). The spawn's
 // record keeps the session that started it (its identity: the tracker's key,
@@ -43,6 +45,10 @@ type SpawnRoute struct {
 	// Via names the session that started the spawn when Owner is another
 	// one, for the note on what Owner receives ("" when Owner started it).
 	Via string
+	// HeldFor, with Hold, is the depth node whose fan-in the hold waits
+	// for, and HeldNode its child whose report that is (#3447): a result
+	// held so goes inside HeldFor's [DEPTH RESULTS], after HeldNode's report.
+	HeldFor, HeldNode string
 }
 
 // reparentedSep joins results held together for one spawn.
@@ -253,6 +259,60 @@ func (s *Spawner) releaseHeld() {
 			s.inject(h.parent, h.id, msg, r)
 		}
 	}
+}
+
+// HeldFanInResult is a spawn result held for a reported depth node, taken
+// into its parent's [DEPTH RESULTS] (#3447).
+type HeldFanInResult struct {
+	// Node is the reported child of the fanning-in node the result was
+	// held for (SpawnRoute.HeldNode): the block goes after its report.
+	Node string
+	// Text is the block: where the spawn came from, then its result.
+	Text string
+}
+
+// TakeHeldForFanIn takes every held spawn result whose hold waits for
+// fanParent's fan-in (SpawnRoute.HeldFor, #3447, Dick 2026-12-13: a spawn
+// result that came in before the fan-out completed reaches the parent in the
+// same message as the leaves' reports, after them, in a separate block). The
+// results stop being held at once, so no handover delivers them a second
+// time. commit clears them from their records; call it once the [DEPTH
+// RESULTS] that carries them is persisted, so a restart in between delivers
+// them again rather than losing them.
+func (s *Spawner) TakeHeldForFanIn(fanParent string) (out []HeldFanInResult, commit func()) {
+	tr := s.deps.Tracker
+	var clears []func()
+	for _, h := range tr.heldResults(s.deps.AgentID) {
+		r := s.liveRoute(h.parent)
+		if !r.Hold || r.HeldFor != fanParent {
+			continue
+		}
+		msg, ok := tr.unhold(h.parent, h.id)
+		if !ok {
+			continue
+		}
+		info, _ := tr.spawnInfo(h.parent, h.id)
+		via := r.Via
+		if via == "" {
+			via = h.parent
+		}
+		spawnLog.Infof("spawn=%s result for %s goes into the [DEPTH RESULTS] of %s", h.id, h.parent, fanParent)
+		out = append(out, HeldFanInResult{Node: r.HeldNode, Text: heldFanInBlock(info.Label(), h.id, via, msg)})
+		parent, id := h.parent, h.id
+		clears = append(clears, func() { tr.clearResult(parent, id, msg) })
+	}
+	return out, func() {
+		for _, c := range clears {
+			c()
+		}
+	}
+}
+
+// heldFanInBlock is a held spawn result as a block of a [DEPTH RESULTS].
+func heldFanInBlock(label, id, via, msg string) string {
+	return fmt.Sprintf("### Spawn %s (%s): its result came in after the leaf reported\n"+
+		"Started by %s. The spawn is yours now: check on it with spawn_status, stop it with spawn_stop, and spawn_send messages it if it runs a model.\n\n%s",
+		label, id, via, msg)
 }
 
 // BranchOwner resolves the session that owns the spawn running on branchKey

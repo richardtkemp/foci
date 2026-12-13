@@ -106,7 +106,7 @@ func newPersistHarness(agent SpawnAgent, deps func(*SpawnDeps)) *persistHarness 
 	h.tracker.SetStore(h.store)
 	notifier := NewAsyncNotifier(func(sk, msg, _, _ string, _ *AgentOrigin) {
 		h.deliveries <- delivery{session: sk, msg: msg, done: func(bool) {}}
-	}).WithDeliverThen(func(sk, msg, _ string, done func(bool)) {
+	}).WithDeliverThen(func(sk, msg, _ string, _ func(), done func(bool)) {
 		h.deliveries <- delivery{session: sk, msg: msg, done: done}
 	})
 	d := SpawnDeps{

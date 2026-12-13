@@ -76,7 +76,13 @@ func UnavailableHeldNote(target, reason string, replyToCaller bool) string {
 // the notifier's own fn, then calls done(true) once the turn has run, or
 // done(false) when the inbox refused it (a shutdown drain, a full inbox).
 // done is called at most once; never when the process ends first.
-type DeliverThenFunc func(targetSession, message, trigger string, done func(delivered bool))
+//
+// taken (nil = none) is called at most once, when the target takes the
+// message: just before its turn begins (before the turn's prompt is built),
+// or when the message is steered into a turn already running. Never when the
+// inbox refuses it. It comes before done. A depth fan-in hands its leaves'
+// spawns over then, so the [DEPTH RESULTS] turn already sees them (#3447).
+type DeliverThenFunc func(targetSession, message, trigger string, taken func(), done func(delivered bool))
 
 // WithDeliverThen sets the delivery InjectToAgentThen uses, and returns n. Set
 // it before the notifier is shared; it is not synchronised.
@@ -90,16 +96,28 @@ func (n *AsyncNotifier) WithDeliverThen(fn DeliverThenFunc) *AsyncNotifier {
 // target's turn took it. Without a WithDeliverThen delivery it injects through
 // fn and reports true at once. Safe on a nil receiver (done is not called).
 func (n *AsyncNotifier) InjectToAgentThen(targetSession, message, trigger string, done func(delivered bool)) {
+	n.InjectToAgentTakenThen(targetSession, message, trigger, nil, done)
+}
+
+// InjectToAgentTakenThen is InjectToAgentThen that also calls taken when the
+// target takes the message, before its turn begins (DeliverThenFunc). Without
+// a WithDeliverThen delivery, taken runs just before the inject. Safe on a nil
+// receiver (neither hook is called).
+func (n *AsyncNotifier) InjectToAgentTakenThen(targetSession, message, trigger string, taken func(), done func(delivered bool)) {
 	if n == nil {
 		return
 	}
 	if done == nil {
 		done = func(bool) {}
 	}
+	if taken == nil {
+		taken = func() {}
+	}
 	if n.thenFn != nil {
-		n.thenFn(targetSession, message, trigger, done)
+		n.thenFn(targetSession, message, trigger, taken, done)
 		return
 	}
+	taken()
 	n.inject(targetSession, message, "", trigger, nil)
 	done(true)
 }

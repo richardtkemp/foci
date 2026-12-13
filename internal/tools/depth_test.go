@@ -167,6 +167,9 @@ type depthHarness struct {
 	approve  func(sk, id, text string, cb func(bool)) error
 	resume   map[string]bool
 	off      atomic.Bool // [depth] enabled = false (#2603)
+	// turn, when set, takes each fan-in delivery instead of the default
+	// (taken, then done at once), so a test can look inside the turn (#3447).
+	turn func(target, msg, trigger string, taken func(), done func(bool))
 }
 
 const depthRoot = "test/c1"
@@ -178,11 +181,19 @@ func newDepthHarness(t *testing.T, store *memSpawnStore) *depthHarness {
 	}
 	h := &depthHarness{store: store, surface: newFakeDepthSurface(depthRoot), branch: &fakeDepthBrancher{}, runner: newFakeDepthRunner(), resume: map[string]bool{}}
 	notifier := NewAsyncNotifier(func(string, string, string, string, *AgentOrigin) {}).
-		WithDeliverThen(func(target, msg, trigger string, done func(bool)) {
+		WithDeliverThen(func(target, msg, trigger string, taken func(), done func(bool)) {
 			h.mu.Lock()
 			h.delivers = append(h.delivers, depthDelivery{target, msg, trigger})
 			refuse := h.refuse
+			turn := h.turn
 			h.mu.Unlock()
+			if turn != nil {
+				turn(target, msg, trigger, taken, done)
+				return
+			}
+			if !refuse {
+				taken()
+			}
 			done(!refuse)
 		})
 	h.m = NewDepthManager(DepthDeps{

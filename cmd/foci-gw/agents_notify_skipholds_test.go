@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 
@@ -225,4 +227,44 @@ func TestSkipHolds_SessionTree(t *testing.T) {
 	// From a codex chat outside the tree to cam: unchanged.
 	n.InjectAgentMessage(camChat, "q", codexChat, tools.NewAgentOrigin(codexChat, "q"))
 	check("reply_to=caller target, outside the tree", camRec, false, "")
+}
+
+// TestOnInjectTaken (#3447): taken fires once, when the session takes the
+// injection, before the turn's body runs, or before the steer's own work
+// when it is steered instead; never twice. A depth fan-in hands its leaves'
+// spawns over there, so the [DEPTH RESULTS] turn's prompt already sees them.
+func TestOnInjectTaken(t *testing.T) {
+	var order []string
+	env := agent.Envelope{Inject: &agent.InjectMeta{
+		Run:     func() { order = append(order, "run") },
+		Steered: func() { order = append(order, "steered") },
+	}}
+	onInjectTaken(func() { order = append(order, "taken") })(&env)
+	env.Inject.Run()
+	env.Inject.Steered()
+	if want := []string{"taken", "run", "steered"}; !slices.Equal(order, want) {
+		t.Fatalf("order = %v, want %v", order, want)
+	}
+
+	// A steered delivery through the notifier: taken, then done.
+	rec := &envRecorder{}
+	clutch := idleAgent(t, rec)
+	resolver := func(id string) *agentInstance {
+		if id == "clutch" {
+			return &agentInstance{id: "clutch", ag: clutch}
+		}
+		return nil
+	}
+	n := newAsyncNotifier(func() *agent.Agent { return clutch }, "clutch", resolver, context.Background(), chitConnMgr{}, nil)
+	var calls []string
+	n.InjectToAgentTakenThen("clutch/c1", "[DEPTH RESULTS] x", "depth_results",
+		func() { calls = append(calls, "taken") },
+		func(ok bool) { calls = append(calls, fmt.Sprintf("done %v", ok)) })
+	if len(calls) != 0 {
+		t.Fatalf("hooks fired at enqueue: %v", calls)
+	}
+	rec.last(t).Inject.Steered()
+	if want := []string{"taken", "done true"}; !slices.Equal(calls, want) {
+		t.Fatalf("calls after a steer = %v, want %v", calls, want)
+	}
 }

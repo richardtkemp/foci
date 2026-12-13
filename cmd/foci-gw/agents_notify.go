@@ -194,7 +194,7 @@ func newAsyncNotifier(
 		// DELIVER-TO-CHAT: the result belongs to the target's own chat.
 		deliverToSessionChat(targetAg, deliverCtx, trigger, connMgr, targetAgentID, target, message, agentChitFor(origin, deliverChit), "",
 			steerTextOf(origin))
-	}).WithDeliverThen(func(targetSession, message, trigger string, done func(bool)) {
+	}).WithDeliverThen(func(targetSession, message, trigger string, taken func(), done func(bool)) {
 		// DELIVER-TO-CHAT that reports whether the turn took the message
 		// (InjectToAgentThen): a spawn result stays persisted until it did
 		// (#2589). Refused — by the shutdown drain or a full inbox — it stays
@@ -216,7 +216,7 @@ func newAsyncNotifier(
 		finish := func(delivered bool) { once.Do(func() { done(delivered) }) }
 		deliverToSessionChatThen(targetAg, deliverCtx, trigger, connMgr, targetAgentID, target, message, nil, "",
 			func(err error) { finish(!errors.Is(err, agent.ErrShuttingDown)) },
-			onInjectRefused(func() { finish(false) }))
+			onInjectRefused(func() { finish(false) }), onInjectTaken(taken))
 	}).WithTargetCheck(func(targetSession string) (string, error) {
 		// send_to_session's state check at send time (#2892). Same ownership
 		// rule as resolve, without its drop log: the tool reports this.
@@ -574,6 +574,27 @@ func skipHoldsTrigger(trigger string) bool {
 func onInjectRefused(fn func()) injectOption {
 	return func(env *agent.Envelope) {
 		env.Inject.Refused = fn
+	}
+}
+
+// onInjectTaken arranges fn to fire once when the session takes the
+// injection (DeliverThenFunc's taken, #3447): just before its turn's body
+// runs, so before the turn's prompt is built, or when it is steered into a
+// running turn instead. It wraps Run and Steered as set by the options
+// before it, so it must come after skipsHolds. A nil fn is a no-op.
+func onInjectTaken(fn func()) injectOption {
+	return func(env *agent.Envelope) {
+		if fn == nil {
+			return
+		}
+		var once sync.Once
+		take := func() { once.Do(fn) }
+		if run := env.Inject.Run; run != nil {
+			env.Inject.Run = func() { take(); run() }
+		}
+		if steered := env.Inject.Steered; steered != nil {
+			env.Inject.Steered = func() { take(); steered() }
+		}
 	}
 }
 
