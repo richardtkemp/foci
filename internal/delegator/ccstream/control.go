@@ -43,6 +43,7 @@ func (b *Backend) SendControl(ctx context.Context, req delegator.ControlRequest)
 // Interrupt cancels the current agent turn by sending an interrupt control
 // message over the stdio protocol.
 func (b *Backend) Interrupt(ctx context.Context) error {
+	b.interruptedTurn.Store(true)
 	return b.writer.SendInterrupt()
 }
 

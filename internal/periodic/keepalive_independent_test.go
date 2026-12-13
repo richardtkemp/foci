@@ -1,14 +1,17 @@
 package periodic
 
 import (
+	"bytes"
 	"context"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"foci/internal/config"
+	"foci/internal/delegator"
 	"foci/internal/log"
 	"foci/internal/session"
 )
@@ -240,5 +243,81 @@ func TestKeepalive_FailedWarmRetriesOncePerInterval(t *testing.T) {
 	ready, _ = r.keepaliveTargetsAt(interval, now.Add(interval))
 	if !slices.Contains(ready, "test/c1") {
 		t.Errorf("c1 not retried one interval after its failed attempt: %v", ready)
+	}
+}
+
+// TestKeepalive_TimeoutWarnCarriesRetryCause is #3353: a timed-out keepalive
+// logs one WARN, and it carries the turn's last API retry (the network outage
+// that hung it), or says none was seen.
+func TestKeepalive_TimeoutWarnCarriesRetryCause(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		retry bool
+		want  string
+	}{
+		{"retrying", true, "(last api_retry attempt=6 max_retries=15 status=none error=unknown); cancelled"},
+		{"no retry", false, "(no api_retry seen); cancelled"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var out bytes.Buffer
+			log.SetOutput(&out)
+			t.Cleanup(func() { log.SetOutput(nil) })
+			var mu sync.Mutex
+
+			returned := make(chan struct{})
+			var since time.Time
+			r, _ := twoChatRunner(t, &fakeBackgroundAgent{
+				branchCtxFn: func(ctx context.Context, _, parentKey, _ string, _ bool) bool {
+					if parentKey != "test/c1" {
+						return true
+					}
+					<-ctx.Done()
+					close(returned)
+					return false
+				},
+				lastAPIRetryFn: func(sk string, s time.Time) (delegator.APIRetry, bool) {
+					if sk != "test/c1" || !tc.retry {
+						return delegator.APIRetry{}, false
+					}
+					mu.Lock()
+					since = s
+					mu.Unlock()
+					return delegator.APIRetry{Attempt: 6, MaxRetries: 15, Category: "unknown"}, true
+				},
+			}, "100ms")
+			before := time.Now()
+			r.maybeKeepalive(context.Background())
+			select {
+			case <-returned:
+			case <-time.After(3 * time.Second):
+				t.Fatal("keepalive was not cancelled")
+			}
+			deadline := time.Now().Add(2 * time.Second)
+			for r.keepaliveRunningFor("test/c1") {
+				if time.Now().After(deadline) {
+					t.Fatal("c1's run state was not released")
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			// The WARN lines of this run, less the prompt-file fallback
+			// (no keepalive.md in the test's search dirs).
+			var warns []string
+			for _, l := range strings.Split(out.String(), "\n") {
+				if strings.Contains(l, "WARN") && !strings.Contains(l, "keepalive.md") {
+					warns = append(warns, l)
+				}
+			}
+			if len(warns) != 1 {
+				t.Fatalf("WARNs = %d, want 1: %q", len(warns), warns)
+			}
+			if !strings.Contains(warns[0], tc.want) {
+				t.Errorf("WARN = %q, want it to contain %q", warns[0], tc.want)
+			}
+			if tc.retry && since.Before(before.Add(-time.Second)) {
+				t.Errorf("LastAPIRetry since = %v, want the attempt's start (>= %v)", since, before)
+			}
+		})
 	}
 }

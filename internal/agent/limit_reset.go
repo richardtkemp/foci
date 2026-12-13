@@ -187,6 +187,7 @@ func (a *Agent) wakeRateLimitRetries(acct *account.Account) int {
 func (a *Agent) noteBackendRetry(sk string, r delegator.APIRetry) {
 	a.inFlightMu.Lock()
 	defer a.inFlightMu.Unlock()
+	a.noteLastAPIRetryLocked(sk, r, time.Now())
 	if r.Category != "rate_limit" && r.Status != 429 {
 		delete(a.rateLimitRetry, sk)
 		return
@@ -203,6 +204,9 @@ func (a *Agent) noteBackendProgress(sk string) {
 	a.inFlightMu.Lock()
 	if len(a.rateLimitRetry) > 0 {
 		delete(a.rateLimitRetry, sk)
+	}
+	if len(a.lastAPIRetry) > 0 {
+		delete(a.lastAPIRetry, sk)
 	}
 	a.inFlightMu.Unlock()
 }

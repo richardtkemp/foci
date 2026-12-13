@@ -98,6 +98,12 @@ type Backend struct {
 	readyOnce sync.Once     // ensures readyCh closed once
 	initReqID string        // request_id of the initialize control request
 
+	// interruptedTurn is set by Interrupt and cleared when a turn begins: the
+	// current or last turn was cancelled by foci (a timed-out keepalive, a
+	// /stop). CC stuck in an API retry loop then does not exit on close or
+	// SIGTERM, so Close logs the SIGTERM/SIGKILL rungs at INFO (#3353).
+	interruptedTurn atomic.Bool
+
 	// effortLevel is foci's own record of the effort level CC is currently
 	// running at — set at cold launch (opts.Effort) and updated on every live
 	// apply_flag_settings effortLevel push (mid-session /effort). CC never

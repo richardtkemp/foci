@@ -109,6 +109,11 @@ type BackgroundAgent interface {
 	// the session key finished (zero if none is recorded). Read by
 	// quiet-hours compaction's idle guard (#2218).
 	LastTurnEnd(sessionKey string) time.Time
+	// LastAPIRetry returns the latest API retry the backend of sessionKey,
+	// or of a branch of it (a keepalive runs on a fork), reported at or after
+	// since with no output after it; ok=false when there is none. A
+	// timed-out keepalive's WARN carries it as the cause (#3353).
+	LastAPIRetry(sessionKey string, since time.Time) (r delegator.APIRetry, ok bool)
 	// ContextUsage returns the session's context fill and limit the way
 	// /status computes them (#2218): fill from the cost ledger (every
 	// backend books there; 0 = no turn with a fill recorded), limit from the

@@ -152,7 +152,8 @@ func (r *Runner) runKeepalive(ctx context.Context, src prompts.Source, run keepa
 		promptText = r.keepaliveScriptPrompt(ctx, src.Script, run)
 	}
 
-	r.noteWarmAttempt(sk, time.Now())
+	attemptAt := time.Now()
+	r.noteWarmAttempt(sk, attemptAt)
 
 	kctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -170,7 +171,16 @@ func (r *Runner) runKeepalive(ctx context.Context, src prompts.Source, run keepa
 	if ctx.Err() != nil {
 		return // the runner is stopping, not a stuck keepalive
 	}
-	r.log.Warnf("keepalive timed out: agent=%s session=%s reason=not completed within %s; cancelled", r.agentID, sk, timeout)
+	// The one WARN of a timed-out keepalive (#3353). It carries the turn's
+	// last API retry, the usual reason it hung (a network outage leaves
+	// Claude Code retrying with status=none); that retry was logged only at
+	// INFO. The cancel's consequences (the turn's interrupt, a slow CC exit)
+	// log at INFO.
+	cause := "no api_retry seen"
+	if retry, ok := r.agent.LastAPIRetry(sk, attemptAt); ok {
+		cause = "last api_retry " + retry.LogFields()
+	}
+	r.log.Warnf("keepalive timed out: agent=%s session=%s reason=not completed within %s (%s); cancelled", r.agentID, sk, timeout, cause)
 }
 
 // noteWarmAttempt records that work which should warm sk's cache started at

@@ -1143,7 +1143,7 @@ func (t *DelegatedTransport) RunCompaction(ts *TurnState) {
 	// (until the limit is cached) and uses a fresh context — ts.Ctx may be
 	// cancelled by the time the post-turn hook runs.
 	if !a.SessionContextLimitKnown(ts.SessionKey) {
-		a.refreshContextFromBackend(context.Background(), ts.SessionKey)
+		a.refreshContextFromBackendAfter(context.Background(), ts.SessionKey, a.turnEndQueryExcuse(ts))
 	}
 
 	ctxLimit := a.SessionContextLimit(ts.SessionKey)

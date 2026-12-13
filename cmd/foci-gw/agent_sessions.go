@@ -104,7 +104,9 @@ func handleDelegatedBranch(callCtx context.Context, ag *agent.Agent, agentID, br
 	// before the returned stop func runs.
 	interruptOnCallerDone := func(key string) (stop func() bool) {
 		return context.AfterFunc(callCtx, func() {
-			log.NewComponentLogger(branchType).Warnf("[%s] session=%s %s cancelled (%v): interrupting its turn", agentID, key, branchType, context.Cause(callCtx))
+			// INFO: the caller that cancelled logs the WARN, with the cause
+			// (a timed-out keepalive, #3353); this is its consequence.
+			log.NewComponentLogger(branchType).Infof("[%s] session=%s %s cancelled (%v): interrupting its turn", agentID, key, branchType, context.Cause(callCtx))
 			if err := ag.DelegatedManager.StopSession(context.Background(), key); err != nil {
 				log.NewComponentLogger(branchType).Infof("[%s] session=%s interrupt: %v", agentID, key, err)
 			}

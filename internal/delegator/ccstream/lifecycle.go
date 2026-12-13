@@ -498,8 +498,14 @@ func (b *Backend) closeInner() {
 	case _ = <-b.waitCh:
 		b.logger().Infof("CC subprocess (pid=%d) exited", pid)
 	case <-time.After(closeGracefulWait):
-		// SIGTERM.
-		b.logger().Warnf("process (pid=%d) did not exit after %s, sending SIGTERM", pid, closeGracefulWait)
+		// SIGTERM. After foci cancelled the turn, a slow exit is expected (CC
+		// in an API retry loop ignores stdin close and SIGTERM), so the
+		// rungs log at INFO; the caller logged the cancel's cause (#3353).
+		ladderf := b.logger().Warnf
+		if b.interruptedTurn.Load() {
+			ladderf = b.logger().Infof
+		}
+		ladderf("process (pid=%d) did not exit after %s, sending SIGTERM", pid, closeGracefulWait)
 		if b.cmd.Process != nil {
 			_ = b.cmd.Process.Signal(syscall.SIGTERM)
 		}
@@ -507,7 +513,7 @@ func (b *Backend) closeInner() {
 		case _ = <-b.waitCh:
 		case <-time.After(closeSigtermWait):
 			// SIGKILL.
-			b.logger().Warnf("process (pid=%d) did not exit after SIGTERM, sending SIGKILL", pid)
+			ladderf("process (pid=%d) did not exit after SIGTERM, sending SIGKILL", pid)
 			if b.cmd.Process != nil {
 				_ = b.cmd.Process.Kill()
 			}

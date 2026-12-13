@@ -111,6 +111,11 @@ func (b *backgroundAgent) LastTurnEnd(sessionKey string) time.Time {
 	return b.inst.ag.LastTurnEnd(sessionKey)
 }
 
+func (b *backgroundAgent) LastAPIRetry(sessionKey string, since time.Time) (delegator.APIRetry, bool) {
+	r, _, ok := b.inst.ag.LastAPIRetry(sessionKey, since)
+	return r, ok
+}
+
 // ContextUsage returns the session's context fill and limit (#2218): fill
 // from the cost ledger — every backend books there — and 0 (unknown) when no
 // turn with a fill is recorded OR a compaction is booked after the latest

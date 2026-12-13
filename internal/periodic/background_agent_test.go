@@ -27,6 +27,7 @@ type fakeBackgroundAgent struct {
 	resetFn                func(ctx context.Context, sessionKey string) error
 	cleanupFn              func(ctx context.Context, retentionDays int) int
 	lastTurnEndFn          func(sessionKey string) time.Time
+	lastAPIRetryFn         func(sessionKey string, since time.Time) (delegator.APIRetry, bool)
 	contextUsageFn         func(sessionKey string) (fill, limit int)
 	quietBlockedFn         func(sessionKey string) string
 	quietCompactFn         func(ctx context.Context, sessionKey string) error
@@ -120,6 +121,13 @@ func (f *fakeBackgroundAgent) LastTurnEnd(sessionKey string) time.Time {
 		return f.lastTurnEndFn(sessionKey)
 	}
 	return time.Time{}
+}
+
+func (f *fakeBackgroundAgent) LastAPIRetry(sessionKey string, since time.Time) (delegator.APIRetry, bool) {
+	if f.lastAPIRetryFn != nil {
+		return f.lastAPIRetryFn(sessionKey, since)
+	}
+	return delegator.APIRetry{}, false
 }
 
 func (f *fakeBackgroundAgent) ContextUsage(sessionKey string) (fill, limit int) {

@@ -128,6 +128,7 @@ func (b *Backend) AwaitingAutonomousRun() bool {
 // beginTurnLocked initialises per-turn state. Caller must hold turnMu.
 func (b *Backend) beginTurnLocked(turn *delegator.TurnEvents) {
 	b.turnActive = true
+	b.interruptedTurn.Store(false)
 	b.turnEvents = turn
 	b.turnRowID = ""
 	if turn != nil {

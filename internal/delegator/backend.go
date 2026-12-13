@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 )
 
@@ -1001,6 +1002,21 @@ type APIRetry struct {
 	Delay      time.Duration // wait until the next try
 	Status     int           // HTTP status; 0 = none (e.g. a dropped connection)
 	Category   string        // e.g. "overloaded", "rate_limit", "server_error", "unknown"
+}
+
+// LogFields renders r for a log line in the words of ccstream's api_retry
+// INFO line: "attempt=3 max_retries=15 status=none error=unknown". Status 0
+// is "none" (no HTTP response: a dropped connection) (#3353).
+func (r APIRetry) LogFields() string {
+	status := "none"
+	if r.Status != 0 {
+		status = strconv.Itoa(r.Status)
+	}
+	category := r.Category
+	if category == "" {
+		category = "unknown"
+	}
+	return fmt.Sprintf("attempt=%d max_retries=%d status=%s error=%s", r.Attempt, r.MaxRetries, status, category)
 }
 
 // CompactionToolName is the tool name a backend gives its own context

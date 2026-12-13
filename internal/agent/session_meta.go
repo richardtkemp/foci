@@ -779,6 +779,14 @@ var ErrModeUnsupported = fmt.Errorf("permission mode switching requires the ccst
 // abandoned batch the backend is already reset by then, so the creating Get
 // used to start a fresh claude process for a dead session (#2705).
 func (a *Agent) refreshContextFromBackend(ctx context.Context, sessionKey string) {
+	a.refreshContextFromBackendAfter(ctx, sessionKey, "")
+}
+
+// refreshContextFromBackendAfter is refreshContextFromBackend; a non-empty
+// expectedFailure says why the query may go unanswered (the turn just ended
+// cancelled or in an API retry loop), and a failure then logs at INFO with
+// that reason, not WARN (#3353).
+func (a *Agent) refreshContextFromBackendAfter(ctx context.Context, sessionKey, expectedFailure string) {
 	if a.DelegatedManager == nil {
 		return
 	}
@@ -798,6 +806,10 @@ func (a *Agent) refreshContextFromBackend(ctx context.Context, sessionKey string
 
 	wnd, err := cwq.GetContextWindow(queryCtx)
 	if err != nil {
+		if expectedFailure != "" {
+			a.logger().Infof("session=%s get_context_window failed: %v (%s)", sessionKey, err, expectedFailure)
+			return
+		}
 		a.logger().Warnf("session=%s get_context_window failed: %v", sessionKey, err)
 		return
 	}
