@@ -163,10 +163,10 @@ type SpawnTracker struct {
 	// stopKillers end the backend of a killed spawn (setStopKiller,
 	// #3303), by the agent id of its parent.
 	stopKillers map[string]func(parent string, info RunningSpawn)
-	// stopQuieters run a stopped spawn's gentle stop on its backend and
-	// return when it is idle (setStopQuieter, #3372), by the agent id of
-	// its parent.
-	stopQuieters map[string]func(parent string, info RunningSpawn)
+	// stopQuieters give a stopped spawn's gentle stop on its backend: work
+	// that returns when it is idle, or nil for none (setStopQuieter, #3372,
+	// #3406), by the agent id of its parent.
+	stopQuieters map[string]func(parent string, info RunningSpawn) func()
 	// obsMu orders the app events of spawns (ownedObserver) with the moves
 	// of Spawner.Reown, so none is shown in a chat the spawn has left.
 	obsMu sync.Mutex

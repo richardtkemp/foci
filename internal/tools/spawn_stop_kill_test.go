@@ -334,3 +334,40 @@ func TestClaimRun_WhileQuietingIsAdrift(t *testing.T) {
 		t.Errorf("running = %v, owned = %v; want the spawn left ended and the run unowned", running, r.owned.Load())
 	}
 }
+
+// #3406: a gentle stop of a spawn whose agent has no gentle stop to run (no
+// SpawnDeps.QuietBranch: an API agent, or a test harness) stops quieting
+// before spawn_stop returns. Before, its quieting ended on a goroutine, so
+// the run could end and report before it did, and a second spawn_stop then
+// found the spawn "already being stopped" and killed it instead of saying it
+// is not running (TestSpawnStopBackgroundSpawn, about 1 run in 125).
+// Fail-arm: run the nil work on the goroutine (as before) and the quieting
+// read straight after the stop finds it still set.
+func TestSpawnStop_NoQuietBranchEndsQuietingAtOnce(t *testing.T) {
+	t.Parallel()
+	agent := newScriptedSpawnAgent(1) // the first turn blocks until stopped
+	h := newFollowupHarness(agent)
+	id := h.start(t, "a long clone")
+	waitStarted(t, agent, 0)
+	h.tracker.mu.Lock()
+	sp := h.tracker.spawns["test/imain"][id]
+	h.tracker.mu.Unlock()
+	if sp == nil {
+		t.Fatalf("spawn %s is not tracked under test/imain", id)
+	}
+	out, err := h.spawner.StopTool().Execute(h.ctx, json.RawMessage(`{"id":"`+id+`"}`))
+	if err != nil || !strings.Contains(out.Text, "Stopping spawn "+id) {
+		t.Fatalf("spawn_stop = %q, %v", out.Text, err)
+	}
+	h.tracker.mu.Lock()
+	quieting := sp.quieting
+	h.tracker.mu.Unlock()
+	if quieting {
+		t.Errorf("quieting after spawn_stop returned; want it ended at once with no gentle stop to run")
+	}
+	h.result(t)
+	out, err = h.spawner.StopTool().Execute(h.ctx, json.RawMessage(`{"id":"`+id+`"}`))
+	if err != nil || !strings.Contains(out.Text, "is not running") {
+		t.Errorf("second spawn_stop = %q, %v; want not running", out.Text, err)
+	}
+}

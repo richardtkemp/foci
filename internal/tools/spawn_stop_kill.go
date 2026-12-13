@@ -93,17 +93,17 @@ func (t *SpawnTracker) setStopKiller(agentID string, fn func(parent string, info
 	t.stopKillers[agentID] = fn
 }
 
-// setStopQuieter records the func that runs the gentle stop of a stopped
-// spawn of agentID's sessions on its backend, returning once the backend is
-// idle.
-func (t *SpawnTracker) setStopQuieter(agentID string, fn func(parent string, info RunningSpawn)) {
+// setStopQuieter records the func that gives the gentle stop of a stopped
+// spawn of agentID's sessions on its backend: work that returns once the
+// backend is idle, or nil when that spawn's backend has none to run.
+func (t *SpawnTracker) setStopQuieter(agentID string, fn func(parent string, info RunningSpawn) func()) {
 	if t == nil {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.stopQuieters == nil {
-		t.stopQuieters = map[string]func(string, RunningSpawn){}
+		t.stopQuieters = map[string]func(string, RunningSpawn) func(){}
 	}
 	t.stopQuieters[agentID] = fn
 }
@@ -136,27 +136,33 @@ func (t *SpawnTracker) killStopped(stopped []stoppedSpawn) {
 
 // quietStopped runs the gentle stop of each spawn on its backend, each on
 // its own goroutine, and ends its quieting when that returns (endQuiet). A
-// spawn whose agent has no quieter (an API agent: its turns end with their
-// ctx) stops quieting at once. Caller does not hold t.mu.
+// spawn with no gentle stop to run (its agent has no quieter, or its backend
+// none: an API agent, whose turns end with their ctx) stops quieting before
+// quietStopped returns, so a stop that follows its run's end finds it not
+// running (#3406). Caller does not hold t.mu.
 func (t *SpawnTracker) quietStopped(stopped []stoppedSpawn) {
 	if t == nil || len(stopped) == 0 {
 		return
 	}
 	t.mu.Lock()
-	fns := make([]func(string, RunningSpawn), len(stopped))
+	fns := make([]func(string, RunningSpawn) func(), len(stopped))
 	for i, s := range stopped {
 		fns[i] = t.stopQuieters[session.AgentIDFromAnyKey(s.parent)]
 	}
 	t.mu.Unlock()
 	for i, s := range stopped {
-		if fns[i] == nil {
+		var work func()
+		if fns[i] != nil {
+			work = fns[i](s.parent, s.info)
+		}
+		if work == nil {
 			t.endQuiet(s.parent, s.info.ID)
 			continue
 		}
-		go func(fn func(string, RunningSpawn), s stoppedSpawn) {
-			fn(s.parent, s.info)
+		go func(work func(), s stoppedSpawn) {
+			work()
 			t.endQuiet(s.parent, s.info.ID)
-		}(fns[i], s)
+		}(work, s)
 	}
 }
 
@@ -187,19 +193,23 @@ func (s *Spawner) killStoppedBranch(parent string, info RunningSpawn) {
 	h.deps.KillBranch(info.BranchKey)
 }
 
-// quietStoppedBranch runs the gentle stop on a stopped spawn's branch, on the
-// agent that runs it (SpawnDeps.QuietBranch), and returns once its backend is
-// idle. A background spawn whose run has ended by then has its branch closed,
-// as the run's end would have done had the stop not held the backend open.
-func (s *Spawner) quietStoppedBranch(parent string, info RunningSpawn) {
+// quietStoppedBranch gives the gentle stop of a stopped spawn's branch, on
+// the agent that runs it (SpawnDeps.QuietBranch): work that returns once its
+// backend is idle, or nil when that agent has no gentle stop (so the spawn
+// stops quieting at once, #3406). A background spawn whose run has ended by
+// the time the work returns has its branch closed, as the run's end would
+// have done had the stop not held the backend open.
+func (s *Spawner) quietStoppedBranch(parent string, info RunningSpawn) func() {
 	h := s.hostOf(info)
 	if h == nil || h.deps.QuietBranch == nil || info.BranchKey == "" {
-		return
+		return nil
 	}
-	spawnLog.Infof("spawn=%s branch=%s parent=%s stopped: interrupting its backend until idle (#3372)", info.ID, info.BranchKey, parent)
-	h.deps.QuietBranch(info.BranchKey)
-	spawnLog.Infof("spawn=%s branch=%s: its gentle stop has ended", info.ID, info.BranchKey)
-	if ended := s.deps.Tracker.endQuiet(parent, info.ID); ended && !info.Direct {
-		s.closeBranch(info)
+	return func() {
+		spawnLog.Infof("spawn=%s branch=%s parent=%s stopped: interrupting its backend until idle (#3372)", info.ID, info.BranchKey, parent)
+		h.deps.QuietBranch(info.BranchKey)
+		spawnLog.Infof("spawn=%s branch=%s: its gentle stop has ended", info.ID, info.BranchKey)
+		if ended := s.deps.Tracker.endQuiet(parent, info.ID); ended && !info.Direct {
+			s.closeBranch(info)
+		}
 	}
 }
