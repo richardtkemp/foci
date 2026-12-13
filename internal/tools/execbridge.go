@@ -2268,15 +2268,21 @@ func generateGenericShellFunc(t *Tool) string {
 		}
 		if len(fileSet) > 0 {
 			// Piped content beside a file is then ignored, but not silently when
-			// it is visibly there. `read -t 0` is a non-blocking poll: false on a
-			// pipe nobody has written to (the #3336 shape: no wait at all), true
-			// on data, EOF (/dev/null) or a regular file, where the bounded peek
-			// returns at once. The poll can lose the race to an upstream that has
-			// not written yet (the generic guard above explains why it waits
-			// instead); the outcome is the same either way, the file is sent with
-			// no caption, and only this warning is lost.
+			// it is visibly there. "Visibly there" must be decided without waiting:
+			//   - a regular file on stdin (`< file`): `[ -f /dev/stdin ]`.
+			//   - otherwise `read -t 0`, a non-blocking poll in bash >= 4: false on
+			//     a pipe nobody has written to (the #3336 shape: no wait at all),
+			//     true on data or EOF (/dev/null), where the peek returns at once.
+			// bash 3.2 (macOS /bin/bash, which the Mac test PATH and a real agent
+			// PATH find first) has no zero-timeout poll: there `read -t 0` returns
+			// 1 at once and reads nothing (measured on the work Mac), so only the
+			// regular-file test can fire and a piped stdin gets no warning. The
+			// poll can also lose the race to an upstream that has not written yet
+			// (the generic guard above explains why it waits instead). Either miss
+			// loses only this warning: the file is sent with no caption.
 			fmt.Fprintf(&b,
-				"  if [ -z \"$%[1]s\" ] && [ ! -t 0 ]%[2]s && { %[3]s; } && read -t 0; then\n"+
+				"  if [ -z \"$%[1]s\" ] && [ ! -t 0 ]%[2]s && { %[3]s; } &&\n"+
+					"     { [ -f /dev/stdin ] || read -t 0; }; then\n"+
 					"    if [ \"$(timeout \"${FOCI_STDIN_GUARD_WAIT:-5}\" head -c 1 | wc -c)\" -gt 0 ]; then\n"+
 					"      echo \"warning: stdin is not read when a file is given, so its piped content was ignored."+
 					" Pass a caption with --%[4]s, or attach stdin with --%[5]s -.\" >&2\n"+
