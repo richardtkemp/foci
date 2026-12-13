@@ -1154,3 +1154,26 @@ func TestSendUsageFlagRowsAreParsed(t *testing.T) {
 		t.Errorf("found %d flag rows, want the full list (block parse broken?):\n%s", rows, block)
 	}
 }
+
+// TestTopLevelUsageAuthLine pins #3341: the top-level help line for auth
+// describes what `foci auth` does now (sets a provider API key in
+// secrets.toml). Setup-token support was removed in 25fe3b906.
+func TestTopLevelUsageAuthLine(t *testing.T) {
+	help := captureStderr(t, usage)
+	var authLine string
+	for _, line := range strings.Split(help, "\n") {
+		if strings.HasPrefix(strings.TrimSpace(line), "auth ") {
+			authLine = line
+			break
+		}
+	}
+	if authLine == "" {
+		t.Fatalf("no auth line in top-level usage:\n%s", help)
+	}
+	if strings.Contains(strings.ToLower(authLine), "setup token") {
+		t.Errorf("auth line still mentions setup tokens: %q", authLine)
+	}
+	if !strings.Contains(strings.ToLower(authLine), "api key") {
+		t.Errorf("auth line does not say it sets an API key: %q", authLine)
+	}
+}

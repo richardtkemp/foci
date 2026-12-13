@@ -689,7 +689,7 @@ func usage() {
 
 Commands:
   first-run            First-run setup wizard (config, auth, character files)
-  auth                 Authenticate with Anthropic (setup token from Claude Code)
+  auth                 Set an LLM provider API key (saved to secrets.toml)
   secrets              Manage secrets (list, get, set, delete)
   send <text>          Send a message to the agent (main session)
   branch [text]        Trigger a branch session
