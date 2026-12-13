@@ -109,9 +109,16 @@ func (r *Runner) maybeReflection() {
 
 	var keys []string
 	for _, p := range pending {
-		if why := r.reflectionHold(p, now, maxWait); why != "" {
+		why, midTurn := r.reflectionHold(p, now, maxWait)
+		if why != "" {
 			r.log.Debugf("reflection: %s not yet: %s", p.Key, why)
 			continue
+		}
+		if midTurn {
+			// Logged here, after every gate, so the line means the fork is
+			// really dispatched (#3354).
+			r.log.Infof("reflection: %s past the %s cap with a turn in flight: forking it mid-turn", p.Key, maxWait)
+			r.forgetMidTurnHold(p.Key)
 		}
 		keys = append(keys, p.Key)
 	}
@@ -187,30 +194,65 @@ func (r *Runner) maybeReflection() {
 }
 
 // reflectionHold reports why session p is not reflected on this tick, or ""
-// when it is. maxWait is the cap (reflection.interval).
-func (r *Runner) reflectionHold(p session.UnreflectedSession, now time.Time, maxWait time.Duration) string {
-	due, why := r.reflectionDueAt(p, now, maxWait)
+// when it is; midTurn is true when it is reflected by forking it beside a
+// turn in flight. maxWait is the cap (reflection.interval).
+//
+// A mid-turn fork held by the rate-limit gate logs its reason at INFO once
+// per stuck turn (#3354): on 4 Dec an API outage held one for 13 minutes and
+// the old line claimed a fork on every 30 s tick.
+func (r *Runner) reflectionHold(p session.UnreflectedSession, now time.Time, maxWait time.Duration) (why string, midTurn bool) {
+	due, dueWhy := r.reflectionDueAt(p, now, maxWait)
 	if now.Before(due) {
-		return fmt.Sprintf("due at %s (%s)", due.Format("15:04:05"), why)
+		return fmt.Sprintf("due at %s (%s)", due.Format("15:04:05"), dueWhy), false
 	}
 	if wait := r.reflectionRetryWait(p.Key, now); wait > 0 {
-		return fmt.Sprintf("last attempt failed; retry in %s", wait.Round(time.Second))
+		return fmt.Sprintf("last attempt failed; retry in %s", wait.Round(time.Second)), false
 	}
 	if r.agent.IsTurnInFlight(p.Key) {
 		overdue := !now.Before(p.Since.Add(maxWait - reflectionLeadFor(maxWait)))
 		if !overdue {
-			return "turn in flight (reflects at its end)"
+			return "turn in flight (reflects at its end)", false
 		}
 		if !r.agent.BranchForksBackend("reflection") {
-			return "turn in flight past the cap; this reflection cannot run beside a turn"
+			return "turn in flight past the cap; this reflection cannot run beside a turn", false
 		}
-		r.log.Infof("reflection: %s past the %s cap with a turn in flight: forking it mid-turn", p.Key, maxWait)
+		midTurn = true
+	} else {
+		r.forgetMidTurnHold(p.Key)
 	}
 	// Shared rate-limit gate, per specific session (no can_run_background).
-	if lim, _ := r.agent.RateLimited(p.Key); lim {
-		return "rate-limited"
+	if lim, reason := r.agent.RateLimited(p.Key); lim {
+		if midTurn && r.noteMidTurnHold(p) {
+			r.log.Infof("reflection: %s past the %s cap with a turn in flight: not forking it mid-turn: rate-limited (%s); logged once for this turn", p.Key, maxWait, reason)
+		}
+		return "rate-limited", false
 	}
-	return ""
+	return "", midTurn
+}
+
+// noteMidTurnHold records that session p's mid-turn fork was held, and
+// reports whether this is the first hold for its stuck turn. The turn is
+// identified by p.Since (its unreflected window), which changes once the
+// session is reflected. Under mu.
+func (r *Runner) noteMidTurnHold(p session.UnreflectedSession) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if since, ok := r.reflectionMidTurnHeld[p.Key]; ok && since.Equal(p.Since) {
+		return false
+	}
+	if r.reflectionMidTurnHeld == nil {
+		r.reflectionMidTurnHeld = map[string]time.Time{}
+	}
+	r.reflectionMidTurnHeld[p.Key] = p.Since
+	return true
+}
+
+// forgetMidTurnHold clears sk's held mid-turn fork: its turn ended, or the
+// fork was dispatched.
+func (r *Runner) forgetMidTurnHold(sk string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.reflectionMidTurnHeld, sk)
 }
 
 // reflectionCacheMinTTL and reflectionCacheMargin are the cache-expiry rule

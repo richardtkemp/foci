@@ -3,6 +3,7 @@ package periodic
 import (
 	"path/filepath"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -285,5 +286,69 @@ func TestMaybeReflection_BeforeOwnCacheExpires(t *testing.T) {
 				t.Fatalf("reflected %v, want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+// #3354: a mid-turn fork held by the rate-limit gate does not claim a fork.
+// On 4 Dec (work Mac, API outage) "forking it mid-turn" was logged on every
+// 30 s tick for 13 minutes while the gate held every fork. The hold's reason
+// logs once per stuck turn; the fork line logs only when the fork dispatches;
+// a new stuck turn logs its hold again.
+func TestMaybeReflection_MidTurnHeldByRateLimit(t *testing.T) {
+	out := captureKeepaliveLog(t)
+	now := time.Now()
+	idx := reflIndex(t)
+	addReflSession(idx, "test/c1", now, now.Add(-61*time.Minute))
+
+	var rec reflRecorder
+	ag := rec.agent(true)
+	ag.sessionKeyFn = func() string { return "test/c1" }
+	inFlight := true
+	ag.isTurnInFlightFn = func(string) bool { return inFlight }
+	ag.forksBackend = true
+	limited := true
+	ag.rateLimitedFn = func(string) (bool, string) { return limited, "endpoint capped" }
+	r := reflRunner(idx, ag)
+
+	count := func(sub string) int {
+		return strings.Count(out.String(), sub)
+	}
+	const forkLine = ": forking it mid-turn"
+	const holdLine = "not forking it mid-turn: rate-limited (endpoint capped)"
+	tick := func() {
+		r.maybeReflection()
+		waitIdle(t, r)
+	}
+
+	for i := 0; i < 3; i++ {
+		tick()
+	}
+	if got := rec.got(); len(got) != 0 {
+		t.Fatalf("reflected %v while rate-limited, want none", got)
+	}
+	if n := count(forkLine); n != 0 {
+		t.Fatalf("%q logged %d time(s) while the gate held the fork, want 0:\n%s", forkLine, n, out.String())
+	}
+	if n := count(holdLine); n != 1 {
+		t.Fatalf("hold reason logged %d time(s) over 3 ticks of one stuck turn, want 1:\n%s", n, out.String())
+	}
+
+	// The turn ends and a new one sticks: its hold logs again.
+	inFlight = false
+	tick()
+	inFlight = true
+	tick()
+	if n := count(holdLine); n != 2 {
+		t.Fatalf("hold reason logged %d time(s) after a second stuck turn, want 2:\n%s", n, out.String())
+	}
+
+	// The gate opens: the fork dispatches and only now claims it.
+	limited = false
+	tick()
+	if got := rec.got(); !equalKeys(got, []string{"test/c1"}) {
+		t.Fatalf("reflected %v once the gate opened, want [test/c1]", got)
+	}
+	if n := count(forkLine); n != 1 {
+		t.Fatalf("%q logged %d time(s) after one dispatched fork, want 1:\n%s", forkLine, n, out.String())
 	}
 }

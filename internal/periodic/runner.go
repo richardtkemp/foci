@@ -250,9 +250,13 @@ type Runner struct {
 	reflectionRunning bool
 	// reflectionFailedAt is, per session, when its last periodic reflection
 	// branch failed; it waits reflectionRetryDelay from then. Under mu.
-	reflectionFailedAt   map[string]time.Time
-	consolidationRunning bool
-	resetRunning         bool
+	reflectionFailedAt map[string]time.Time
+	// reflectionMidTurnHeld is, per session, the unreflected window (Since)
+	// of a stuck turn whose mid-turn fork the rate-limit gate held and
+	// logged, so the hold logs once per turn (#3354). Under mu.
+	reflectionMidTurnHeld map[string]time.Time
+	consolidationRunning  bool
+	resetRunning          bool
 
 	// quietCompactionRunning latches a quiet-hours compaction pass in flight
 	// (#2218): set synchronously by maybeQuietCompaction, cleared by its
