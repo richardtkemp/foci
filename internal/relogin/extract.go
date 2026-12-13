@@ -4,9 +4,11 @@ import "strings"
 
 // Screen anchors emitted by `claude /login` in its interactive TUI. The login
 // URL is shown between the sign-in and paste anchors; success is confirmed by
-// the success anchor.
+// the success anchor. anchorSignIn leaves out the word before "below": Claude
+// Code printed "Use the url below" up to v2.1.280 and "Use the URL below" from
+// v2.1.335, and the exact-match anchor missed the new wording.
 const (
-	anchorSignIn  = "Use the url below to sign in"
+	anchorSignIn  = "below to sign in"
 	anchorPaste   = "Paste code here if prompted"
 	anchorSuccess = "Login successful"
 )

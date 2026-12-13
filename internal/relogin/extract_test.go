@@ -34,6 +34,17 @@ func TestExtractLoginURL(t *testing.T) {
 			want: "https://claude.com/cai/oauth/authorize?code=true&client_id=abc&scope=org%3Acreate_api_key+user%3Aprofile&code_challenge=CH&code_challenge_method=S256&state=lPJrYBt1y3SXs8iOUZAqc",
 		},
 		{
+			// Claude Code v2.1.335 on the work Mac (3 and 13 Dec 2026): the anchor
+			// says "URL" in capitals, and the short URL sits at column 0.
+			name: "CC 2.1.335 capitalised URL anchor",
+			pane: "   Login\n\n" +
+				"   Browser didn't open? Use the URL below to sign in (c to copy)\n\n" +
+				"https://claude.ai/oauth/authorize?z-ue1Qqg05_e-q31e4ki_jfyb_OnL9qt17ZrUs9s-IpeA\n\n" +
+				"   Hold Shift (Option in iTerm2, Fn in Terminal.app) while selecting to use your terminal's native copy\n\n" +
+				"   Paste code here if prompted\n",
+			want: "https://claude.ai/oauth/authorize?z-ue1Qqg05_e-q31e4ki_jfyb_OnL9qt17ZrUs9s-IpeA",
+		},
+		{
 			name: "prose line directly after URL with no blank separator",
 			pane: "Use the url below to sign in\nhttps://claude.ai/oauth/authorize?state=xyz\n   Hold Shift (Option in iTerm2) while selecting\nPaste code here if prompted",
 			want: "https://claude.ai/oauth/authorize?state=xyz",
