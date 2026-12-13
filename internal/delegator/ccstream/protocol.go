@@ -498,6 +498,14 @@ type ResultMessage struct {
 	// CredentialExpiresAt is when a claude.ai sign-in ends (CC 2.1.318+; absent
 	// before that, and for other kinds of credential).
 	CredentialExpiresAt credentialExpiry `json:"credential_expires_at"`
+	// TerminalReason is why CC's run ended: "api_error" when its last model
+	// call failed after CC's own retries. APIError then names the failure
+	// kind ("connection_failed", "stream_idle_timeout", "computer_slept", ...)
+	// and APIErrorStatus the HTTP status, null when no response came (CC
+	// 2.1.325, probed live with the API unreachable, #3355).
+	TerminalReason string `json:"terminal_reason,omitempty"`
+	APIError       string `json:"api_error,omitempty"`
+	APIErrorStatus *int   `json:"api_error_status,omitempty"`
 }
 
 // InitMessage is the first message CC emits after startup (system/init).

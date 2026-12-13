@@ -38,7 +38,7 @@ func TestWakeTurnDone_KeepsRowOnlyWhenShuttingDown(t *testing.T) {
 				t.Fatalf("AddWake: %v", err)
 			}
 
-			wakeTurnDone(rs, id)(tc.err)
+			wakeTurnDone(rs, id, nil, nil)(tc.err)
 
 			pending, err := rs.PendingWakes("test")
 			if err != nil {
@@ -105,5 +105,77 @@ func TestDescribeBusyTurn_ElapsedFromDispatch(t *testing.T) {
 	got = describeBusyTurn("clutch", agent.TurnDetail{SessionKey: "clutch/c1", StartTime: queued, DispatchedAt: queued, ToolName: "exec"}, now)
 	if got != "clutch(session=clutch/c1, tool=exec, elapsed=3m26s)" {
 		t.Errorf("immediate turn: got %q", got)
+	}
+}
+
+// #3355: a wake whose turn ended on an API outage (its TurnOutcome reports
+// APIUnavailable) is not dismissed: its row moves ahead by wakeAPIRetryDelay,
+// stays pending, and refire re-arms it. A turn that ran, or failed in any
+// other way, still dismisses it; so does an outage with no refire wired.
+func TestWakeTurnDone_APIOutageRefires(t *testing.T) {
+	t.Parallel()
+	outage := func() *agent.TurnOutcome {
+		o := &agent.TurnOutcome{}
+		o.MarkAPIUnavailable()
+		return o
+	}
+	for _, tc := range []struct {
+		name        string
+		err         error
+		outcome     *agent.TurnOutcome
+		wire        bool
+		wantPending bool
+		wantRefire  bool
+	}{
+		{"outage", nil, outage(), true, true, true},
+		{"ran", nil, &agent.TurnOutcome{}, true, false, false},
+		{"no outcome", nil, nil, true, false, false},
+		{"outage, refire not wired", nil, outage(), false, false, false},
+		{"outage, turn errored", errors.New("boom"), outage(), true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rs, err := memory.NewReminderStore(filepath.Join(t.TempDir(), "reminders.db"))
+			if err != nil {
+				t.Fatalf("NewReminderStore: %v", err)
+			}
+			t.Cleanup(func() { rs.Close() })
+			id, err := rs.AddWake("test", "test/main", "wake", "now")
+			if err != nil {
+				t.Fatalf("AddWake: %v", err)
+			}
+			rs.MarkWakeFired(id, "test/main")
+			var refired []time.Duration
+			var refire func(time.Duration)
+			if tc.wire {
+				refire = func(d time.Duration) { refired = append(refired, d) }
+			}
+			before := time.Now()
+
+			wakeTurnDone(rs, id, tc.outcome, refire)(tc.err)
+
+			pending, err := rs.PendingWakes("test")
+			if err != nil {
+				t.Fatalf("PendingWakes: %v", err)
+			}
+			if got := len(pending) == 1; got != tc.wantPending {
+				t.Fatalf("pending: %d row(s), want pending=%v", len(pending), tc.wantPending)
+			}
+			if got := len(refired) == 1; got != tc.wantRefire {
+				t.Fatalf("refire called %d time(s), want refire=%v", len(refired), tc.wantRefire)
+			}
+			if !tc.wantRefire {
+				return
+			}
+			if refired[0] != wakeAPIRetryDelay {
+				t.Errorf("refire delay = %v, want %v", refired[0], wakeAPIRetryDelay)
+			}
+			// due_at is stored to the second: allow for the truncation.
+			if due := pending[0].DueAt; due.Before(before.Add(wakeAPIRetryDelay - time.Second)) {
+				t.Errorf("row due at %v, want at least %v ahead of %v", due, wakeAPIRetryDelay, before)
+			}
+			if _, fired := rs.FiredWake(id); fired {
+				t.Error("fired marker kept after the re-schedule: the wake reads as fired, want pending")
+			}
+		})
 	}
 }

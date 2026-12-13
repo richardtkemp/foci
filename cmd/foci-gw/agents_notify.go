@@ -803,19 +803,44 @@ func withUsageHeldID(id string) injectOption {
 }
 
 // wakeTurnDone returns the completion hook for wake id's turn: it dismisses the
-// wake's row, unless the turn was refused because foci is shutting down — then
-// the row stays pending and the next process re-fires it (#2059), and the fired
-// overlay goes too (the next process re-marks it when its timer fires).
-func wakeTurnDone(store *memory.ReminderStore, id int64) func(error) {
+// wake's row, unless the wake did not run:
+//   - the turn was refused because foci is shutting down: the row stays
+//     pending and the next process re-fires it (#2059), and the fired overlay
+//     goes too (the next process re-marks it when its timer fires);
+//   - the turn ended on an API outage before any model call replied (outcome
+//     reports APIUnavailable): the row is moved wakeAPIRetryDelay ahead and
+//     refire arms its timer again, so the wake runs once the API is back
+//     (#3355, Dick 2026-12-13: "re-fire"). Each failed attempt costs nothing
+//     (no model call succeeded), so there is no cap: a wake waits out an
+//     outage of any length.
+//
+// outcome is the TurnOutcome put on the wake turn's context; nil, or refire
+// nil, dismisses on every non-shutdown end.
+func wakeTurnDone(store *memory.ReminderStore, id int64, outcome *agent.TurnOutcome, refire func(delay time.Duration)) func(error) {
 	return func(err error) {
 		if errors.Is(err, agent.ErrShuttingDown) {
 			store.ClearWakeFired(id)
 			remindLog.Infof("wake id=%d not run (shutting down) — left pending for restart", id)
 			return
 		}
+		if err == nil && refire != nil && outcome.APIUnavailable() {
+			if rerr := store.RescheduleWake(id, time.Now().Add(wakeAPIRetryDelay)); rerr != nil {
+				remindLog.Errorf("wake id=%d: its turn ended on an API outage, but it could not be rescheduled, so it is lost: %v", id, rerr)
+				return
+			}
+			remindLog.Warnf("wake id=%d: its turn ended on an API outage with no model reply — re-firing in %v", id, wakeAPIRetryDelay)
+			refire(wakeAPIRetryDelay)
+			return
+		}
 		dismissWake(store, id, "ran")
 	}
 }
+
+// wakeAPIRetryDelay is how long a wake whose turn ended on an API outage waits
+// before it fires again (#3355). Claude Code has already retried the call for
+// minutes before it gave up, so the wait only spaces out the attempts.
+// A variable so a test can shorten it.
+var wakeAPIRetryDelay = 5 * time.Minute
 
 // dismissWake deletes wake id's row because the wake is finished with (why:
 // "ran", "was cancelled", "had no session"). A failed delete is logged at
@@ -882,7 +907,10 @@ func buildWakeScheduler(
 		return true
 	}
 
-	wakeScheduleFn := func(id int64, delay time.Duration, message, sessionKey string) error {
+	// Declared first so a wake whose turn hit an API outage can re-arm itself
+	// through it (#3355).
+	var wakeScheduleFn tools.ScheduleWakeFn
+	wakeScheduleFn = func(id int64, delay time.Duration, message, sessionKey string) error {
 		wakeCtx, wakeCancel := context.WithCancel(context.Background())
 		// Register before the goroutine starts: a zero-delay (restored,
 		// overdue) wake can fire at once, and its claim must find the entry.
@@ -942,9 +970,14 @@ func buildWakeScheduler(
 				// fired (held behind background work or waiting to run, #2233),
 				// and the refusal hook below clears the overlay when the inbox
 				// declines to run the injection at all.
-				deliverToSessionChatThen(getAgent(), ctx, "scheduled_wake", connMgr, agentID, sk,
+				//
+				// A turn that ended on an API outage did not run the wake: its
+				// outcome says so, and the hook re-fires the wake (#3355).
+				outcome := &agent.TurnOutcome{}
+				refire := func(delay time.Duration) { _ = wakeScheduleFn(id, delay, message, sessionKey) }
+				deliverToSessionChatThen(getAgent(), agent.WithTurnOutcome(ctx, outcome), "scheduled_wake", connMgr, agentID, sk,
 					prompts.FormatInjectedMessage("SCHEDULED WAKE", time.Now(), body), nil, "",
-					wakeTurnDone(reminderStore, id),
+					wakeTurnDone(reminderStore, id, outcome, refire),
 					onInjectRefused(func() { reminderStore.ClearWakeFired(id) }))
 			case <-wakeCtx.Done():
 				// wakeCancelFn already claimed the entry.

@@ -1144,6 +1144,13 @@ type TurnResult struct {
 	// error, so no consumer takes the cut turn for a success: a background
 	// spawn cut this way during foci shutdown is kept for resume (#3070).
 	Interrupted error
+
+	// APIUnavailable is set when the turn produced nothing because its model
+	// call failed on an outage (no connection, a timeout, a 5xx or overload,
+	// after the backend's own retries) and no model call of the turn
+	// succeeded. The turn did not run its input: a consumer that must not lose
+	// that input (a scheduled wake, #3355) runs it again later.
+	APIUnavailable bool
 }
 
 // ErrTurnInterrupted marks a turn its backend ended mid-turn

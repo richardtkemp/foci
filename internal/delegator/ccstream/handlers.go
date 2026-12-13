@@ -196,6 +196,11 @@ func (b *Backend) OnAssistant(msg *AssistantMessage) {
 			e.failed = failedCallLine(msg, e.at)
 		}
 		b.ledger.Load().enqueue(e)
+		if msg.Message.Model != syntheticModel {
+			b.turnMu.Lock()
+			b.turnModelReplied = true
+			b.turnMu.Unlock()
+		}
 	}
 
 	// CC's synthetic "No response requested." placeholder is a no-API-call turn,

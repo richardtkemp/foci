@@ -893,6 +893,9 @@ func (t *DelegatedTransport) buildTurnEvents(ts *TurnState, be delegator.Delegat
 				ts.FinalText = result.Text
 				ts.FinalNotice = result.Notice // the backend's own notice (#3352)
 				ts.FinalModel = result.Model
+				// Before CompletionChan closes, so the caller reads it once
+				// the turn has returned (#3355).
+				recordTurnOutcome(ts.Ctx, result)
 				if result.Interrupted != nil {
 					err := result.Interrupted
 					// The idle reaper closed the backend while this turn

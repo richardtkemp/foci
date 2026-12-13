@@ -38,7 +38,7 @@ func TestWakeTurnDone_DismissFailureLogged(t *testing.T) {
 	if err := rs.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	wakeTurnDone(rs, id)(nil)
+	wakeTurnDone(rs, id, nil, nil)(nil)
 	want := fmt.Sprintf("wake id=%d: dismiss failed after it ran", id)
 	if len(c.Lines(want)) == 0 {
 		t.Fatalf("no ERROR line %q for a failed dismiss; captured: %v", want, c.Lines("remind"))
@@ -50,7 +50,7 @@ func TestWakeTurnDone_DismissFailureLogged(t *testing.T) {
 func TestWakeTurnDone_DismissSuccessSilent(t *testing.T) {
 	c := captureLog(t, log.ERROR)
 	rs, id := newWakeStore(t)
-	wakeTurnDone(rs, id)(nil)
+	wakeTurnDone(rs, id, nil, nil)(nil)
 	if lines := c.Lines(fmt.Sprintf("wake id=%d: dismiss failed", id)); len(lines) != 0 {
 		t.Fatalf("ERROR logged for a successful dismiss: %v", lines)
 	}

@@ -1,6 +1,7 @@
 package ccstream
 
 import (
+	"strconv"
 	"time"
 
 	"foci/internal/delegator"
@@ -133,6 +134,7 @@ func (b *Backend) completeTurn(reason string) {
 	msg := b.stashedResultMsg
 	resultCh := b.turnResultCh
 	cycles := b.turnCalls
+	modelReplied := b.turnModelReplied
 	autonomous := b.turnAutonomous
 	b.turnEvents = nil
 	b.turnActive = false
@@ -153,6 +155,13 @@ func (b *Backend) completeTurn(reason string) {
 		// Idle with no result at all this turn (CC aborted before any ask
 		// cycle finished). Complete empty so the orchestrator releases.
 		result = &delegator.TurnResult{}
+	}
+	// A turn that ended on an API outage before any real model call replied
+	// did not run its input (#3355).
+	if !modelReplied && resultAPIOutage(msg) {
+		result.APIUnavailable = true
+		b.logger().Warnf("turn ended on an API outage with no model reply (api_error=%q status=%s): its input did not run",
+			msg.APIError, apiErrorStatusText(msg.APIErrorStatus))
 	}
 
 	b.logger().Debugf("turn complete (%s): had_turn_events=%v cycles=%d textlen=%d",
@@ -197,4 +206,40 @@ func resultOutputTokens(r *delegator.TurnResult) int {
 		return 0
 	}
 	return r.Usage.OutputTokens
+}
+
+// outageAPIErrors are the CC api_error kinds of a call that failed because the
+// API could not be reached in time: worth running again once it is back
+// (#3355). Read from CC 2.1.325's own list of kinds.
+var outageAPIErrors = map[string]bool{
+	"connection_failed":   true,
+	"stream_idle_timeout": true,
+	"computer_slept":      true,
+}
+
+// resultAPIOutage reports whether msg ends a run on an API outage: CC's last
+// call failed (terminal_reason "api_error") with no connection, a stream
+// timeout, or an HTTP 408, 5xx or 529 overload. A request CC or the API
+// refused (a 400, an auth failure, a 429 rate limit) is not an outage: running
+// it again would fail the same way, or another path (the re-login, the usage
+// gate) handles it.
+func resultAPIOutage(msg *ResultMessage) bool {
+	if msg == nil || msg.TerminalReason != "api_error" {
+		return false
+	}
+	if outageAPIErrors[msg.APIError] {
+		return true
+	}
+	if s := msg.APIErrorStatus; s != nil {
+		return *s == 408 || *s >= 500
+	}
+	return false
+}
+
+// apiErrorStatusText renders an api_error_status for a log line.
+func apiErrorStatusText(s *int) string {
+	if s == nil {
+		return "none"
+	}
+	return strconv.Itoa(*s)
 }

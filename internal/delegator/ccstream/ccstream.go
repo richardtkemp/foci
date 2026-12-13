@@ -207,6 +207,11 @@ type Backend struct {
 	stashedResultMsg *ResultMessage        // raw message of the stash, for WaitForTurn signalling
 	turnOutputTokens int                   // output tokens summed across this turn's ask cycles
 	turnCalls        int                   // ask cycles (result events) observed this turn
+	// turnModelReplied is set when a top-level assistant frame of a real
+	// model call (not CC's synthetic model) arrived this turn: the turn
+	// produced output, so an API failure later in it is not an outage that
+	// lost the whole turn (#3355).
+	turnModelReplied bool
 	// turnRowID is TurnEvents.TurnID for the turn currently open — the agent
 	// layer's durable turn identity, which the ledger adapter books this
 	// turn's calls on, and a subagent's on the turn that SPAWNED it (#1924).

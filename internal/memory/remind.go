@@ -299,6 +299,24 @@ func (rs *ReminderStore) Due(agentID string) ([]Reminder, error) {
 	return reminders, rows.Err()
 }
 
+// RescheduleWake moves wake id's due time to dueAt and clears its fired
+// marker: the wake is pending again, and a restart before dueAt re-arms it
+// for dueAt (#3355). A missing row is an error.
+func (rs *ReminderStore) RescheduleWake(id int64, dueAt time.Time) error {
+	rs.firedMu.Lock()
+	delete(rs.fired, id)
+	rs.firedMu.Unlock()
+	res, err := rs.db.Exec("UPDATE reminders SET due_at = ? WHERE id = ? AND wake = 1", timeutil.Format(dueAt), id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("no wake reminder with id %d", id)
+	}
+	rs.notifyChange()
+	return nil
+}
+
 // Dismiss removes a reminder by ID. A wake's fired marker goes with the row —
 // its turn ran (the wake path dismisses on completion) or it was cancelled.
 func (rs *ReminderStore) Dismiss(id int64) error {

@@ -270,7 +270,7 @@ func TestWakeTurnDone_ShutdownRefusalClearsFiredOverlay(t *testing.T) {
 	}
 	rs.MarkWakeFired(id, "test/main")
 
-	wakeTurnDone(rs, id)(fmt.Errorf("dispatch: %w", agent.ErrShuttingDown))
+	wakeTurnDone(rs, id, nil, nil)(fmt.Errorf("dispatch: %w", agent.ErrShuttingDown))
 
 	if _, ok := rs.FiredWake(id); ok {
 		t.Fatal("fired marker survived a shutdown refusal — the row stays pending and the next process re-marks it when it re-fires")
