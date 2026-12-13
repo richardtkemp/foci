@@ -134,6 +134,7 @@ func (b *Backend) beginTurnLocked(turn *delegator.TurnEvents) {
 		b.turnRowID = turn.TurnID
 	}
 	b.turnText.Reset()
+	b.turnNotice.Reset()
 	b.turnResultCh = make(chan *ResultMessage, 1)
 	b.stashedResult = nil
 	b.stashedResultMsg = nil

@@ -178,6 +178,12 @@ type Backend struct {
 	compactTranscriptOff int64
 	compactStartCh       chan struct{}   // buffered(1), armed by ArmCompactionStartWait; fired on status="compacting"
 	turnText             strings.Builder // accumulates text across assistant messages
+	// turnNotice accumulates the text of top-level messages CC synthesised
+	// itself (model <synthetic>: an API or network error after the retries,
+	// #3352) during a foci turn. It is kept out of turnText and is never
+	// streamed as the agent's text: OnResult appends it to the result's Text
+	// and names it TurnResult.Notice, so the app shows it as a system message.
+	turnNotice strings.Builder
 	// Idle-keyed turn completion (#813 successor). The turn boundary is CC's
 	// own `session_state_changed` running/idle SDK stream (enabled via
 	// CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS=1 at launch): running/idle bracket

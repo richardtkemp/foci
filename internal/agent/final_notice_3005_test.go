@@ -12,7 +12,7 @@ import (
 
 // TestHandleMessage_MaxDepthIsFinalNotice (#3005): a turn that hits the tool
 // call depth limit ends with "Max tool call depth reached.", which is foci's
-// notice, not the agent's reply: its TurnComplete carries FinalNotice so the
+// notice, not the agent's reply: its TurnComplete carries it as Notice so the
 // app shows it as a system message. The text stays the turn's FinalText for
 // buffering callers (spawn, sync HTTP).
 func TestHandleMessage_MaxDepthIsFinalNotice(t *testing.T) {
@@ -47,7 +47,7 @@ func TestHandleMessage_MaxDepthIsFinalNotice(t *testing.T) {
 	if len(got) != 1 {
 		t.Fatalf("TurnComplete events = %d, want 1", len(got))
 	}
-	if got[0].FinalText != "Max tool call depth reached." || !got[0].FinalNotice {
-		t.Errorf("TurnComplete = {FinalText:%q FinalNotice:%v}, want the max-depth text marked as a notice", got[0].FinalText, got[0].FinalNotice)
+	if got[0].FinalText != "Max tool call depth reached." || got[0].Notice != got[0].FinalText {
+		t.Errorf("TurnComplete = {FinalText:%q Notice:%q}, want the max-depth text marked as a notice", got[0].FinalText, got[0].Notice)
 	}
 }

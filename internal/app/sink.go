@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"foci/internal/agent"
@@ -249,15 +250,16 @@ func (s *appSink) Emit(ctx context.Context, ev turnevent.Event) {
 		}
 
 	case turnevent.TurnComplete:
-		// A final text that is foci's notice (e.g. "Max tool call depth
-		// reached.") is not the agent's reply (#3005): the renderer sees an
-		// empty final text, and the notice goes out as a system message after
-		// it — also when the turn already streamed a reply, since it reports
-		// how the turn ended rather than repeating the reply.
+		// The end of the final text may be a notice, not the agent's reply:
+		// foci's own (e.g. "Max tool call depth reached.", #3005) or one
+		// Claude Code synthesised ("API Error: ...", #3352). The renderer sees
+		// only the reply part, and the notice goes out as a system message
+		// after it — also when the turn already streamed a reply, since it
+		// reports how the turn ended rather than repeating the reply.
 		notice := ""
-		if e.FinalNotice {
-			notice = platform.StripSilencingSuffix(platform.StripSpuriousPrefix(e.FinalText))
-			e.FinalText = ""
+		if e.Notice != "" {
+			notice = platform.StripSilencingSuffix(platform.StripSpuriousPrefix(e.Notice))
+			e.FinalText = strings.TrimSpace(strings.TrimSuffix(e.FinalText, e.Notice))
 			ev = e
 		}
 		// Voice-mode bundling (#1439): synthesize BEFORE forwarding so the reply

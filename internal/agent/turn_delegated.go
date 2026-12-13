@@ -891,6 +891,7 @@ func (t *DelegatedTransport) buildTurnEvents(ts *TurnState, be delegator.Delegat
 		ts.completeOnce.Do(func() {
 			if result != nil {
 				ts.FinalText = result.Text
+				ts.FinalNotice = result.Notice // the backend's own notice (#3352)
 				ts.FinalModel = result.Model
 				if result.Interrupted != nil {
 					err := result.Interrupted
@@ -922,6 +923,11 @@ func (t *DelegatedTransport) buildTurnEvents(ts *TurnState, be delegator.Delegat
 			// user-visible intent. Otherwise the round-2 revised answer wins.
 			if preAnswerFirstText != "" && strings.TrimSpace(ts.FinalText) == NoResponseSentinel {
 				ts.FinalText = preAnswerFirstText
+			}
+			// The notice names the end of FinalText; a replaced text no
+			// longer ends with it.
+			if !strings.HasSuffix(ts.FinalText, ts.FinalNotice) {
+				ts.FinalNotice = ""
 			}
 			a.noteTurnReply(ts.SessionKey, ts.FinalText)
 			// Log accumulated thinking to conversation DB.

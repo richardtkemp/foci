@@ -192,9 +192,10 @@ type TurnState struct {
 	// --- Phase 3 outputs ---
 
 	FinalText string // response text from the completed turn
-	// FinalNotice: FinalText is a foci notice, not the agent's reply (#3005);
-	// carried to TurnComplete.FinalNotice.
-	FinalNotice bool
+	// FinalNotice is the end of FinalText that is a notice (foci's own, #3005,
+	// or one the backend synthesised, #3352), not the agent's reply; "" when
+	// there is none. Carried to TurnComplete.Notice.
+	FinalNotice string
 	// FinalUsage is the turn's usage as the backend reports it: input/cache
 	// are the final cycle's context fill (what compaction sizes from),
 	// output and Turn are summed across every cycle — including a pre-answer

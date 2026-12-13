@@ -134,6 +134,23 @@ func syntheticText(m BetaMessage) string {
 	return strings.TrimSpace(text.String())
 }
 
+// noteSyntheticNotice adds s, the text of a top-level message CC synthesised
+// itself, to the open turn's notice (#3352). It reports false, and records
+// nothing, when no foci turn is open.
+func (b *Backend) noteSyntheticNotice(s string) bool {
+	b.turnMu.Lock()
+	defer b.turnMu.Unlock()
+	if !b.turnActive {
+		return false
+	}
+	if b.turnNotice.Len() > 0 {
+		b.turnNotice.WriteString("\n\n")
+	}
+	b.turnNotice.WriteString(s)
+	b.logger().Infof("synthetic message held as the turn's notice, not the agent's reply (%d bytes)", len(s))
+	return true
+}
+
 // usageIsZero reports a message that billed nothing: no input, cache or output.
 func usageIsZero(u TokenUsage) bool {
 	return u.InputTokens == 0 && u.CacheReadInputTokens == 0 &&
@@ -209,6 +226,16 @@ func (b *Backend) OnAssistant(msg *AssistantMessage) {
 			if b.onModelBlocked != nil {
 				b.onModelBlocked(b.startOpts.SessionKey, s)
 			}
+			return
+		}
+		// Any other text CC synthesised itself ("API Error: Can't reach the
+		// API server ...", after its retries) is CC's notice, not the
+		// agent's reply (#3352; Dick 2026-12-13: "catch every synthetic
+		// message to send as system"). Inside a foci turn it is held for the
+		// result (TurnResult.Notice), never streamed as agent text. With no
+		// turn open there is no result to carry it, so it is delivered as
+		// before.
+		if s := syntheticText(msg.Message); s != "" && b.noteSyntheticNotice(s) {
 			return
 		}
 	}
@@ -479,12 +506,21 @@ func (b *Backend) OnResult(msg *ResultMessage) {
 	b.turnMu.Lock()
 	turnActive := b.turnActive
 	turnText := b.turnText.String()
+	notice := b.turnNotice.String()
 	b.turnMu.Unlock()
 
 	// Build TurnResult. Prefer turnText (accumulated from all assistant
 	// messages in the turn) over msg.Result (which only contains the last
 	// segment). Multi-segment turns (text → tool → text) need the full text.
+	// CC's own notice (#3352) ends the text, so a caller that reads only Text
+	// (a spawn, sync HTTP) still gets it; Notice names that part.
 	text := turnText
+	if notice != "" {
+		if text != "" {
+			text += "\n\n"
+		}
+		text += notice
+	}
 	if text == "" {
 		text = msg.Result
 	}
@@ -560,9 +596,10 @@ func (b *Backend) OnResult(msg *ResultMessage) {
 	}
 
 	result := &delegator.TurnResult{
-		Text:  text,
-		Model: prefixedModel(resultModel),
-		Usage: turnUsage,
+		Text:   text,
+		Notice: notice,
+		Model:  prefixedModel(resultModel),
+		Usage:  turnUsage,
 	}
 
 	// Stash this cycle's result; the turn's output is the sum across cycles,

@@ -105,6 +105,7 @@ func (b *Backend) tryPreAnswerRedispatch(turn *delegator.TurnEvents, result *del
 	// writes one api.db row whose output/turn_* sum every cycle of both rounds
 	// while input/cache stay the final cycle's context fill (#1856).
 	b.turnText.Reset()
+	b.turnNotice.Reset()
 	b.turnMu.Unlock()
 	if b.typingFunc != nil {
 		b.typingFunc(true)

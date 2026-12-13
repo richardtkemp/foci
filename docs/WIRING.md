@@ -1443,7 +1443,7 @@ type (
     RetryNotice   struct{ Attempt int; Endpoint string; Err error }
     RetrySuccess  struct{}
     Activity      struct{}
-    TurnComplete  struct{ FinalText string; FinalNotice bool; Usage *provider.Usage; Cost float64; Model string; Err error }
+    TurnComplete  struct{ FinalText string; Notice string; Usage *provider.Usage; Cost float64; Model string; Err error }
 )
 
 type Sink interface {
@@ -1454,7 +1454,7 @@ type Sink interface {
 - `TurnStart` opens every turn; `TurnComplete` closes every turn. Both always fire — the agent emits `TurnComplete` via `defer` from `HandleMessage` so error paths still surface final state.
 - Emits are sequential within a single turn (single-producer invariant: API path runs on the caller goroutine, delegated path runs on the watcher goroutine). Sinks don't need internal locks.
 - `HandleMessage` returns `error` only. Final text, usage, cost, and model are carried on `TurnComplete` — callers attach a `BufferSink` if they want the old string-return shape.
-- `TurnComplete.FinalNotice` (#3005) marks `FinalText` as foci's own notice, not the agent's reply (today only the API tool loop's "Max tool call depth reached.", set as `TurnState.FinalNotice` in `turn_api.go`). `appSink` forwards an empty final text to the renderer and sends the notice as a `role:"system"` message after it, even when the turn already streamed a reply. Every other sink ignores the flag: Telegram/Discord render it as before, and `BufferSink` callers (spawn, sync HTTP) still read it as `FinalText()`.
+- `TurnComplete.Notice` (#3005, #3352) is the end of `FinalText` that is a notice ending the turn, not the agent's reply; `FinalText` ends with it and equals it when the agent wrote nothing. Two producers set it, through `TurnState.FinalNotice`: the API tool loop's "Max tool call depth reached." (`turn_api.go`), and a delegated backend's `TurnResult.Notice`. ccstream fills that with every top-level `<synthetic>` text that is not one of the dropped signals (no-response placeholder, session limit, model block), e.g. "API Error: Can't reach the API server ...": inside a foci turn `OnAssistant` holds it in `turnNotice` (never streamed through `OnText`) and `OnResult` appends it to the turn text; with no turn open it streams as before. Both the foci-begun turn (`agent.go`) and the adopted autonomous turn (`in_flight.go`) carry it. `appSink` forwards only the reply part (`FinalText` minus the notice) to the renderer and sends the notice as a `role:"system"` message after it, even when the turn already streamed a reply. Every other sink ignores the field: Telegram/Discord render the whole `FinalText` as before, and `BufferSink` callers (spawn, sync HTTP) still read it as `FinalText()`.
 
 ### Where sinks live
 

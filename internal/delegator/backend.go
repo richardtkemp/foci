@@ -1109,7 +1109,13 @@ func (t *TurnEvents) ReportModelUsage(u TurnUsage) {
 // once, from the OnToolStart/OnToolEnd SessionEvents every backend already
 // emits per call (#2193).
 type TurnResult struct {
-	Text       string     // final response text
+	Text string // final response text
+	// Notice is the end of Text that the backend produced itself, not the
+	// agent (#3352): Claude Code's "<synthetic>" messages, e.g. "API Error:
+	// Can't reach the API server ..." after its retries. Text ends with it;
+	// it is all of Text when the agent wrote nothing. "" for an ordinary
+	// turn. The agent carries it to TurnComplete.Notice.
+	Notice     string
 	Usage      *TurnUsage // token usage (nil if unavailable)
 	Model      string     // model used (e.g. "claude-opus-4-6")
 	ThreadName string     // backend-generated session title (Codex auto-names threads)

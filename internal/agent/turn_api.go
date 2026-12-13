@@ -588,7 +588,7 @@ func (t *APITransport) RunInference(ts *TurnState) error {
 	// foci's notice, not the agent's words: sinks show it as a system notice
 	// (#3005).
 	ts.FinalText = "Max tool call depth reached."
-	ts.FinalNotice = true
+	ts.FinalNotice = ts.FinalText
 	close(ts.CompletionChan)
 	return nil
 }

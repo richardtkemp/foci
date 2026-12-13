@@ -368,6 +368,7 @@ func (a *Agent) OpenAutonomousTurn(sessionKey string, be delegator.Delegator, tr
 		t.RunCompaction(ts)
 		sink.Emit(ctx, turnevent.TurnComplete{
 			FinalText: ts.FinalText,
+			Notice:    ts.FinalNotice,
 			Usage:     ts.FinalUsage,
 			Cost:      ts.FinalCost,
 			Model:     ts.FinalModel,
