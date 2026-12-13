@@ -600,6 +600,9 @@ func main() {
 		// failures that fill cron.log without stamping each call site.
 		// errAlreadyReported is the one error whose line was printed in its
 		// final position ahead of the usage block; it keeps the exit code.
+		if code, ok := exitCodeOf(err); ok {
+			os.Exit(code) // the command printed its own outcome
+		}
 		if !errors.Is(err, errAlreadyReported) {
 			logStderr("error: %v", err)
 		}
@@ -697,6 +700,7 @@ Commands:
                          --no-reset-hook   Skip pre-reset memory hook
                          --oneshot          Quick task: no compaction, no reset hook
   status               Query agent status
+                         --in-flight       List work a deploy would kill; exit 0 when none
   score <name> <value> Record a human score on a turn's trace (see foci score -h)
   evals list           List the loaded scoring rubrics
   eval <command>       Ask the agent to run a shell command

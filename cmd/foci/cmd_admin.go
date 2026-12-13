@@ -15,8 +15,12 @@ import (
 
 func statusUsage() {
 	fmt.Fprintf(os.Stderr, `Usage: foci status [-a agent]
+       foci status --in-flight [-a agent] [--include-self] [--json]
 
 Query agent status (session info, model, uptime).
+
+--in-flight lists the work a deploy would kill instead, and exits 0 only
+when there is none (see foci status --in-flight -h).
 
 Flags:
   -a, --agent <id>        Target agent (env: FOCI_AGENT)
@@ -24,6 +28,9 @@ Flags:
 }
 
 func cmdStatus(base string, args []string) error {
+	if hasInFlightFlag(args) {
+		return cmdStatusInFlight(base, args)
+	}
 	if wantsHelp(args) {
 		statusUsage()
 		return nil

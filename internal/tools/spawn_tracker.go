@@ -372,6 +372,35 @@ func (t *SpawnTracker) Running(session string) []RunningSpawn {
 	return out
 }
 
+// OwnedRunningSpawn is one running spawn with the session that owns it now
+// (the one whose spawn_status lists it, #3206).
+type OwnedRunningSpawn struct {
+	Owner string
+	RunningSpawn
+}
+
+// RunningAll returns every running spawn of every session, with its owner,
+// oldest first (#3331: the in-flight report a deploy gate reads). Shell jobs
+// are spawns here too, so they are included.
+func (t *SpawnTracker) RunningAll() []OwnedRunningSpawn {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out []OwnedRunningSpawn
+	for p, m := range t.spawns {
+		owner := t.ownerLocked(p)
+		for _, s := range m {
+			if s.running {
+				out = append(out, OwnedRunningSpawn{Owner: owner, RunningSpawn: s.info})
+			}
+		}
+	}
+	sortSpawns(out, func(o OwnedRunningSpawn) RunningSpawn { return o.RunningSpawn })
+	return out
+}
+
 // List returns every known spawn session owns now (#3206), running and
 // finished, oldest first, without their logs.
 func (t *SpawnTracker) List(session string) []SpawnSnapshot {

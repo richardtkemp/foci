@@ -183,12 +183,13 @@ func newTCPGatewayHandler(apiKey string, mux *http.ServeMux) http.Handler {
 	return authMiddleware(apiKey, mux)
 }
 
-// registerHTTPHandlers registers all HTTP endpoints (/send, /status, /command, /todo/done, /branch, /webhook, /lockscreen, /voice).
+// registerHTTPHandlers registers all HTTP endpoints (/send, /status, /in-flight, /command, /todo/done, /branch, /webhook, /lockscreen, /voice).
 func registerHTTPHandlers(mux *http.ServeMux, d httpHandlerDeps) {
 	resolveAgent, gate := buildResolvers(d)
 
 	mux.HandleFunc("/send", handleSend(d, resolveAgent, gate))
 	mux.HandleFunc("/status", handleStatus(d, resolveAgent))
+	mux.HandleFunc("/in-flight", handleInFlight(d)) // #3331: what a restart would kill
 	mux.HandleFunc("/score", handleScore(d, resolveAgent))
 	mux.HandleFunc("/evals/rubrics", handleEvalsRubrics(d))
 	mux.HandleFunc("/command", handleCommand(d, resolveAgent, gate))
@@ -202,7 +203,7 @@ func registerHTTPHandlers(mux *http.ServeMux, d httpHandlerDeps) {
 		func(id string) bool { _, ok := d.agents.Get(id); return ok },
 	))
 
-	endpointList := "/send, /status, /command, /todo/done, /branch, /webhook/{agent}/{hookid}, /config/request, /lockscreen, /lockscreen/cancel"
+	endpointList := "/send, /status, /in-flight, /command, /todo/done, /branch, /webhook/{agent}/{hookid}, /config/request, /lockscreen, /lockscreen/cancel"
 	if d.cfg.HTTP.WSEnabled && d.stt != nil {
 		// Registered whenever the WebSocket is on: [[stt]] is live (#3042),
 		// so an STT provider can appear or go after startup. Each connection

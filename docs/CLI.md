@@ -281,6 +281,18 @@ foci status
 foci status -a research
 ```
 
+**`--in-flight` (#3331):** lists the work in flight that a gateway restart (a deploy) would kill, instead of the status text: executing turns (with their trigger), backend Agent-tool subagents and background commands, a backend holding for an autonomous run, and running or queued spawns (shell jobs included). It reads `GET /in-flight`. With no `-a` it covers every agent on the gateway (`FOCI_AGENT` is not read: a deploy kills them all); `-a` limits it to one agent. The caller's own session (`FOCI_SESSION_KEY`) has its turn and background commands left out, since they are the caller running the check; its subagents and spawns are counted. `--include-self` counts them too. A keepalive turn (trigger `keepalive`) is listed, marked "not counted", and does not make the gate busy (Dick, 2026-12-11: "You don't have to wait on account of a keepalive"); `--include-keepalive` counts it. Other work in a keepalive fork (a background command, a subagent, a spawn) still counts. `--json` prints the reply as JSON, each item with `counted` true or false.
+
+```
+foci status --in-flight [-a agent] [--include-self] [--include-keepalive] [--json]
+```
+
+**Exit codes:** 0 when nothing counted is in flight, 3 when something is, 1 when the request failed. A deploy gate loops on it:
+
+```bash
+until foci status --in-flight; do sleep 30; done
+```
+
 ---
 
 ### `score` — Record a human score on a turn
