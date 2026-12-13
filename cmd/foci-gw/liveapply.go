@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
@@ -171,6 +172,13 @@ const modelsLiveNote = "each API agent's next turn and side call use it; a turn 
 func (la *liveApply) LiveNote(section, key string) string {
 	if fn, _ := la.applierFor(section, key); fn == nil {
 		return ""
+	}
+	addr := section
+	if key != "" {
+		addr += "." + key
+	}
+	if slices.Contains(liveApplyMemorySourcesAddrs, addr) {
+		return memorySourcesLiveNote
 	}
 	ms := mapSectionOf(section, key)
 	head, _, _ := strings.Cut(section, ".")

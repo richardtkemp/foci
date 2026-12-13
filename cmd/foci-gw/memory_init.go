@@ -71,9 +71,8 @@ type agentMemory struct {
 // memory settings (hasAgentMemoryOverrides), else one shared set. A hot-add
 // joins the running mode.
 type memorySystem struct {
-	globalSources map[string]memory.SourceConfig
-	perAgent      bool // per-agent indices (fixed at boot)
-	enabled       bool // any memory search at all (fixed at boot)
+	perAgent bool // per-agent indices (fixed at boot)
+	enabled  bool // any memory search at all (fixed at boot)
 
 	sharedBackends map[string]memory.Searcher // shared mode; read-only after boot
 	sharedFTS5     *memory.Index              // shared mode
@@ -81,10 +80,15 @@ type memorySystem struct {
 	convReader     *memory.ConversationReader // nil when memory search is off
 	ownIndex       *memsearch.Index           // own-material index (#3185); nil when memory search is off or it failed to open
 
+	sourcesMu sync.Mutex // serialises live [[memory.sources]] applies (#3337)
+
 	// mu guards everything below. convo.Hook reads agentFTS5/agentBleve on
 	// every logged conversation entry, from any goroutine, while a hot-add
 	// writes them.
 	mu             sync.RWMutex
+	globalSources  map[string]memory.SourceConfig            // [[memory.sources]]; replaced whole (never mutated) by a live edit (#3337)
+	agentSources   map[string]map[string]memory.SourceConfig // per-agent mode: the sources each agent's index holds now (#3337)
+	sourcesGen     uint64                                    // the latest live source edit; an older one still queued is skipped
 	agents         map[string]agentMemory
 	agentFTS5      map[string]*memory.Index      // per-agent mode
 	agentBleve     map[string]*memory.BleveIndex // per-agent mode
@@ -142,6 +146,7 @@ func (m *memorySystem) removeAgent(id string) {
 	delete(m.agents, id)
 	delete(m.agentFTS5, id)
 	delete(m.agentBleve, id)
+	delete(m.agentSources, id)
 	closers := m.agentClosers[id]
 	delete(m.agentClosers, id)
 	m.mu.Unlock()
@@ -246,6 +251,7 @@ func (m *memorySystem) startBackend(owner, label string, b memoryBackend, deboun
 	}
 	stagger := m.reindexStagger
 	m.reindexStagger += reindexStaggerStep
+	watch := debounce > 0 || len(m.globalSources) > 0 || m.perAgent
 	m.mu.Unlock()
 	go func() {
 		if stagger > 0 {
@@ -257,7 +263,7 @@ func (m *memorySystem) startBackend(owner, label string, b memoryBackend, deboun
 			mainLog.Infof("%s: initial reindex complete", label)
 		}
 	}()
-	if debounce > 0 || len(m.globalSources) > 0 || m.perAgent {
+	if watch {
 		if err := b.Watch(); err != nil {
 			mainLog.Errorf("start %s file watching: %v", label, err)
 		}
@@ -317,7 +323,10 @@ func (m *memorySystem) buildBackends(owner, label string, sources map[string]mem
 // agent-specific sources, with the agent's resolved settings (backend,
 // debounce, weight, sweep). An agent with no sources at all gets none.
 func (m *memorySystem) buildAgentIndex(cfg *config.Config, acfg config.AgentConfig) error {
-	combined := buildAgentMemorySources(m.globalSources, acfg.Memory.Sources)
+	m.mu.RLock()
+	global := m.globalSources
+	m.mu.RUnlock()
+	combined := buildAgentMemorySources(global, acfg.Memory.Sources)
 	if len(combined) == 0 {
 		return nil
 	}
@@ -343,6 +352,7 @@ func (m *memorySystem) buildAgentIndex(cfg *config.Config, acfg config.AgentConf
 	if bleveIdx != nil {
 		m.agentBleve[acfg.ID] = bleveIdx
 	}
+	m.agentSources[acfg.ID] = combined
 	m.mu.Unlock()
 	mainLog.Infof("agent %q: memory backend %s with %d sources", acfg.ID, rm.SearchBackend, len(combined))
 	return nil
@@ -496,17 +506,13 @@ func (m *memorySystem) addAgent(cfg *config.Config, acfg config.AgentConfig) (no
 // conversation hook for every configured agent. Any error is fatal at boot.
 func initMemorySystem(cfg *config.Config) *memorySystem {
 	m := &memorySystem{
-		globalSources:  make(map[string]memory.SourceConfig),
+		globalSources:  globalMemorySources(cfg),
+		agentSources:   make(map[string]map[string]memory.SourceConfig),
 		sharedBackends: make(map[string]memory.Searcher),
 		agents:         make(map[string]agentMemory),
 		agentFTS5:      make(map[string]*memory.Index),
 		agentBleve:     make(map[string]*memory.BleveIndex),
 		agentClosers:   make(map[string][]io.Closer),
-	}
-
-	// Build global source map from [memory] config
-	for _, src := range cfg.Memory.Sources {
-		m.globalSources[src.Name] = memory.SourceConfig{Dir: src.Dir, Weight: src.Weight, Kind: src.Kind}
 	}
 
 	m.perAgent = hasAgentMemoryOverrides(cfg.Agents)

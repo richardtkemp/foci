@@ -538,7 +538,7 @@ var objectFieldSpecs = []ObjectFieldSpec{
 		{Key: "path", Type: FieldString, Description: "Directory or file prefix to block"},
 		{Key: "rebuke", Type: FieldString, Description: "Message returned when a write/edit is attempted"},
 	}},
-	{Section: "memory.sources", Description: "Memory search index sources (combined additively across all listed dirs)", Fields: []ObjectSubField{
+	{Section: "memory.sources", Description: "Memory search index sources (combined additively across all listed dirs). An edit applies live: each memory index re-indexes in the background (#3337)", Live: true, Fields: []ObjectSubField{
 		{Key: "name", Type: FieldString, Description: "Unique identifier (e.g. canonical, code, docs)"},
 		{Key: "dir", Type: FieldString, Description: "Directory path to index"},
 		{Key: "weight", Type: FieldFloat, Description: "Weight multiplier 0.0-1.0 (1.0 = highest priority)"},

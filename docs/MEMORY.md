@@ -90,6 +90,8 @@ Example: an agent source with `weight = 0.5` gets an effective multiplier of `1.
 
 If no agent defines per-agent sources, all agents share a single index.
 
+A source edit applies live (#3337): see [CONFIG.md](CONFIG.md#memorysources).
+
 Default per-agent source (when none configured): `{name: $id, dir: $workspace/memory, weight: 1.0}`.
 
 ---

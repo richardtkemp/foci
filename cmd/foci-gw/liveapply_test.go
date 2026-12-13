@@ -435,6 +435,7 @@ func TestLiveApplyCoversLiveObjectSections(t *testing.T) {
 	registerLiveAppliers(la, registryFromMap(map[string]*agentInstance{}))
 	registerTTSLiveApplier(la, newTTSRegistry(&config.Config{}, newTestStore(t, nil)), nil)
 	registerSTTLiveApplier(la, newSTTRegistry(&config.Config{}, newTestStore(t, nil)), nil)
+	registerMemorySourcesLiveApplier(la, &memorySystem{})
 	for _, spec := range config.ObjectFields() {
 		has := la.appliers[spec.Section] != nil
 		if spec.Live && !has {

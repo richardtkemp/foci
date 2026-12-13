@@ -2,7 +2,9 @@ package main
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"foci/internal/agent"
@@ -10,6 +12,7 @@ import (
 	"foci/internal/config"
 	"foci/internal/delegator"
 	"foci/internal/jitmemory"
+	"foci/internal/memory"
 	"foci/internal/memsearch"
 	"foci/internal/workspace"
 )
@@ -68,23 +71,52 @@ func jitWikiSources(cfg *config.Config, acfg config.AgentConfig) []string {
 	return out
 }
 
+// memSourceViews returns the agent's source directories and wiki sources,
+// read at each call from its index's current sources (p.memSources), so a
+// live [[memory.sources]] edit (#3337) reaches memory_search and JIT memory.
+// Without p.memSources (tests) they are fixed from p.cfg and p.acfg.
+func memSourceViews(p setupParams) (dirs func() map[string]string, wiki func() map[string]bool) {
+	if p.memSources == nil {
+		d := jitSourceDirs(p.cfg, p.acfg)
+		w := map[string]bool{}
+		for _, n := range jitWikiSources(p.cfg, p.acfg) {
+			w[n] = true
+		}
+		return func() map[string]string { return d }, func() map[string]bool { return w }
+	}
+	dirs = func() map[string]string {
+		srcs := p.memSources()
+		out := make(map[string]string, len(srcs))
+		for name, src := range srcs {
+			out[name] = src.Dir
+		}
+		return out
+	}
+	wiki = func() map[string]bool {
+		out := map[string]bool{}
+		for name, src := range p.memSources() {
+			if src.Kind == memory.SourceKindWiki {
+				out[name] = true
+			}
+		}
+		return out
+	}
+	return dirs, wiki
+}
+
 // newMemSearcher is the agent's shared memory search (#3185): the one
 // memory_search and JIT memory both call, with the own-material rules. Its
 // window is [jit_memory] dedupe_compactions, read live.
 func newMemSearcher(p setupParams) *memsearch.Searcher {
 	rc := p.resolvedLive
-	dirs := jitSourceDirs(p.cfg, p.acfg)
-	wiki := map[string]bool{}
-	for _, n := range jitWikiSources(p.cfg, p.acfg) {
-		wiki[n] = true
-	}
+	dirs, wiki := memSourceViews(p)
 	return &memsearch.Searcher{
 		Backends:       p.memBackends,
 		DefaultBackend: func() string { return rc.Load().MemorySearch.SearchBackend },
 		Conv:           p.convReader,
 		Own:            p.ownIndex,
-		SourceDirs:     func() map[string]string { return dirs },
-		WikiSources:    func() map[string]bool { return wiki },
+		SourceDirs:     dirs,
+		WikiSources:    wiki,
 		Window:         func() int { return rc.Load().JITMemory.DedupeCompactions },
 	}
 }
@@ -140,7 +172,7 @@ func wireJITMemory(ag *agent.Agent, p setupParams) {
 			p.ownIndex.NoteToolIO(acfg.ID, ag.DelegatedManager.Spec.Name, level, reason)
 		}
 	}
-	wiki := jitWikiSources(cfg, acfg) // sources are fixed at boot, as the index is
+	_, wikiSet := memSourceViews(p) // live (#3337)
 	ag.JIT = jitmemory.New(jitmemory.Deps{
 		AgentID: acfg.ID,
 		Search:  newMemSearcher(p).Search,
@@ -156,7 +188,7 @@ func wireJITMemory(ag *agent.Agent, p setupParams) {
 		},
 		Model:       jitFastModel(acfg.ID),
 		Store:       jitStoreFor(cfg),
-		WikiSources: func() []string { return wiki },
+		WikiSources: func() []string { return slices.Sorted(maps.Keys(wikiSet())) },
 	})
 	// A result goes to the agent as a message within the agent (#3114): it
 	// steers into a running turn, else runs as a work turn that delivers to

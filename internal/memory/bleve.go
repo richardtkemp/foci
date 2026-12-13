@@ -2,8 +2,10 @@ package memory
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"html"
+	"maps"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -237,7 +239,41 @@ func (b *BleveIndex) SetTemporalDecay(enabled bool, halfLifeDays, boost float64,
 func (b *BleveIndex) Reindex() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	return b.reindexLocked(b.sources, nil)
+}
 
+// SetSources replaces the indexed file sources while the index runs (#3337,
+// a live [[memory.sources]] edit): it indexes the new set exactly as Reindex
+// does, removes the docs of every source no longer listed, and only then
+// swaps the set Search weighs results by. If indexing fails, nothing changes
+// and the old sources keep working. The watcher, if running, also watches
+// the new directories. Conversation and todo docs are untouched.
+func (b *BleveIndex) SetSources(sources map[string]SourceConfig) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed {
+		return errors.New("bleve index is closed")
+	}
+	var removed []string
+	for name := range b.sources {
+		if _, ok := sources[name]; !ok {
+			removed = append(removed, name)
+		}
+	}
+	if err := b.reindexLocked(sources, removed); err != nil {
+		return err
+	}
+	b.sources = maps.Clone(sources)
+	if b.watcher != nil {
+		addSourceWatches(b.watcher, sources, "bleve "+b.indexPath)
+	}
+	return nil
+}
+
+// reindexLocked is Reindex over sources: it upserts their files and prunes
+// the file docs of sources and of the also-pruned source names that are
+// not on disk now. Called with b.mu held.
+func (b *BleveIndex) reindexLocked(sources map[string]SourceConfig, alsoPrune []string) error {
 	start := time.Now()
 	rssStart := readSelfRSSkB()
 	memoryLog.Infof("bleve reindex START %s: rss=%dMB heap=%dMB", b.indexPath, rssStart/1024, heapAllocMB())
@@ -247,7 +283,7 @@ func (b *BleveIndex) Reindex() error {
 	current := make(map[string]bool)
 	var fileCount int
 	var fileBytes int64
-	for sourceName, sourceCfg := range b.sources {
+	for sourceName, sourceCfg := range sources {
 		if _, err := os.Stat(sourceCfg.Dir); os.IsNotExist(err) {
 			memoryLog.Infof("bleve: skipping source %q: directory %s does not exist yet", sourceName, sourceCfg.Dir)
 			continue
@@ -311,14 +347,27 @@ func (b *BleveIndex) Reindex() error {
 	// content is loaded — so this stays cheap regardless of corpus size, and it
 	// never reads conversation/todo docs.
 	var deleted int
-	for _, id := range b.collectFileDocIDs() {
+	names := make([]string, 0, len(sources)+len(alsoPrune))
+	for name := range sources {
+		names = append(names, name)
+	}
+	names = append(names, alsoPrune...)
+	ids, err := b.collectFileDocIDs(names)
+	if err != nil {
+		if len(alsoPrune) > 0 {
+			// A removed source's docs must go, or Search keeps returning them.
+			return fmt.Errorf("collect docs of removed sources: %w", err)
+		}
+		memoryLog.Warnf("collect file doc IDs for reindex: %v", err)
+	}
+	for _, id := range ids {
 		if !current[id] {
 			batch.Delete(id)
 			deleted++
 		}
 	}
 
-	err := b.index.Batch(batch)
+	err = b.index.Batch(batch)
 	rssDone := readSelfRSSkB()
 	memoryLog.Infof("bleve reindex DONE %s in %s: %d file docs (%dKB) upserted, %d stale pruned; conv/todo docs untouched; rss=%dMB (Δ+%dMB) heap=%dMB err=%v",
 		b.indexPath, time.Since(start).Round(time.Millisecond), fileCount, fileBytes/1024, deleted,
@@ -346,13 +395,14 @@ func heapAllocMB() uint64 {
 // file source (i.e. not conversation/todo). It requests IDs only — no stored
 // fields are loaded — so it stays cheap regardless of corpus size and never
 // materialises conversation content. Used by Reindex to prune docs whose
-// backing file was deleted. Must be called with b.mu held.
-func (b *BleveIndex) collectFileDocIDs() []string {
-	if len(b.sources) == 0 {
-		return nil
+// backing file was deleted, and the docs of a source no longer configured.
+// names are the source names to collect. Must be called with b.mu held.
+func (b *BleveIndex) collectFileDocIDs(names []string) ([]string, error) {
+	if len(names) == 0 {
+		return nil, nil
 	}
-	qs := make([]query.Query, 0, len(b.sources))
-	for name := range b.sources {
+	qs := make([]query.Query, 0, len(names))
+	for _, name := range names {
 		tq := query.NewTermQuery(name)
 		tq.SetField("source")
 		qs = append(qs, tq)
@@ -362,15 +412,14 @@ func (b *BleveIndex) collectFileDocIDs() []string {
 
 	result, err := b.index.Search(req)
 	if err != nil {
-		memoryLog.Warnf("collect file doc IDs for reindex: %v", err)
-		return nil
+		return nil, err
 	}
 
 	ids := make([]string, 0, len(result.Hits))
 	for _, hit := range result.Hits {
 		ids = append(ids, hit.ID)
 	}
-	return ids
+	return ids, nil
 }
 
 // IndexConversation adds a conversation message to the bleve index.

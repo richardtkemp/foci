@@ -3,6 +3,7 @@ package memory
 import (
 	"database/sql"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -155,28 +156,66 @@ func (idx *Index) SetTemporalDecay(enabled bool, halfLifeDays, boost float64, ev
 }
 
 // Reindex scans all configured source directories and rebuilds the memory portion of the index.
-// Conversation entries are preserved.
+// Conversation entries are preserved. The rebuild is one transaction: a
+// failure leaves the index as it was.
 func (idx *Index) Reindex() error {
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
+	return idx.reindexLocked(idx.sources, nil)
+}
+
+// SetSources replaces the indexed file sources while the index runs (#3337,
+// a live [[memory.sources]] edit): it rebuilds the file rows for the new set,
+// deletes the rows of every source no longer listed, and only then swaps the
+// set Search weighs results by. If the rebuild fails, nothing changes and
+// the old sources keep working. The watcher, if running, also watches the
+// new directories.
+func (idx *Index) SetSources(sources map[string]SourceConfig) error {
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	var removed []string
+	for name := range idx.sources {
+		if _, ok := sources[name]; !ok {
+			removed = append(removed, name)
+		}
+	}
+	if err := idx.reindexLocked(sources, removed); err != nil {
+		return err
+	}
+	idx.sources = maps.Clone(sources)
+	if idx.watcher != nil {
+		addSourceWatches(idx.watcher, sources, "fts5")
+	}
+	return nil
+}
+
+// reindexLocked rebuilds the file rows of sources, and deletes those of the
+// alsoClear source names, in one transaction. Called with idx.mu held.
+func (idx *Index) reindexLocked(sources map[string]SourceConfig, alsoClear []string) error {
+	tx, err := idx.db.Begin()
+	if err != nil {
+		return fmt.Errorf("begin reindex: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }() // a no-op after Commit
 
 	// Clear old entries for all configured sources, keep conversation
-	var sourceNames []string
-	for name := range idx.sources {
+	sourceNames := make([]string, 0, len(sources)+len(alsoClear))
+	for name := range sources {
 		sourceNames = append(sourceNames, name)
 	}
+	sourceNames = append(sourceNames, alsoClear...)
 
 	for _, name := range sourceNames {
-		if _, err := idx.db.Exec("DELETE FROM memory_fts WHERE source = ?", name); err != nil {
+		if _, err := tx.Exec("DELETE FROM memory_fts WHERE source = ?", name); err != nil {
 			return fmt.Errorf("clear entries for source %q: %w", name, err)
 		}
-		if _, err := idx.db.Exec("DELETE FROM memory_meta WHERE source = ?", name); err != nil {
+		if _, err := tx.Exec("DELETE FROM memory_meta WHERE source = ?", name); err != nil {
 			return fmt.Errorf("clear meta for source %q: %w", name, err)
 		}
 	}
 
 	// Index each source directory
-	for sourceName, sourceCfg := range idx.sources {
+	for sourceName, sourceCfg := range sources {
 		if _, err := os.Stat(sourceCfg.Dir); os.IsNotExist(err) {
 			memoryLog.Infof("fts5: skipping source %q: directory %s does not exist yet", sourceName, sourceCfg.Dir)
 			continue
@@ -212,14 +251,14 @@ func (idx *Index) Reindex() error {
 			if !ok {
 				return nil // a wiki's non-content file (#3335)
 			}
-			_, err = idx.db.Exec(
+			_, err = tx.Exec(
 				"INSERT INTO memory_fts (content, path, source) VALUES (?, ?, ?)",
 				content, relPath, sourceName,
 			)
 			if err != nil {
 				return err
 			}
-			_, err = idx.db.Exec(
+			_, err = tx.Exec(
 				"INSERT OR REPLACE INTO memory_meta (source, path, mtime) VALUES (?, ?, ?)",
 				sourceName, relPath, float64(info.ModTime().Unix()),
 			)
@@ -229,7 +268,7 @@ func (idx *Index) Reindex() error {
 		}
 	}
 
-	return nil
+	return tx.Commit()
 }
 
 // IndexConversation adds a conversation message to the FTS5 index. The rowID

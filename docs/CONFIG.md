@@ -438,6 +438,8 @@ weight = 0.5
 
 Per-agent memory sources (`[[agents.memory.sources]]`) are documented in [Agent-Only: Memory](#memory).
 
+An edit to `[[memory.sources]]` or `[[agents.memory.sources]]` (add, remove, or any key of an entry) applies live, with no restart (#3337): each affected memory index indexes the new set in the background, one index at a time, drops the documents of a removed source, and only then searches the new set. The log line `memory sources applied live` marks each index, and `memory source "<name>" indexed live` each added source. A failed re-index logs `memory sources not applied` with the reason, and that index keeps its old sources. Two cases still need a restart, and the edit says so: a process that started with memory search off, and per-agent sources in a process that started with one shared index. The `Indexed sources` list in an agent's environment prompt stays as it was at start.
+
 ### `[[tts]]`
 
 Text-to-speech voices. Each entry has a `priority`, and a speech request tries the voices **highest priority first** (#2974). Entries with the same priority (unset is `0`) keep their config order, so a config with no priorities tries its entries top to bottom. An agent can put voices ahead of that order with `voice.tts` and `voice.tts_order` (see [Voice](#voice)).

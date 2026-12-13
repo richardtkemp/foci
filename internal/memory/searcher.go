@@ -68,3 +68,18 @@ func watchSources(watcher *fsnotify.Watcher, sources map[string]SourceConfig) er
 	}
 	return nil
 }
+
+// addSourceWatches adds each existing source directory to a running watcher
+// (a live source change, #3337). Unlike watchSources, a failed add is logged
+// and the watcher stays open: the directories it already watches keep
+// working. Adding a directory already watched is harmless.
+func addSourceWatches(watcher *fsnotify.Watcher, sources map[string]SourceConfig, label string) {
+	for name, cfg := range sources {
+		if _, err := os.Stat(cfg.Dir); err != nil {
+			continue
+		}
+		if err := watcher.Add(cfg.Dir); err != nil {
+			memoryLog.Warnf("%s: watch source %q (%s): %v; its edits are indexed only by a later reindex", label, name, cfg.Dir, err)
+		}
+	}
+}

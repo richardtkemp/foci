@@ -351,6 +351,7 @@ Subcommands:
 	gwLiveApply.models = models
 	registerTTSLiveApplier(gwLiveApply, ttsVoices, app.NotifySpeechSourcesChanged)
 	registerSTTLiveApplier(gwLiveApply, sttProviders, app.NotifySpeechSourcesChanged)
+	registerMemorySourcesLiveApplier(gwLiveApply, mem)
 
 	// The agent registry is empty until agent setup below; it is made here
 	// because the speech catalog reads each agent's live voice.tts_rate from it.

@@ -18,6 +18,7 @@ import (
 	"foci/internal/convo"
 	"foci/internal/delegator"
 	"foci/internal/execguard"
+	"foci/internal/memory"
 	"foci/internal/platform"
 	"foci/internal/provision"
 	"foci/internal/session"
@@ -109,6 +110,7 @@ func (e *agentEnv) buildAgent(acfg config.AgentConfig) *agentInstance {
 		store:           e.sec.store,
 		bwStore:         e.sec.bwStore,
 		memBackends:     am.backends,
+		memSources:      func() map[string]memory.SourceConfig { return e.mem.sourcesFor(acfg.ID) },
 		convReader:      e.mem.convReader,
 		ownIndex:        e.mem.ownIndex,
 		reminderStore:   am.reminders,

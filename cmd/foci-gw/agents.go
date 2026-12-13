@@ -119,6 +119,7 @@ type setupParams struct {
 	store           *secrets.Store
 	bwStore         *bitwarden.Store
 	memBackends     map[string]memory.Searcher
+	memSources      func() map[string]memory.SourceConfig // the agent's memory sources now (#3337, live); nil = from cfg/acfg (tests)
 	convReader      *memory.ConversationReader
 	ownIndex        *memsearch.Index // own-material index (#3185); nil = the memory search excludes the asking session's own rows whole
 	reminderStore   *memory.ReminderStore
