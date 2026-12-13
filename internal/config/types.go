@@ -594,7 +594,7 @@ type CompactionConfig struct {
 // Global: [nudge], per-agent: [[agents]].nudge.*
 type NudgeConfig struct {
 	NudgeEnable                     *bool   `toml:"nudge_enable"                      default:"true"  hot:"turn" desc:"Turns on nudges, short reminder messages injected while the agent is working to help keep it on track"`
-	NudgeAutoExtract                *bool   `toml:"nudge_auto_extract"                default:"true"  hot:"turn" desc:"Has an LLM automatically scan character files for behavioral rules to turn into nudges, instead of writing them by hand"`
+	NudgeAutoExtract                *bool   `toml:"nudge_auto_extract"                default:"false" hot:"turn" desc:"Has an LLM automatically scan character files for behavioral rules to turn into nudges, instead of writing them by hand (default: off; rules come from a hand-kept nudge-rules.json)"`
 	NudgeCooldown                   *int    `toml:"nudge_cooldown"                                    hot:"turn" desc:"Minimum number of tool calls that must pass before the same nudge reminder can fire again, so it does not repeat every batch. Default 5"`
 	NudgeMaxPerBatch                *int    `toml:"nudge_max_per_batch"                               hot:"turn" desc:"Maximum number of different nudge reminders that can be injected after a single batch of tool calls. Default 1"`
 	NudgeMaxPerTurn                 *int    `toml:"nudge_max_per_turn"                                hot:"turn" desc:"Maximum total nudge reminders injected across a whole turn, summed over every trigger. 0 (default) = unlimited"`

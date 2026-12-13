@@ -149,7 +149,7 @@ func resolveVoice(m VoiceConfig) ResolvedVoice {
 
 type ResolvedNudge struct {
 	NudgeEnable                     bool // default true
-	NudgeAutoExtract                bool // default true
+	NudgeAutoExtract                bool // default false
 	NudgeCooldown                   int
 	NudgeMaxPerBatch                int
 	NudgeMaxPerTurn                 int // 0 = unlimited

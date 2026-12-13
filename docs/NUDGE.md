@@ -96,7 +96,7 @@ All options are available in both `[nudge]` (global) and `[[agents]].nudge.*` (p
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `nudge_enable` | bool | `true` | Enable the nudge system |
-| `nudge_auto_extract` | bool | `true` | Auto-extract rules from character files via LLM |
+| `nudge_auto_extract` | bool | `false` | Auto-extract rules from character files via LLM |
 | `nudge_cooldown` | int | `5` | Min tool calls between repeating the same rule (also the shared cross-rule window for `tool_pattern`, #1309) |
 | `nudge_max_per_batch` | int | `1` | Max reminders per tool batch (also caps simultaneous regex matches, #1309) |
 | `nudge_max_per_turn` | int | `0` | Max total reminders injected across a whole turn, summed over every trigger. `0` = unlimited (#1309) |

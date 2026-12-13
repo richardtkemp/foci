@@ -709,7 +709,7 @@ func TestL2_Nudges_AutoExtractInvocationRunsOnFirstActivity(t *testing.T) {
 
 	// Deliberately do NOT seed nudge-rules.json — that's the precondition
 	// for auto-extract to fire. nudge_enable defaults true; EnableNudgeExtraction
-	// keeps nudge_auto_extract=true (the harness suppresses it by default).
+	// makes the harness write nudge_auto_extract=true (it defaults to false).
 	pushUserMessage(t, h, "alpha", userID, "trigger first activity")
 
 	// The extractor runs as a batch session, which spawns cc-stub like any

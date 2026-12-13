@@ -218,8 +218,13 @@ model = "stub"
 		// otherwise races the one-shot script tests write. Per-agent
 		// [agents.nudge] overrides global [nudge] via config.Merge, so this
 		// stays robust even when a test injects its own global [nudge].
+		// nudge_auto_extract defaults to false, but the harness writes the
+		// value either way so a test that opts in does not depend on the
+		// default.
 		if o.SuppressNudgeExtraction {
 			sb.WriteString("\n[agents.nudge]\nnudge_auto_extract = false\n")
+		} else {
+			sb.WriteString("\n[agents.nudge]\nnudge_auto_extract = true\n")
 		}
 
 		// Per-agent [agents.permissions] only emitted when at least one

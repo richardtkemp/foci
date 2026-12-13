@@ -1140,7 +1140,7 @@ Available in both `[nudge]` and `[agents.nudge]`.
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `nudge_enable` | bool | `true` | Enable the nudge system. When enabled, loads rules from disk and injects reminders during the agent loop. |
-| `nudge_auto_extract` | bool | `true` | Auto-extract rules from character files via LLM when they change. When false, nudges still fire from an existing `nudge-rules.json` but the LLM is never called to create or update it. |
+| `nudge_auto_extract` | bool | `false` | Auto-extract rules from character files via LLM when they change. When false, nudges still fire from an existing `nudge-rules.json` but the LLM is never called to create or update it. |
 | `nudge_cooldown` | int | `5` | Minimum tool calls between repeating the same reminder. Prevents spam. Also the shared cross-rule window for `tool_pattern` — see docs/NUDGE.md#1309. |
 | `nudge_max_per_batch` | int | `1` | Maximum reminders injected per tool batch. Also caps simultaneous regex matches on one message. |
 | `nudge_max_per_turn` | int | `0` | Maximum total reminders injected across a whole turn, summed over every trigger type. `0` = unlimited. |
