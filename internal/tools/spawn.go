@@ -657,6 +657,10 @@ func spawnParams(modes []string, delegated bool) json.RawMessage {
 				"type":        "boolean",
 				"description": spawnUseReserveDoc,
 			},
+			"work_dir": map[string]any{
+				"type":        "string",
+				"description": spawnWorkDirDoc,
+			},
 		},
 		"required": []string{"prompt", "name"},
 	}
@@ -757,6 +761,7 @@ func (s *Spawner) SpawnTool() *Tool {
 				Persistent bool   `json:"persistent"`
 				Agent      string `json:"agent"`
 				UseReserve bool   `json:"use_reserve"`
+				WorkDir    string `json:"work_dir"`
 			}](params)
 			if err != nil {
 				return ToolResult{}, err
@@ -790,6 +795,18 @@ func (s *Spawner) SpawnTool() *Tool {
 			if p.Background && p.Context != spawnModeCharacter && p.Context != spawnModeClone {
 				return ToolResult{}, fmt.Errorf("background: only a character spawn can run in the background (a clone always does); %s returns its result directly", p.Context)
 			}
+			// A working directory (#3349): its task opens with the cd and the
+			// directory's instruction files. A raw spawn has no context of
+			// yours by definition, and a delegated one runs isolated in a
+			// temp dir, so it takes none.
+			workDir, err := checkSpawnWorkDir(p.WorkDir)
+			if err != nil {
+				return ToolResult{}, err
+			}
+			if workDir != "" && p.Context == spawnModeRaw {
+				return ToolResult{}, fmt.Errorf("work_dir: a raw spawn gets just your prompt and runs isolated; use character or explore to work in %s", workDir)
+			}
+			p.Prompt = withSpawnWorkDir(workDir, p.Prompt)
 			// The effort level (#3317), checked against the model the spawn
 			// runs on, on the backend of the agent it runs as.
 			effortOwner := SessionKeyFromContext(ctx)
