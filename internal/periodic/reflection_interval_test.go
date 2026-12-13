@@ -11,6 +11,7 @@ import (
 	"foci/internal/config"
 	"foci/internal/log"
 	"foci/internal/session"
+	"foci/internal/timeutil"
 )
 
 // Per-session reflection scheduling (#3315). Each session with unreflected
@@ -350,5 +351,44 @@ func TestMaybeReflection_MidTurnHeldByRateLimit(t *testing.T) {
 	}
 	if n := count(forkLine); n != 1 {
 		t.Fatalf("%q logged %d time(s) after one dispatched fork, want 1:\n%s", forkLine, n, out.String())
+	}
+}
+
+// #3361: the fork's prompt states when the session was last reflected, so it
+// reflects only what came after. A session never reflected (only its birth
+// seed) gets the plain prompt.
+func TestMaybeReflection_PromptCarriesCheckpoint(t *testing.T) {
+	now := time.Now()
+	stamp := now.Add(-2 * time.Hour).Truncate(time.Second)
+	idx := reflIndex(t)
+	addReflSession(idx, "test/c1", now, now.Add(-3*time.Hour))
+	idx.StampReflection("test/c1", stamp)
+	idx.UpdateActivity("test/c1", now.Add(-90*time.Minute))
+	addReflSession(idx, "test/c2", now, now.Add(-90*time.Minute))
+
+	var mu sync.Mutex
+	got := map[string]string{}
+	r := reflRunner(idx, &fakeBackgroundAgent{
+		branchFn: func(branchType, parentKey, promptText string, _ bool) bool {
+			mu.Lock()
+			got[parentKey] = promptText
+			mu.Unlock()
+			return true
+		},
+	})
+	r.maybeReflection()
+	waitIdle(t, r)
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 2 {
+		t.Fatalf("reflected %d session(s), want 2", len(got))
+	}
+	want := timeutil.Format(stamp)
+	if p := got["test/c1"]; !strings.HasPrefix(p, "## Checkpoint\n") || !strings.Contains(p, want) {
+		t.Fatalf("c1 (reflected at %s): prompt has no checkpoint for that time:\n%.400s", want, p)
+	}
+	if p := got["test/c2"]; strings.Contains(p, "## Checkpoint") {
+		t.Fatalf("c2 (never reflected): prompt has a checkpoint:\n%.400s", p)
 	}
 }

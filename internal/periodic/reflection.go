@@ -164,8 +164,9 @@ func (r *Runner) maybeReflection() {
 			prev = skills.Snapshot(skillDirs)
 		}
 		for _, key := range keys {
+			last, _ := r.sessionIndex.LastReflection(key)
 			winStart := time.Now()
-			ran := r.agent.Branch(context.Background(), "reflection", key, promptText, true)
+			ran := r.agent.Branch(context.Background(), "reflection", key, prompts.WithReflectionCheckpoint(promptText, last), true)
 			if ran {
 				r.sessionIndex.StampReflection(key, winStart)
 				r.clearReflectionAttempt(key)
@@ -362,8 +363,9 @@ func (r *Runner) reflectSession(ctx context.Context, sessionKey string) {
 		skillBefore = skills.Snapshot(skillDirs)
 	}
 
+	last, _ := r.sessionIndex.LastReflection(sessionKey)
 	winStart := time.Now()
-	if r.agent.Branch(ctx, "reflection", sessionKey, promptText, true) {
+	if r.agent.Branch(ctx, "reflection", sessionKey, prompts.WithReflectionCheckpoint(promptText, last), true) {
 		r.sessionIndex.StampReflection(sessionKey, winStart)
 	}
 

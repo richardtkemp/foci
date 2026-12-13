@@ -68,6 +68,10 @@ func (a *Agent) FireCompactionMemory(ctx context.Context, sessionKey, orientTemp
 		logger.Infof("skipping for %s: no reflection prompt resolved", sessionKey)
 		return
 	}
+	if a.SessionIndex != nil {
+		last, _ := a.SessionIndex.LastReflection(sessionKey)
+		prompt = prompts.WithReflectionCheckpoint(prompt, last)
+	}
 
 	inTurn := InSessionTurn(ctx)
 	// Keep the caller's values (a usage hold's permit, the cost booking) but

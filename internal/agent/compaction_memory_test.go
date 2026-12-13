@@ -13,6 +13,7 @@ import (
 	"foci/internal/config"
 	"foci/internal/delegator"
 	"foci/internal/session"
+	"foci/internal/timeutil"
 	"foci/internal/turnevent"
 )
 
@@ -331,4 +332,37 @@ func TestCompactionMemory_SkipsWhenReflectedSinceActivity(t *testing.T) {
 		}
 	})
 	assertEvents(t, log.get(), "compact")
+}
+
+// TestCompactionMemory_PromptCarriesCheckpoint (#3361): a session reflected
+// before gets the time of that reflection in front of its pre-compaction
+// reflection prompt, so the pass covers only what came after.
+func TestCompactionMemory_PromptCarriesCheckpoint(t *testing.T) {
+	initTestConvo(t, "helen") // a process-wide log: not parallel
+	log := &cmLog{}
+	a, mock := cmAgent(t, false, log, nil)
+	const sk = cmSession
+	stamp := time.Now().Add(-30 * time.Minute).Truncate(time.Second)
+	a.SessionIndex.StampReflection(sk, stamp)
+
+	var mu sync.Mutex
+	var reflPrompt string
+	inner := mock.sendToPaneFn
+	mock.sendToPaneFn = func(ctx context.Context, prompt string, h *mockHandler) (*delegator.TurnResult, error) {
+		if strings.Contains(prompt, cmMarker) {
+			mu.Lock()
+			reflPrompt = prompt
+			mu.Unlock()
+		}
+		return inner(ctx, prompt, h)
+	}
+
+	userTurnThroughInbox(t, a, sk)
+
+	assertEvents(t, log.get(), "turn:user", "turn:reflection", "compact")
+	mu.Lock()
+	defer mu.Unlock()
+	if want := timeutil.Format(stamp); !strings.Contains(reflPrompt, "## Checkpoint") || !strings.Contains(reflPrompt, want) {
+		t.Fatalf("reflection prompt has no checkpoint for the last reflection (%s):\n%.400s", want, reflPrompt)
+	}
 }

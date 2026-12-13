@@ -92,6 +92,10 @@ func (a *Agent) RunSessionEndMemory(ctx context.Context, parentKey, branchKey st
 	if prompt == "" {
 		return
 	}
+	if a.SessionIndex != nil && parentKey != "" {
+		last, _ := a.SessionIndex.LastReflection(parentKey)
+		prompt = prompts.WithReflectionCheckpoint(prompt, last)
+	}
 
 	a.taggedLog("session-end-memory").Infof("firing on %s", branchKey)
 
