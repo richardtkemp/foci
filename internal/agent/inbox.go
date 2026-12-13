@@ -221,7 +221,15 @@ type InjectMeta struct {
 	// usage hold that parks a Durable injection stores it, so it survives a
 	// restart (usage_hold_store.go).
 	Durable *DurableInject
-	Run     func()
+	// KeepUntilRun stores Durable from the moment the injection is queued
+	// until it runs, as an ask answer's is (#3197), so a shutdown that
+	// declines to run it, or a restart while it waits at any gate, does not
+	// lose it: the next process restores it (RestoreUsageHeld). Set by a
+	// producer that has already told its caller the input was accepted and
+	// has no other record of it: an async HTTP /send or /webhook, answered
+	// 202 "queued" (#3343). Ignored when Durable is nil.
+	KeepUntilRun bool
+	Run          func()
 	// AskReqID names the foci_ask this injection is the RESULT of (empty for a
 	// proactive injection that no ask produced). Ask-deferral is keyed to it:
 	// a verdict for ask N is not a proactive interruption of ask N+1, so it is not
@@ -1213,8 +1221,11 @@ func (a *Agent) enqueueInjection(inb *sessionInbox, env Envelope, reloginHold bo
 	// A user injection with a serialisable form (an ask answer) is stored
 	// from here until it runs (runInject forgets it), so a restart while it
 	// queues or waits at any gate (usage hold, re-login, compaction, an open
-	// ask) does not lose it (#3197). RestoreUsageHeld brings it back.
-	if userInject(env.Inject) && env.Inject.Durable != nil {
+	// ask) does not lose it (#3197). RestoreUsageHeld brings it back. So is
+	// one whose producer asks for it (KeepUntilRun: an async HTTP send whose
+	// caller was told "queued", #3343), which also covers the shutdown drain
+	// declining to run it.
+	if (userInject(env.Inject) || env.Inject.KeepUntilRun) && env.Inject.Durable != nil {
 		a.storeUsageHeld(&env)
 	}
 	// Numbered in the same series as user messages, so a release can keep
@@ -2196,8 +2207,14 @@ func (a *Agent) runInject(inb *sessionInbox, env Envelope) {
 	// record (a scheduled wake's row) is still pending, so the next process
 	// re-fires it; running it now would start a turn on a backend about to be
 	// closed under it and consume the record for nothing.
+	// A stored one (usageHeldID set: an ask answer, a KeepUntilRun send, a
+	// parked one) keeps its record, and the next process runs it (#3343).
 	if a.ShuttingDown() {
-		a.logger().Infof("inbox: injection not run sk=%s trigger=%s: shutting down", inb.sk, env.Inject.Trigger)
+		kept := ""
+		if env.usageHeldID != "" && env.Inject.Durable != nil {
+			kept = " (stored: the next process runs it)"
+		}
+		a.logger().Infof("inbox: injection not run sk=%s trigger=%s: shutting down%s", inb.sk, env.Inject.Trigger, kept)
 		if env.Inject.Refused != nil {
 			env.Inject.Refused()
 		}

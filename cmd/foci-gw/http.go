@@ -536,6 +536,10 @@ func deliverBufferedQueued(inst *agentInstance, connMgr platform.ConnectionManag
 		SessionKey: sessionKey,
 		Inject:     &agent.InjectMeta{Trigger: agent.TriggerFromContext(ctx), Run: run, Durable: httpAsyncDurable(ctx, text, logTag, silent, policy)},
 	}
+	// The caller is told "queued" (writeAccepted) and keeps no record of its
+	// own, so the stored form is kept until the turn runs: a send the shutdown
+	// drain declines runs in the next process (#3343).
+	env.Inject.KeepUntilRun = env.Inject.Durable != nil
 	if track != nil {
 		env.Inject.Refused = track.refused
 	}

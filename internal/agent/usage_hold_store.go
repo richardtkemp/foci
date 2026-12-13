@@ -25,6 +25,9 @@ import (
 // moment it is queued, not only when the hold parks it, and taken off as it
 // runs: its ask is gone once answered, so a restart while it waits at any
 // gate (re-login, compaction, an open ask, the hold) would lose it (#3197).
+// So is an injection marked InjectMeta.KeepUntilRun (an async HTTP send,
+// #3343): its caller was told "queued", so a shutdown that declines to run
+// it leaves the record for the next process.
 //
 // What is NOT kept, and why:
 //   - Envelope.Original (the platform's raw message) and Envelope.Driver: they
