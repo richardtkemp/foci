@@ -189,6 +189,11 @@ func CheckFileContent(content, path string, knownBackends []string) error {
 // ensureAgentPlatform mutate only the Config under construction — so it is
 // safe to run on candidate content (CheckFileContent).
 func decodeConfig(data []byte, path string, knownBackends []string) (*Config, error) {
+	// A file that breaks the TOML spec is refused even where the decoder
+	// would take it (#3363): StrictTOMLError says why, with the line.
+	if err := StrictTOMLError(data); err != nil {
+		return nil, fmt.Errorf("parse config %s: %w", path, err)
+	}
 	var cfg Config
 	md, err := toml.Decode(normalizeBoolStrings(string(data)), &cfg)
 	if err != nil {
@@ -199,7 +204,10 @@ func decodeConfig(data []byte, path string, knownBackends []string) (*Config, er
 	// are group definitions (e.g. powerful = "haiku"); sub-tables (calls, fallbacks)
 	// are decoded normally by TOML. We extract groups from undecoded keys since
 	// the Groups map uses toml:"-" (mixed string keys + sub-tables).
-	cfg.Groups.Groups = extractGroupNames(data)
+	cfg.Groups.Groups, err = extractGroupNames(data)
+	if err != nil {
+		return nil, fmt.Errorf("parse config %s: [groups]: %w", path, err)
+	}
 
 	// Same extraction, per [[agents]].groups (documented in docs/CONFIG.md as
 	// a per-agent override of [groups], but silently did nothing before this
@@ -208,7 +216,10 @@ func decodeConfig(data []byte, path string, knownBackends []string) (*Config, er
 	// the global extraction): an agent overriding only "powerful" should
 	// inherit the GLOBAL fast/cheap via resolved.go's MergeMaps, not have
 	// its own fast/cheap silently defaulted from its own powerful override.
-	agentGroupNames := extractAgentGroupNames(data)
+	agentGroupNames, err := extractAgentGroupNames(data)
+	if err != nil {
+		return nil, fmt.Errorf("parse config %s: [[agents]].groups: %w", path, err)
+	}
 	for i, agentGroups := range agentGroupNames {
 		if i < len(cfg.Agents) {
 			cfg.Agents[i].Groups.Groups = agentGroups
@@ -412,12 +423,17 @@ func decodeConfig(data []byte, path string, knownBackends []string) (*Config, er
 // These are group definitions (e.g. powerful = "haiku") that can't be decoded
 // directly because GroupsConfig uses toml:"-" for the Groups map (the section
 // mixes string keys with sub-table keys like [groups.calls]).
-func extractGroupNames(rawData []byte) map[string]string {
+//
+// A decode error is returned, not dropped (#3363): a silent failure here
+// left the config loaded with every group missing.
+func extractGroupNames(rawData []byte) (map[string]string, error) {
 	// Decode [groups] as a raw map to get all string-valued keys.
 	var raw struct {
 		Groups map[string]interface{} `toml:"groups"`
 	}
-	_, _ = toml.Decode(string(rawData), &raw)
+	if _, err := toml.Decode(string(rawData), &raw); err != nil {
+		return nil, err
+	}
 
 	groups := make(map[string]string)
 	for k, v := range raw.Groups {
@@ -436,20 +452,23 @@ func extractGroupNames(rawData []byte) map[string]string {
 		}
 	}
 
-	return groups
+	return groups, nil
 }
 
 // extractAgentGroupNames is extractGroupNames' per-agent counterpart:
 // string-valued keys in each [[agents]].groups block, keyed by agent index
 // (matching cfg.Agents' order — array-of-tables decode in declaration
-// order, same as toml.Decode itself uses for cfg.Agents).
-func extractAgentGroupNames(rawData []byte) map[int]map[string]string {
+// order, same as toml.Decode itself uses for cfg.Agents). A decode error is
+// returned, not dropped (#3363).
+func extractAgentGroupNames(rawData []byte) (map[int]map[string]string, error) {
 	var raw struct {
 		Agents []struct {
 			Groups map[string]interface{} `toml:"groups"`
 		} `toml:"agents"`
 	}
-	_, _ = toml.Decode(string(rawData), &raw)
+	if _, err := toml.Decode(string(rawData), &raw); err != nil {
+		return nil, err
+	}
 
 	result := make(map[int]map[string]string)
 	for i, a := range raw.Agents {
@@ -463,5 +482,5 @@ func extractAgentGroupNames(rawData []byte) map[int]map[string]string {
 			result[i] = groups
 		}
 	}
-	return result
+	return result, nil
 }

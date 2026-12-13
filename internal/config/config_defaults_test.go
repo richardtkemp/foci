@@ -382,7 +382,19 @@ func TestExampleConfigKeysValid(t *testing.T) {
 	// Check 1: no unknown keys in the example. Same filter Load uses, so
 	// [groups] string keys (group definitions) aren't reported as unknown.
 	uncommentedBytes := []byte(uncommented.String())
-	keys := UnknownKeys(meta, extractGroupNames(uncommentedBytes), extractAgentGroupNames(uncommentedBytes))
+	// Load refuses a spec-invalid file (#3363), so the example must pass too.
+	if err := StrictTOMLError(uncommentedBytes); err != nil {
+		t.Fatalf("foci.toml.example breaks the TOML spec after uncommenting: %v", err)
+	}
+	globalGroups, err := extractGroupNames(uncommentedBytes)
+	if err != nil {
+		t.Fatalf("extractGroupNames: %v", err)
+	}
+	agentGroups, err := extractAgentGroupNames(uncommentedBytes)
+	if err != nil {
+		t.Fatalf("extractAgentGroupNames: %v", err)
+	}
+	keys := UnknownKeys(meta, globalGroups, agentGroups)
 	if len(keys) > 0 {
 		t.Errorf("foci.toml.example contains keys that don't match any Config field:\n  %s\n"+
 			"Fix the key names in the example or add the fields to config structs.",

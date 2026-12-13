@@ -895,7 +895,10 @@ func LookupPath(content string, p KeyPath) (any, bool, error) {
 // VerifyPathEdit checks that next differs from cur ONLY at p and, for a set,
 // holds want there (for an unset: p is absent). It is the guard every path
 // edit passes before it is offered for approval and again before it is
-// written.
+// written. An edit that turns a spec-valid file into one that breaks the
+// TOML spec fails it (#3363), so PlanSetPath moves on to its next layout
+// (a header beside a dotted-key table → a dotted key); a file that already
+// breaks the spec stays editable.
 func VerifyPathEdit(cur, next string, p KeyPath, want any, unset bool) error {
 	before, err := decodeDoc(cur)
 	if err != nil {
@@ -904,6 +907,11 @@ func VerifyPathEdit(cur, next string, p KeyPath, want any, unset bool) error {
 	after, err := decodeDoc(next)
 	if err != nil {
 		return fmt.Errorf("edited config does not parse: %w", err)
+	}
+	if StrictTOMLError([]byte(cur)) == nil {
+		if err := StrictTOMLError([]byte(next)); err != nil {
+			return fmt.Errorf("edited config breaks the TOML spec: %w", err)
+		}
 	}
 	bc, err := containerOf(before, p)
 	if err != nil {

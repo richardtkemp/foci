@@ -72,7 +72,15 @@ func PlanSetInFile(content string, target SetTarget, value string) (next, old st
 //
 // The write truncates then writes, so a crash mid-write can leave a partial
 // file; secrets.toml has the same trade-off for the same reason.
+//
+// A write that would turn a spec-valid file into one that breaks the TOML
+// spec is refused before the file is touched (#3363): the next load would
+// refuse that file, so no writer may produce it. A file that ALREADY breaks
+// the spec stays writable, so an edit can repair it.
 func WriteConfigFile(path, content string, mode os.FileMode) error {
+	if err := checkStrictWrite(path, content); err != nil {
+		return err
+	}
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_TRUNC, 0)
 	if os.IsNotExist(err) {
 		if err := os.WriteFile(path, []byte(content), mode); err != nil {
@@ -95,6 +103,25 @@ func WriteConfigFile(path, content string, mode os.FileMode) error {
 		return fmt.Errorf("close config: %w", err)
 	}
 	return nil
+}
+
+// checkStrictWrite is WriteConfigFile's spec guard: it refuses content that
+// breaks the TOML spec unless the file on disk already does (or cannot be
+// read, which the write itself then reports). A missing file counts as
+// valid, so a brand-new file must pass.
+func checkStrictWrite(path, content string) error {
+	next := StrictTOMLError([]byte(content))
+	if next == nil {
+		return nil
+	}
+	cur, err := os.ReadFile(path)
+	switch {
+	case err == nil && StrictTOMLError(cur) != nil:
+		return nil // already broken: stay writable for a repair
+	case err != nil && !os.IsNotExist(err):
+		return nil // unreadable: the write reports the real problem
+	}
+	return fmt.Errorf("refusing to write %s: the result breaks the TOML spec: %w", path, next)
 }
 
 // The header regexes accept an optional trailing comment after the closing
@@ -190,12 +217,15 @@ func insertSectionBlock(lines []string, at int, header string, body []string) []
 // splitting at the key's LAST dot: tablePath = everything before, leaf = the
 // final segment. This "upgrades" what used to be an inline dotted key
 // (groups.calls.new-site = …, sitting in the [[agents]] block's own body) to
-// proper table form; TOML tolerates the old inline-then-header ordering fine,
-// but the table form reads cleanly and matches how a human would write it,
-// and is required for the growing set of per-agent map fields (#1231) whose
-// keys are user-defined and open-ended, not a single fixed struct path. A key
-// with no dot at all keeps using the flat inline-key form (nothing to
-// "upgrade" — there's no table to have one).
+// proper table form; the table form reads cleanly and matches how a human
+// would write it, and is required for the growing set of per-agent map
+// fields (#1231) whose keys are user-defined and open-ended, not a single
+// fixed struct path. The exception: when the block's own body already holds
+// a dotted key under that table path (voice.tts_rate = 1.3), those dotted
+// keys define the table, and the TOML spec forbids a later [agents.voice]
+// header for it (#3363) — so the new key goes inline beside them as a
+// dotted key. A key with no dot at all keeps using the flat inline-key form
+// (nothing to "upgrade" — there's no table to have one).
 func setInAgentBlock(lines []string, agentID, key, value string) (string, []string, error) {
 	loc, err := locateAgentKey(lines, agentID, key)
 	if err != nil {
@@ -216,7 +246,35 @@ func setInAgentBlock(lines []string, agentID, key, value string) (string, []stri
 	if loc.subTableFrom >= 0 {
 		return replaceOrInsertKey(lines, loc.subTableFrom, loc.subTableTo, leaf, value)
 	}
+	if inlineDefinesTable(lines, loc.inlineFrom, loc.insertAt, tablePath) {
+		return replaceOrInsertKey(lines, loc.inlineFrom, loc.insertAt, key, value)
+	}
 	return insertNewSection(lines, loc.subRegionEnd, "agents."+tablePath, leaf, value)
+}
+
+// inlineDefinesTable reports whether an assignment in lines[from:to] (an
+// [[agents]] block's own body) is a dotted key under tablePath: those dotted
+// keys then define that table, and the TOML spec forbids declaring it again
+// with an [agents.<tablePath>] header (#3363). A sub-table BELOW a
+// dotted-key table may still take a header, so only keys that extend
+// tablePath itself count.
+func inlineDefinesTable(lines []string, from, to int, tablePath string) bool {
+	want := strings.Split(tablePath, ".")
+	top := topLevel(lines)
+	for i := from; i < to && i < len(lines); i++ {
+		t := strings.TrimSpace(lines[i])
+		if !top[i] || t == "" || t[0] == '#' || t[0] == '[' || !strings.Contains(t, "=") {
+			continue
+		}
+		keys, _, err := parseDottedKey(t)
+		if err != nil || len(keys) <= len(want) {
+			continue
+		}
+		if equalKeys(keys[:len(want)], want) {
+			return true
+		}
+	}
+	return false
 }
 
 // cutLastDot splits key at its LAST "." into (everything before, final

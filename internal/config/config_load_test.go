@@ -577,7 +577,10 @@ func TestExtractGroupNames_FastCheapDefaultToPowerful(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := extractGroupNames([]byte(tt.toml))
+			got, err := extractGroupNames([]byte(tt.toml))
+			if err != nil {
+				t.Fatalf("extractGroupNames(%q): %v", tt.toml, err)
+			}
 			if len(got) != len(tt.want) {
 				t.Fatalf("extractGroupNames(%q) = %v, want %v", tt.toml, got, tt.want)
 			}

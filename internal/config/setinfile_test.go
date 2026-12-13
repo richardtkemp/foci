@@ -1086,26 +1086,36 @@ func TestSetInFile_MapSection_PreExistingInlineTable_FailsLoudly(t *testing.T) {
 	// writes an EXPANDED [Section] table, never an inline one. If a section
 	// already exists in inline-table form (webhooks = { ... }, the form
 	// docs/CONFIG.md shows), writing a new key creates a SECOND, conflicting
-	// definition of the same table path. This must fail LOUDLY at Load
-	// (a config that refuses to (re)start is safe; one that silently
-	// corrupts is not) rather than silently picking one definition.
+	// definition of the same table path. This must fail LOUDLY rather than
+	// silently picking one definition. Since #3363 it fails at the write:
+	// WriteConfigFile refuses a result that breaks the TOML spec and leaves
+	// the file as it was, and Load would refuse that result too.
 	dir := t.TempDir()
 	path := filepath.Join(dir, "foci.toml")
-	os.WriteFile(path, []byte(`[system]
+	orig := `[system]
 webhooks = { deploy = "deploy.md" }
-`), 0o644)
+`
+	os.WriteFile(path, []byte(orig), 0o644)
 
 	field, ok := LookupField("system.webhooks.alert")
 	if !ok {
 		t.Fatal("LookupField(system.webhooks.alert) not found")
 	}
-	if _, err := SetInFile(path, SetTarget{Section: field.Section, Key: field.Key}, `"alert.md"`, 0640); err != nil {
-		t.Fatalf("SetInFile itself should still succeed (it's a pure text edit): %v", err)
+	_, err := SetInFile(path, SetTarget{Section: field.Section, Key: field.Key}, `"alert.md"`, 0640)
+	if err == nil || !strings.Contains(err.Error(), "TOML spec") {
+		data, _ := os.ReadFile(path)
+		t.Fatalf("SetInFile = %v, want a TOML spec refusal — silent corruption risk:\n%s", err, data)
+	}
+	if data, _ := os.ReadFile(path); string(data) != orig {
+		t.Errorf("refused write changed the file:\n%s", data)
 	}
 
-	if _, err := Load(path, nil); err == nil {
-		data, _ := os.ReadFile(path)
-		t.Fatalf("Load unexpectedly succeeded on a file with both inline and expanded [system.webhooks] — silent corruption risk:\n%s", data)
+	next, _, err := PlanSetInFile(orig, SetTarget{Section: field.Section, Key: field.Key}, `"alert.md"`)
+	if err != nil {
+		t.Fatalf("PlanSetInFile: %v", err)
+	}
+	if _, err := LoadContent([]byte(next), path, nil); err == nil {
+		t.Fatalf("LoadContent accepted a file with both inline and expanded [system.webhooks]:\n%s", next)
 	}
 }
 
