@@ -51,11 +51,15 @@ agents[main].platforms             one agent's array of tables
 blocked_paths[etc]                 ONE element: the table whose name (else id) is "etc"
 rules[tool=Bash]                   ONE element: the table whose tool is "Bash"
 tts[groq-playai].fallback          ONE key inside one element (get, set and unset)
+platforms[app].pin_summary_model   ONE key in an element that has sub-tables ([platforms.app])
+platforms[app].app.fcm             ONE key inside that element's [platforms.app] sub-table
 rules[3]                           ONE element: index 3, counting from 0
 paths["/tmp/x"]                    ONE element: the string "/tmp/x" (quote non-bare values)
 ```
 
 To change one element of an array, name it with a selector instead of resending the whole array: `set` replaces just that element, `unset` removes it (and the comment lines directly above it), and the user's prompt shows only that element. `add` appends one.
+
+A key inside one element is edited in place, even when the element has sub-tables (#3438): the element's other keys and comments keep their text. If a single-key edit cannot be made without changing anything else, the error ends with the whole-element `foci config set '<array>[sel]' '<inline table>'` command to run instead. That command does not keep the element's comments or layout, so prefer the single-key path where it works.
 
 ## Values
 
