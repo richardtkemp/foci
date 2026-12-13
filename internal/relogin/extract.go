@@ -4,14 +4,23 @@ import "strings"
 
 // Screen anchors emitted by `claude /login` in its interactive TUI. The login
 // URL is shown between the sign-in and paste anchors; success is confirmed by
-// the success anchor. anchorSignIn leaves out the word before "below": Claude
-// Code printed "Use the url below" up to v2.1.280 and "Use the URL below" from
-// v2.1.335, and the exact-match anchor missed the new wording.
+// the success anchor.
+//
+// Ruling (Dick 2026-12-13): the screen matching stays compatible with every
+// Claude Code version seen; a new match is added beside the old ones and never
+// replaces them. So a changed wording is appended to its list, never edited in
+// place.
 const (
-	anchorSignIn  = "below to sign in"
 	anchorPaste   = "Paste code here if prompted"
 	anchorSuccess = "Login successful"
 )
+
+// anchorsSignIn holds each wording of the sign-in line seen, oldest first. Any
+// one of them starts the URL region.
+var anchorsSignIn = []string{
+	"Use the url below to sign in", // up to v2.1.280
+	"Use the URL below to sign in", // v2.1.335 (work Mac, 3 and 13 Dec 2026)
+}
 
 // extractLoginURL pulls the sign-in URL from a captured tmux pane. Claude Code
 // hard-wraps the URL at the pane edge with explicit newlines (so tmux -J can't
@@ -24,7 +33,13 @@ const (
 // (#1931) — a URL fragment never contains a space; prose always does.
 // Returns "" if the anchors or a URL aren't present yet (the caller polls).
 func extractLoginURL(pane string) string {
-	between, ok := sliceBetween(pane, anchorSignIn, anchorPaste)
+	var between string
+	ok := false
+	for _, a := range anchorsSignIn {
+		if between, ok = sliceBetween(pane, a, anchorPaste); ok {
+			break
+		}
+	}
 	if !ok {
 		return ""
 	}
