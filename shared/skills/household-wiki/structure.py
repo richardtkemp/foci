@@ -151,6 +151,8 @@ if __name__ == '__main__':
     if not args:
         sys.exit('usage: structure.py VAULT [--selftest] (or run lint.py, which finds the vault)')
     e, w, n = check(args[0])
+    if n == 0:  # a wrong directory reads as an empty vault: never a clean pass (#3356)
+        sys.exit(f'structure.py: no wiki pages (*.md outside _meta/) under {os.path.abspath(args[0])!r}: wrong directory?')
     for x in e:
         print('ERROR', x)
     for x in w:

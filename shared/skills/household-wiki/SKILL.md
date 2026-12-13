@@ -49,7 +49,7 @@ python3 -I <this skill's dir>/lint.py [vault] [--root NAME=DIR ...]   # vault de
 python3 -I <this skill's dir>/lint.py --selftest
 ```
 
-It exits 1 on any ERROR and 2 when the vault is not a directory.
+It exits 1 on any ERROR, and 2 when the vault is not a directory or holds no pages. A clean run ends with `OK: N pages scanned in <vault path>`: check N and the path to confirm it linted the right directory.
 
 Component 1, **footnote sources**. An `agent:` prefix resolves to the directory of that name beside the vault; `--root NAME=DIR` adds or overrides one.
 - ERROR: a footnote cites a file that does not exist.
