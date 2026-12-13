@@ -92,7 +92,7 @@ func TestL2_Permissions_AutoApproveCommonReadonlySkipsPrompt(t *testing.T) {
 	h.WriteCCStubScript(t, "alpha", permissionScript(reqID, "Read", map[string]any{"file_path": "/tmp/x"}, nil))
 	pushTrigger(t, h, token, "trigger readonly")
 
-	resp := findControlResponse(t, h, reqID, 10*time.Second)
+	resp := waitForControlResponse(t, h, reqID, 10*time.Second)
 	if resp == nil {
 		t.Fatalf("no control_response for %s within 10s\n--- recorder ---\n%s", reqID, recorderTail(t, h.RecorderPath()))
 	}
@@ -122,7 +122,7 @@ func TestL2_Permissions_AutoApproveUserRuleSkipsPrompt(t *testing.T) {
 	h.WriteCCStubScript(t, "alpha", permissionScript(reqID, "Bash", map[string]any{"command": "git fetch"}, nil))
 	pushTrigger(t, h, token, "trigger user rule")
 
-	resp := findControlResponse(t, h, reqID, 10*time.Second)
+	resp := waitForControlResponse(t, h, reqID, 10*time.Second)
 	if resp == nil {
 		t.Fatalf("no control_response for %s\n--- recorder ---\n%s", reqID, recorderTail(t, h.RecorderPath()))
 	}
@@ -165,7 +165,7 @@ func TestL2_Permissions_AutoApproveSafeWriteEnabledSkipsPrompt(t *testing.T) {
 	h.WriteCCStubScript(t, "alpha", permissionScript(reqID, "Bash", map[string]any{"command": "curl https://example.com"}, nil))
 	pushTrigger(t, h, token, "trigger curl enabled")
 
-	resp := findControlResponse(t, h, reqID, 10*time.Second)
+	resp := waitForControlResponse(t, h, reqID, 10*time.Second)
 	if resp == nil {
 		t.Fatalf("no control_response for %s\n--- recorder ---\n%s", reqID, recorderTail(t, h.RecorderPath()))
 	}
@@ -185,7 +185,7 @@ func TestL2_Permissions_FociShellToolsAutoApproved(t *testing.T) {
 	h.WriteCCStubScript(t, "alpha", permissionScript(reqID, "Bash", map[string]any{"command": "foci_todo list"}, nil))
 	pushTrigger(t, h, token, "trigger foci tool")
 
-	resp := findControlResponse(t, h, reqID, 10*time.Second)
+	resp := waitForControlResponse(t, h, reqID, 10*time.Second)
 	if resp == nil {
 		t.Fatalf("no control_response for %s\n--- recorder ---\n%s", reqID, recorderTail(t, h.RecorderPath()))
 	}
@@ -253,7 +253,7 @@ func TestL2_Permissions_ApprovalCallbackUnblocksTool(t *testing.T) {
 	}
 	h.TelegramStub().PushCallbackQuery(token, callbackForAllow(reqID), permTestUserID, permTestUserID, 0)
 
-	resp := findControlResponse(t, h, reqID, 10*time.Second)
+	resp := waitForControlResponse(t, h, reqID, 10*time.Second)
 	if resp == nil {
 		t.Fatalf("no control_response after allow callback\n--- recorder ---\n%s", recorderTail(t, h.RecorderPath()))
 	}
@@ -276,7 +276,7 @@ func TestL2_Permissions_DenialCallbackReturnsDeny(t *testing.T) {
 	}
 	h.TelegramStub().PushCallbackQuery(token, callbackForDeny(reqID), permTestUserID, permTestUserID, 0)
 
-	resp := findControlResponse(t, h, reqID, 10*time.Second)
+	resp := waitForControlResponse(t, h, reqID, 10*time.Second)
 	if resp == nil {
 		t.Fatalf("no control_response after deny callback")
 	}
@@ -305,7 +305,7 @@ func TestL2_Permissions_AllowAlwaysAddsSessionRule(t *testing.T) {
 	}
 	h.TelegramStub().PushCallbackQuery(token, callbackForAllowAlways(reqID, 0), permTestUserID, permTestUserID, 0)
 
-	resp := findControlResponse(t, h, reqID, 10*time.Second)
+	resp := waitForControlResponse(t, h, reqID, 10*time.Second)
 	if resp == nil {
 		t.Fatalf("no control_response after allow_always callback")
 	}
@@ -690,7 +690,7 @@ func TestL2_Permissions_PerAgentAutoApproveOverridesGlobal(t *testing.T) {
 	})
 
 	// alpha (rule) — expect auto-allow without prompt.
-	respA := findControlResponse(t, h, reqA, 10*time.Second)
+	respA := waitForControlResponse(t, h, reqA, 10*time.Second)
 	if respA == nil || respA["behavior"] != "allow" {
 		t.Errorf("alpha: expected auto-allow, got: %v", respA)
 	}
@@ -729,7 +729,7 @@ func TestL2_Permissions_ConcurrentPromptsKeyedByRequestID(t *testing.T) {
 
 	// Resolve A only.
 	h.TelegramStub().PushCallbackQuery(token, callbackForAllow(reqA), permTestUserID, permTestUserID, 0)
-	respA := findControlResponse(t, h, reqA, 5*time.Second)
+	respA := waitForControlResponse(t, h, reqA, 5*time.Second)
 	if respA == nil || respA["behavior"] != "allow" {
 		t.Errorf("A: expected allow, got: %v", respA)
 	}
@@ -740,7 +740,7 @@ func TestL2_Permissions_ConcurrentPromptsKeyedByRequestID(t *testing.T) {
 
 	// Resolve B.
 	h.TelegramStub().PushCallbackQuery(token, callbackForDeny(reqB), permTestUserID, permTestUserID, 0)
-	respB := findControlResponse(t, h, reqB, 5*time.Second)
+	respB := waitForControlResponse(t, h, reqB, 5*time.Second)
 	if respB == nil || respB["behavior"] != "deny" {
 		t.Errorf("B: expected deny, got: %v", respB)
 	}
@@ -768,7 +768,7 @@ func TestL2_Permissions_CallbackForUnknownRequestIDIsIgnored(t *testing.T) {
 	}
 	// Real callback still works.
 	h.TelegramStub().PushCallbackQuery(token, callbackForAllow(realReq), permTestUserID, permTestUserID, 0)
-	resp := findControlResponse(t, h, realReq, 5*time.Second)
+	resp := waitForControlResponse(t, h, realReq, 5*time.Second)
 	if resp == nil || resp["behavior"] != "allow" {
 		t.Errorf("real callback failed after ghost callback: %v", resp)
 	}

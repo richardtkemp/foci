@@ -106,9 +106,28 @@ func controlResponseEntries(entries []recorderEntry) []recorderEntry {
 	return out
 }
 
+// waitForControlResponse waits for foci's control_response to requestID: the
+// assertion that an answer is sent at all (auto-approved, or the user's click
+// relayed), not how fast. Like waitForPermissionPrompt, its budget is floored
+// to testharness.CorrectnessWaitFloor. Under -race on a loaded box foci's
+// stream reader can be busy for seconds before it reads the request (#3394:
+// an auto-approve went out ~10 s after the request), and a 10 s bet failed
+// there. A request that is never answered (prompted with nobody clicking)
+// still fails, after the floor.
+func waitForControlResponse(t *testing.T, h *testharness.Harness, requestID string, timeout time.Duration) map[string]any {
+	t.Helper()
+	if timeout < testharness.CorrectnessWaitFloor {
+		timeout = testharness.CorrectnessWaitFloor
+	}
+	return findControlResponse(t, h, requestID, timeout)
+}
+
 // findControlResponse polls the recorder until a control_response entry
 // matching the given requestID appears. Returns the parsed inner payload
-// (e.g. {"behavior":"allow",...}) on success, or nil on timeout.
+// (e.g. {"behavior":"allow",...}) on success, or nil on timeout. It takes the
+// timeout as given, so it is the helper for absence checks ("no answer within
+// this window"). To wait for an answer that must come, use
+// waitForControlResponse.
 func findControlResponse(t *testing.T, h *testharness.Harness, requestID string, timeout time.Duration) map[string]any {
 	t.Helper()
 	deadline := time.Now().Add(timeout)
