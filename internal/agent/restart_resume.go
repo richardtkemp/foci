@@ -119,8 +119,15 @@ func resumableTurn(ts *TurnState) bool {
 // MarkTurnsCut tells the agent that the shutdown's graceful wait is over:
 // every turn still running is being cut, so as each ends it keeps its
 // cut_turn record for the next process. Idempotent.
+//
+// It also freezes the records of running background commands (#3347): the
+// backends close next, and each CC process's exit clears its tracker, which
+// must not wipe the record the next process reports from.
 func (a *Agent) MarkTurnsCut() {
 	a.cutTurn.cut.Store(true)
+	if a.DelegatedManager != nil {
+		a.DelegatedManager.FreezeBgCommands()
+	}
 	if n := a.runningCutTurnSessions(); n > 0 {
 		a.logger().Infof("shutdown: %d session(s) have a turn still running — each resumes after the restart", n)
 	}

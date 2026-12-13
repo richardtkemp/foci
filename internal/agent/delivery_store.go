@@ -159,7 +159,9 @@ func (m *DelegatedManager) consumedBeforeRestart(sk string, p delegator.PendingI
 // backend never consumed, in write order, and forgets them all (#2589). A
 // spawn resumed after a restart takes them into its resume turn: a
 // redelivery turn on its branch would run outside the spawn, its reply
-// reaching no parent. Call it before RestoreUndelivered.
+// reaching no parent. Call it before RestoreUndelivered. The notice naming
+// the background commands the restart killed on sessionKey (#3347) comes
+// last, for the same reason.
 func (m *DelegatedManager) TakeUndelivered(sessionKey string) []string {
 	if m.SessionIndex == nil {
 		return nil
@@ -175,6 +177,9 @@ func (m *DelegatedManager) TakeUndelivered(sessionKey string) []string {
 		out = append(out, p.Text)
 	}
 	m.clearUndelivered(sessionKey)
+	if notice := m.takeKilledBgNotice(sessionKey); notice != "" {
+		out = append(out, notice)
+	}
 	return out
 }
 

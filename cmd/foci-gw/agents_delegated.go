@@ -538,6 +538,13 @@ func configureDelegated(ag *agent.Agent, p setupParams, shared *sharedAgentSetup
 		Redeliver: func(sessionKey string, r agent.Redelivery) {
 			deliverToSessionChat(ag, agent.WithRedelivery(p.ctx, r), agent.TriggerRedelivery, connMgr, agentID, sessionKey, r.Input.Text, nil, "")
 		},
+		// A restart killed the session's background commands (#3347): a
+		// system turn tells it which, so it can start them again unattended
+		// (Dick 2026-12-03: wake the session).
+		BgKilledNotify: func(sessionKey, text string) {
+			msg := prompts.FormatInjectedMessage("BACKGROUND COMMANDS KILLED", time.Now(), text)
+			deliverToSessionChat(ag, p.ctx, agent.TriggerBgKilled, connMgr, agentID, sessionKey, msg, nil, "")
+		},
 		InputConsumed: func(_ string, refs []delegator.InputRef) {
 			for _, ref := range refs {
 				app.MarkMessageConsumed(ref.ConversationID, ref.MessageID)

@@ -198,6 +198,7 @@ func TestTriggerToPlatform(t *testing.T) {
 		{"scheduled_wake", "wake"},
 		{"restart", "system"},
 		{"proactive_warning", "system"},
+		{TriggerBgKilled, "system"},
 		{"first_run", "cron"},
 		{"async_notify", "async"},
 		{"tmux_watch", "tmux"},

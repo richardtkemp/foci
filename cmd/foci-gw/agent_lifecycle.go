@@ -288,6 +288,16 @@ var agentRestorePhases = []func(*agentInstance){
 			dm.RestoreUndelivered()
 		}
 	},
+	// Tell each session which background commands the restart killed
+	// (#3347): one system turn per session. After SpawnRestore and
+	// DepthRestore (a spawn's branch takes its notice into its resume, via
+	// TakeUndelivered), RestoreCutTurns and RestoreUndelivered (the resume
+	// line and the input the backend already had run first).
+	func(inst *agentInstance) {
+		if dm := inst.ag.DelegatedManager; dm != nil {
+			dm.RestoreKilledBgCommands()
+		}
+	},
 	// Re-arm the foci_remind wakes the last process left pending; an overdue
 	// one fires at once (#3131). After StartAll: the wake's turn picks its
 	// sink (turnSinkForConn) from the chat bindings, and before them it got a

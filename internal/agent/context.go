@@ -565,7 +565,8 @@ func nudgesAllowed(ts *TurnState) bool {
 //   - background: a periodic self-maintenance tick (keepalive/reflection/consolidation)
 //   - memory: a memory-maintenance write (post-compaction, session-end)
 //   - jit-memory: memory notes foci found for a chat message (#3175)
-//   - system: a system-initiated notification (restart changelog, proactive warning)
+//   - system: a system-initiated notification (restart changelog, proactive warning,
+//     background commands a restart killed)
 //   - tmux: tmux watch inactivity detection
 //   - async: async tool result (shell, http_request, etc.)
 //   - depth: a depth-mode leaf's first turn, the feed's Ack, or a fan-in (#2588)
@@ -601,7 +602,7 @@ func triggerToPlatform(trigger string) string {
 		return "background"
 	case "compaction_memory", "session_end_memory", "compaction-memory", "session-end-memory":
 		return "memory"
-	case "restart", "proactive_warning":
+	case "restart", "proactive_warning", TriggerBgKilled:
 		return "system"
 	case TriggerJITMemory:
 		return "jit-memory"

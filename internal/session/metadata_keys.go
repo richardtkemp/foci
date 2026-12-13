@@ -75,6 +75,13 @@ const (
 	// written before each is queued and trimmed as each starts or is
 	// dropped (agent/queued_input_store.go), so a restart runs them.
 	MetaKeyQueuedInput = "queued_input"
+	// MetaKeyBgCommands holds the background shell commands (CC
+	// run_in_background Bash calls) running on a delegated session (#3347),
+	// as a JSON array of agent.bgCommandRecord: rewritten as the running list
+	// changes, frozen when a foci shutdown starts closing backends, and left
+	// in place when the process dies. A restart tells the session which of
+	// them it killed (agent/bg_commands_store.go).
+	MetaKeyBgCommands = "bg_commands"
 	// MetaKeyQuietCompactedAt holds the RFC3339Nano time of the session's
 	// last quiet-hours compaction ATTEMPT that passed the guards, written by
 	// the periodic runner (#2218) — the anchor for the once-per-window and
@@ -140,6 +147,7 @@ var SessionMetadataKeys = []SessionMetadataKey{
 	{Key: MetaKeyUsageHoldPaused},
 	{Key: MetaKeyCutTurn},
 	{Key: MetaKeyQueuedInput},
+	{Key: MetaKeyBgCommands},
 	{Key: MetaKeyQuietCompactedAt},
 	{Key: MetaKeyPrecoldCompactedAt},
 }

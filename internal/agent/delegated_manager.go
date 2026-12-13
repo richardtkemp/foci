@@ -252,6 +252,18 @@ type DelegatedManager struct {
 	// sets (delivery_store.go).
 	deliveryMu sync.Mutex
 
+	// BgKilledNotify starts a system turn on sessionKey with text: the notice
+	// naming the background commands a restart killed there (#3347,
+	// bg_commands_store.go). The gateway wires it to its deliver-to-chat
+	// path. Nil = the records are kept for the next start.
+	BgKilledNotify func(sessionKey, text string)
+
+	// bgMu serialises read-modify-write of the persisted background-command
+	// records; bgFrozen stops their mirroring once a shutdown closes the
+	// backends (bg_commands_store.go).
+	bgMu     sync.Mutex
+	bgFrozen atomic.Bool
+
 	// IdleTimeout is how long a backend can be idle before being closed.
 	// Zero uses DefaultIdleTimeout.
 	IdleTimeout time.Duration
@@ -1807,11 +1819,16 @@ func (m *DelegatedManager) setBackendCallbacks(mb *managedBackend) {
 				m.SubagentStatusFunc(sk(), detail)
 			})
 		}
-		if m.SubagentRunningFunc != nil {
-			rep.SetOnSubagentRunning(func(running []delegator.RunningSubagent) {
-				m.SubagentRunningFunc(sk(), running)
-			})
-		}
+		// The running list is also mirrored into the session's record of
+		// background commands, so a restart can tell the session which
+		// ones it killed (#3347, bg_commands_store.go).
+		rep.SetOnSubagentRunning(func(running []delegator.RunningSubagent) {
+			key := sk()
+			m.noteRunning(key, running)
+			if m.SubagentRunningFunc != nil {
+				m.SubagentRunningFunc(key, running)
+			}
+		})
 	}
 
 	mb.be.SetOnSessionReady(func(sessionID string) {
@@ -1948,6 +1965,7 @@ func (m *DelegatedManager) RemapSession(oldKey, newKey string) bool {
 		m.clearResumeID(oldKey)
 	}
 	m.moveUndelivered(oldKey, newKey)
+	m.moveBgCommands(oldKey, newKey)
 	m.Accounts.Moved(oldKey, newKey)
 	return true
 }
