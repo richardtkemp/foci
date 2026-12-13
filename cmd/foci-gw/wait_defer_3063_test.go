@@ -222,7 +222,7 @@ func TestSweep_FailedDeleteLoggedAndNotRedelivered(t *testing.T) {
 
 	sk := testAgentID + "/i" + runToken("defer3063")
 	mock.entered = make(chan string, 4)
-	enqueueReadySend(t, store, sk, "RUN ONCE DESPITE DELETE FAILURE")
+	id := enqueueReadySend(t, store, sk, "RUN ONCE DESPITE DELETE FAILURE")
 	sw := sweepFor(d, store)
 	sw.sweep()
 	select {
@@ -237,6 +237,13 @@ func TestSweep_FailedDeleteLoggedAndNotRedelivered(t *testing.T) {
 	}
 	if l := logs.Lines("session="+sk+")", "delete failed")[0]; l.Level != log.ERROR {
 		t.Errorf("failed delete logged at %v, want ERROR: %s", l.Level, l.String())
+	}
+	// The done hook logs the failed delete inside remove() and releases the
+	// in-flight claim only after remove() returns. A sweep in that window
+	// skips the record, so it would neither prove "not delivered again" nor
+	// retry the delete (#3434). Wait for the claim to go first.
+	if !eventually(func() bool { return !sw.inFlight(id) }) {
+		t.Fatal("record still marked in flight after its delivery finished")
 	}
 	sw.sweep()
 	if n := len(mock.snapshot()); n != 1 {
