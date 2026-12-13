@@ -64,7 +64,7 @@ A source with `kind = "wiki"` holds current facts (the household wiki: one page 
 - **No recency boost.** A wiki page's hits are never recency-boosted (`temporal_decay`): a nightly fold edits a handful of pages, so a page's mtime says nothing about its relevance.
 - **JIT memory narrows to the wiki.** For an agent with a wiki source, JIT memory offers the judge only wiki sections, the dated memory files (`YYYY-MM-DD*.md` at the top of a source) of the last `[jit_memory] recent_dated_days` days (default 2: today and yesterday, local time), and conversation history. Older dated files and every other memory file give JIT no candidates. `memory_search` is unchanged: it searches every source.
 
-A wiki note reaches the agent labelled `--- wiki: <path in the vault> § <heading> (updated <date>)`, without footnotes, and the injection then tells the agent to fix a wrong wiki fact at once (household-wiki skill). The judge is told that wiki notes are current facts and dated notes records of events, and to prefer a wiki note over a dated one on the same subject unless the dated note is newer than the page's `updated:`.
+A wiki note reaches the agent labelled `--- wiki: <path in the vault> § <heading> (updated <date>)`, without footnotes, and the injection then tells the agent to fix a wrong wiki fact at once (household-wiki skill, which ships with foci in `shared/skills/household-wiki/`, so it exists on every install; install facts go in its local `local.md`, #3345). The judge is told that wiki notes are current facts and dated notes records of events, and to prefer a wiki note over a dated one on the same subject unless the dated note is newer than the page's `updated:`.
 
 ```toml
 [[agents.memory.sources]]       # the agent's default source stays
