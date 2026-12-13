@@ -862,8 +862,14 @@ func (d *toolDeps) getSpawner() *tools.Spawner {
 				// #3151: after each stored read the app's roster carries
 				// the new figures (re-sent only when they changed). One
 				// record hook runs per account read, so one check per read.
-				readers[acct] = tools.SpawnUsageReader(acct.Key(), usageTarget(d.p.cfg, acfg, acct), q,
-					func() bool { return live.Load().Tools.SpawnReservePercent > 0 },
+				//
+				// #3351: a read that gets the login's rate limits from the
+				// server ends a pending login (ConfirmLoginOnUsageRead), so
+				// an account signed in outside foci can take new sessions
+				// again; the schedule also reads while the login is owed,
+				// with the reserve check off.
+				readers[acct] = tools.SpawnUsageReader(acct.Key(), usageTarget(d.p.cfg, acfg, acct), acct.ConfirmLoginOnUsageRead(q),
+					func() bool { return live.Load().Tools.SpawnReservePercent > 0 || acct.Login().Pending() },
 					func(info *delegator.UsageInfo, source string) {
 						hist.RecordRead(info, source)
 						app.AgentUsageChanged()

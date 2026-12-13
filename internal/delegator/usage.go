@@ -370,3 +370,18 @@ func (u *UsageInfo) ReportWindows() []UsageReportWindow {
 	}
 	return out
 }
+
+// LoginConfirmed reports whether u shows that the usage backend accepted the
+// login it was read with (#3351): a Claude Code read that carries at least
+// one rate-limit window. Claude Code's get_usage answers success whether or
+// not its folder is signed in; only the windows come from the server. On
+// 2026-12-13 a signed-out folder returned subscription_type and rate_limits
+// null, and a folder with an invalid token returned its local
+// subscription_type and rate_limits_available true but rate_limits null.
+// A codex read (an Allowance) never confirms: codex has no login gate.
+func (u *UsageInfo) LoginConfirmed() bool {
+	if u == nil || u.Allowance != nil {
+		return false
+	}
+	return u.FiveHour.Reported || u.SevenDay.Reported
+}

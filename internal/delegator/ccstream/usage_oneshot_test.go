@@ -283,3 +283,29 @@ func TestParseUsagePayload_UsageAvailability(t *testing.T) {
 		t.Error("a read with no rate limits: Available(98) = true, want false")
 	}
 }
+
+// TestParseUsagePayload_LoginConfirmed (#3351): get_usage answers success
+// whether or not the folder is signed in, so only the server's rate-limit
+// windows show the login works. The three payloads are what Claude Code
+// returned on 2026-12-13 for a signed-out folder, a folder with an invalid
+// token, and a signed-in one (behaviors trimmed).
+func TestParseUsagePayload_LoginConfirmed(t *testing.T) {
+	cases := []struct {
+		name string
+		raw  string
+		want bool
+	}{
+		{"signed out", `{"session":{"total_cost_usd":0},"subscription_type":null,"rate_limits_available":false,"rate_limits":null,"behaviors":null}`, false},
+		{"invalid token", `{"session":{"total_cost_usd":0},"subscription_type":"max","rate_limits_available":true,"rate_limits":null,"behaviors":{}}`, false},
+		{"signed in", `{"session":{"total_cost_usd":0},"subscription_type":"max","rate_limits_available":true,"rate_limits":{"five_hour":{"utilization":5,"resets_at":"2026-12-13T20:00:00.128777+00:00"},"seven_day":{"utilization":67,"resets_at":"2026-12-16T09:00:00+00:00"}}}`, true},
+	}
+	for _, c := range cases {
+		info, err := parseUsagePayload(json.RawMessage(c.raw))
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if got := info.LoginConfirmed(); got != c.want {
+			t.Errorf("%s: LoginConfirmed() = %v, want %v", c.name, got, c.want)
+		}
+	}
+}
