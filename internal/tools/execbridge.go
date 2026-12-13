@@ -2253,7 +2253,39 @@ func generateGenericShellFunc(t *Tool) string {
 		// The sibling branch: no value given, so stdin IS the body and reading
 		// it is the job. stdinReadSnippet owns that branch's rationale and its
 		// text; the ask wrapper emits the same snippet for its questions JSON.
-		b.WriteString(stdinReadSnippet(t.StdinParam, extraGuard, stdinFlag))
+		//
+		// Except when a file was given (#3336): then the file is the message and
+		// the StdinParam is an optional caption, so nothing needs stdin. A read
+		// there cost a 30 s stall on every `--file PATH` call from a context that
+		// leaves an inherited pipe open (CC's Bash tool), for a caption nobody
+		// sent. So any set filepath param skips the read (`--file -` sets one too,
+		// to its tempfile, which also covers that single-use case).
+		readGuard := extraGuard
+		var fileSet []string
+		for _, k := range filepathParams {
+			readGuard += fmt.Sprintf(" && [ -z \"$%s\" ]", k)
+			fileSet = append(fileSet, fmt.Sprintf("[ -n \"$%s\" ]", k))
+		}
+		if len(fileSet) > 0 {
+			// Piped content beside a file is then ignored, but not silently when
+			// it is visibly there. `read -t 0` is a non-blocking poll: false on a
+			// pipe nobody has written to (the #3336 shape: no wait at all), true
+			// on data, EOF (/dev/null) or a regular file, where the bounded peek
+			// returns at once. The poll can lose the race to an upstream that has
+			// not written yet (the generic guard above explains why it waits
+			// instead); the outcome is the same either way, the file is sent with
+			// no caption, and only this warning is lost.
+			fmt.Fprintf(&b,
+				"  if [ -z \"$%[1]s\" ] && [ ! -t 0 ]%[2]s && { %[3]s; } && read -t 0; then\n"+
+					"    if [ \"$(timeout \"${FOCI_STDIN_GUARD_WAIT:-5}\" head -c 1 | wc -c)\" -gt 0 ]; then\n"+
+					"      echo \"warning: stdin is not read when a file is given, so its piped content was ignored."+
+					" Pass a caption with --%[4]s, or attach stdin with --%[5]s -.\" >&2\n"+
+					"    fi\n"+
+					"  fi\n",
+				t.StdinParam, extraGuard, strings.Join(fileSet, " || "), stdinFlag,
+				strings.ReplaceAll(filepathParams[0], "_", "-"))
+		}
+		b.WriteString(stdinReadSnippet(t.StdinParam, readGuard, stdinFlag))
 	}
 
 	// Required-param usage check.

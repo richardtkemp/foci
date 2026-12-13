@@ -41,7 +41,7 @@ func NewSendToChatTool(getSender func(sessionKey string) platform.Sender, tts fu
 			"properties": {
 				"text": {
 					"type": "string",
-					"description": "Text message to send. Supports Markdown formatting. When piped on stdin and --text/--description/--caption is omitted, stdin populates this field."
+					"description": "Text message to send. Supports Markdown formatting. When piped on stdin and --text/--description/--caption is omitted, stdin populates this field, unless --file is given: then stdin is not read (the caption is optional) and piped content is ignored with a warning."
 				},
 				"file": {
 					"type": "string",

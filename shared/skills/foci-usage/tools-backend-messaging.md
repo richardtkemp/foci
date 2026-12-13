@@ -13,7 +13,7 @@ Per-tool reference for the Claude Code (shell) backend. How `foci_*` shell funct
 - Optional grader: `--grader <abs-path>` (must be under a skill dir, your workspace, `/tmp` or `tools.file_allowed_paths`) runs an executable over `{request_id, questions, answers}` (JSON on stdin) and delivers *its* output to you instead of the raw answers. `--grader-args <json-array>` appends argv after request_id; `--grader-timeout-seconds` (default 15); `--grader-on-error fallback|report`.
 
 ### `foci_send_to_chat` — send a rich message to your own chat
-- Positional `text` (or stdin, or `--text`/`--description`/`--caption`). Markdown supported.
+- Positional `text` (or stdin, or `--text`/`--description`/`--caption`). Markdown supported. With `--file PATH`, stdin is never read for the caption (#3336).
 - `--file <path>` attaches a file; `--filename <name>` sets display name; `--send-as document|voice|video|photo|audio|animation`.
 - It always sends to **your own** chat (no chat-targeting parameter — the destination derives from your session). To reach a different chat, use `foci_send_to_session`.
 - **Don't use it to duplicate a plain reply** on a bot-attached session — your reply text is already delivered. Use it for attachments or piping command output (`… | foci_send_to_chat`).
