@@ -1200,6 +1200,23 @@ func (s *Spawner) resolveAPISpawn(mode, modelGroup string) (provider.Client, str
 	return resolveSpawnGroup(deps.GroupResolver, modelGroup, call, deps.ClientProvider, deps.Client, deps.FallbackModel, deps.FallbackFormat)
 }
 
+// backgroundModel is the model a background spawn's app entry names when it
+// starts, until its backend reports one (spawnTextSink.noteModel). A delegated
+// character branch has no model of its own before its first turn ends, so
+// ModelFor reads its root's: the parent's model, not the one the caller asked
+// for and the backend was launched with (#3380). So on a delegated backend
+// the asked model wins, as in directModel; an API branch already holds its
+// resolved model (setAPICharacterModel), which ModelFor reads.
+func (s *Spawner) backgroundModel(running RunningSpawn) string {
+	if s.deps.Delegated != nil && running.SpawnModel != "" {
+		return running.SpawnModel
+	}
+	if s.deps.ModelFor == nil {
+		return ""
+	}
+	return s.deps.ModelFor(running.BranchKey)
+}
+
 // directModel is the model a direct spawn of mode runs on, for its app entry
 // (#2685): what runDirectAs will run it on. A delegated agent's batch runs on
 // the model asked for, else on its session's own model (SessionModel of the
@@ -1780,8 +1797,8 @@ func (s *Spawner) launchBackground(ctx context.Context, agent SpawnAgent, parent
 	}
 	running.SpawnerUnattended = deps.turnUnattended(parent)
 	running.Depth = s.callerSpawnDepth(ctx) + 1
-	if h := s.hostOf(running); h != nil && h.deps.ModelFor != nil {
-		running.Model = h.deps.ModelFor(running.BranchKey)
+	if h := s.hostOf(running); h != nil {
+		running.Model = h.backgroundModel(running)
 	}
 	deps.Tracker.addWithPrompt(parent, running, cancel, prompt)
 	// The start line naming both its id and its name: a spawn name a user

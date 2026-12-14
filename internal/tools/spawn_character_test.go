@@ -418,3 +418,35 @@ func TestSpawnToolTextIsApproved(t *testing.T) {
 		}
 	}
 }
+
+// TestBackgroundCharacterSpawnEntryNamesAskedModel is #3380's repro: on a
+// delegated backend a character branch has no model of its own until its
+// first turn ends, so ModelFor reads the parent's model through the root.
+// The spawn's app entry named the parent's model (claude/claude-opus-5-5 for
+// a --model haiku spawn, seen live) for the whole first turn. It names the
+// model the caller asked for; with none asked, the session's model as before.
+func TestBackgroundCharacterSpawnEntryNamesAskedModel(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct{ name, model, want string }{
+		{"asked", "sonnet", "sonnet"},
+		{"default", "", "parent-model"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			agent := newCtxSpawnAgent()
+			h, _ := newCharacterHarness(agent)
+			h.spawner.deps.Delegated = &DelegatedSpawn{}
+			h.spawner.deps.ModelFor = func(string) string { return "parent-model" }
+			params, _ := json.Marshal(map[string]any{"name": "model3380", "prompt": "fix it", "context": "character", "background": true, "model": tc.model})
+			if _, err := h.spawner.SpawnTool().Execute(h.ctx, params); err != nil {
+				t.Fatalf("spawn: %v", err)
+			}
+			h.result(t)
+			h.obs.mu.Lock()
+			defer h.obs.mu.Unlock()
+			if len(h.obs.started) != 1 || h.obs.started[0].Model != tc.want {
+				t.Fatalf("started = %+v, want one entry with model %q", h.obs.started, tc.want)
+			}
+		})
+	}
+}
