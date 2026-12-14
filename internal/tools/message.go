@@ -80,7 +80,12 @@ func (m messageTarget) text(text string) error {
 	return m.bot.SendText(text)
 }
 
-func (m messageTarget) voiceData(audioData []byte) error {
+// voiceData sends synthesized audio as a voice note. rate is the speech rate
+// the voice applied (#3366), for a connection that can use it.
+func (m messageTarget) voiceData(audioData []byte, rate float64) error {
+	if rs, ok := m.bot.(platform.RatedVoiceSender); ok {
+		return rs.SendVoiceDataRated(m.chatID, audioData, rate)
+	}
 	if m.chatID != 0 {
 		return m.bot.SendVoiceDataToChat(m.chatID, audioData)
 	}
@@ -248,11 +253,11 @@ func sendToChatExecute(ctx context.Context, params json.RawMessage, getSender fu
 		if tts == nil {
 			return ToolResult{}, fmt.Errorf("tts not configured")
 		}
-		audioData, err := tts.Synthesize(ctx, p.Text)
+		audioData, rate, err := voice.SynthesizeRated(ctx, tts, p.Text)
 		if err != nil {
 			return ToolResult{}, fmt.Errorf("tts: %w", err)
 		}
-		if err := target.voiceData(audioData); err != nil {
+		if err := target.voiceData(audioData, rate); err != nil {
 			return ToolResult{}, fmt.Errorf("send voice note: %w", err)
 		}
 		logToolSend(sessionKey, target.chatID, "[voice note]")

@@ -43,6 +43,7 @@ type turnInfoMeter struct {
 type messageVoiceRecord struct {
 	provider string
 	ms       int64
+	rate     float64 // the speech rate the voice applied (#3366), sent with the clip
 }
 
 // observe notes ev, seen at now.

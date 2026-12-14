@@ -499,6 +499,16 @@ type RenderedPhotoSender interface {
 	SendRenderedPhoto(chatID int64, path string) error
 }
 
+// RatedVoiceSender is optionally implemented by connections whose client can
+// adjust a voice note's playback speed (#3366: the app shows the EFFECTIVE
+// speed, so it must know the speech rate the server already applied). It
+// sends synthesized voice-note audio like SendVoiceData / SendVoiceDataToChat,
+// with rate, the speech rate the voice applied to it. chatID 0 means the
+// connection's own session.
+type RatedVoiceSender interface {
+	SendVoiceDataRated(chatID int64, audioData []byte, rate float64) error
+}
+
 // DetailAttacher is optionally implemented by connections that can attach a
 // large supplementary payload (e.g. a compaction summary) to an
 // already-sent message, addressable by its platform message ID. Only the

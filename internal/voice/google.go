@@ -126,12 +126,13 @@ func (g *GoogleTTS) Synthesize(ctx context.Context, text string) ([]byte, error)
 		voice = googleTTSDefaultVoice
 	}
 
+	speakingRate := googleSpeakingRate(g.Speed)
 	payload, err := json.Marshal(&googleTTSRequest{
 		Input: googleTTSInput{Text: text},
 		Voice: googleTTSVoice{LanguageCode: googleLanguageCode(voice), Name: voice},
 		AudioConfig: googleTTSAudioConfig{
 			AudioEncoding: encoding,
-			SpeakingRate:  googleSpeakingRate(g.Speed),
+			SpeakingRate:  speakingRate,
 		},
 	})
 	if err != nil {
@@ -177,5 +178,6 @@ func (g *GoogleTTS) Synthesize(ctx context.Context, text string) ([]byte, error)
 	if err != nil {
 		return nil, fmt.Errorf("decode google tts audioContent: %w", err)
 	}
+	ReportAppliedRate(ctx, speakingRate)
 	return audio, nil
 }

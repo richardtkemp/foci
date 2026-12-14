@@ -294,6 +294,7 @@ func (e *EdgeTTS) Synthesize(ctx context.Context, text string) ([]byte, error) {
 		return nil, fmt.Errorf("read tts output: %w", err)
 	}
 
+	ReportAppliedRate(ctx, edgeTTSAppliedRate(e.Rate))
 	return data, nil
 }
 
@@ -396,9 +397,12 @@ func (o *OpenAITTS) Synthesize(ctx context.Context, text string) ([]byte, error)
 			// Unexpected body (not PCM16 WAV): play it at its own rate rather
 			// than lose the reply.
 			voiceLog.Warnf("tts openai model=%s: rate %.2f not applied: %v", o.Model, o.Speed, err)
+			ReportAppliedRate(ctx, 1)
 			return audioData, nil
 		}
+		ReportAppliedRate(ctx, o.Speed)
 		return stretched, nil
 	}
+	ReportAppliedRate(ctx, apiSpeed)
 	return audioData, nil
 }

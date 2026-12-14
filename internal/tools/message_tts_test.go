@@ -155,3 +155,52 @@ func TestSendMessageToUserVoiceFilePathStillWorks(t *testing.T) {
 		t.Errorf("voiceDataCalls should be empty for file-based voice")
 	}
 }
+
+// ratedTTS reports an applied speech rate like a real voice (#3366).
+type ratedTTS struct{ rate float64 }
+
+func (r *ratedTTS) Synthesize(ctx context.Context, _ string) ([]byte, error) {
+	voice.ReportAppliedRate(ctx, r.rate)
+	return []byte("rated-audio"), nil
+}
+
+// ratedVoiceSender implements platform.RatedVoiceSender.
+type ratedVoiceSender struct {
+	mockSender
+	chatIDs []int64
+	rates   []float64
+}
+
+func (s *ratedVoiceSender) SendVoiceDataRated(chatID int64, _ []byte, rate float64) error {
+	s.chatIDs = append(s.chatIDs, chatID)
+	s.rates = append(s.rates, rate)
+	return nil
+}
+
+// A connection that can use the applied rate gets it with the voice note
+// (#3366), for the own chat (0) and a routed chat alike; nothing goes through
+// the unrated sends.
+func TestSendMessageToUserVoiceTTSRated(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		key    string
+		chatID int64
+	}{{"", 0}, {"fotini/c12345", 12345}} {
+		s := &ratedVoiceSender{}
+		tool := NewSendToChatTool(func(string) platform.Sender { return s }, func() voice.TTS { return &ratedTTS{rate: 1.5} }, nil, nil)
+		ctx := context.Background()
+		if tc.key != "" {
+			ctx = WithSessionKey(ctx, tc.key)
+		}
+		params, _ := json.Marshal(map[string]interface{}{"text": "hello", "send_as": "voice"})
+		if _, err := tool.Execute(ctx, params); err != nil {
+			t.Fatalf("%q: %v", tc.key, err)
+		}
+		if len(s.rates) != 1 || s.rates[0] != 1.5 || s.chatIDs[0] != tc.chatID {
+			t.Errorf("%q: rated sends chat=%v rate=%v, want chat %d rate 1.5", tc.key, s.chatIDs, s.rates, tc.chatID)
+		}
+		if len(s.voiceDataCalls)+len(s.chatVoiceDataCalls) != 0 {
+			t.Errorf("%q: unrated voice sends were used too", tc.key)
+		}
+	}
+}

@@ -72,10 +72,11 @@ type appSink struct {
 	// attachVoice uploads synthesized reply audio and emits it as a
 	// VoiceMode-tagged fap.Media frame on this turn's binding, naming the
 	// text message it reads aloud (textMessageID, #2985; "" = none was
-	// delivered). Set by appConn.NewTurnSink (which alone holds the hub's
+	// delivered). rate is the speech rate the voice applied to the clip
+	// (#3366; 0 = not known). Set by appConn.NewTurnSink (which alone holds the hub's
 	// blob store); nil-safe (checked before use) so a sink built directly in
 	// a test without it still behaves like "no TTS".
-	attachVoice func(audio []byte, textMessageID string) error
+	attachVoice func(audio []byte, rate float64, textMessageID string) error
 
 	// voiceBlockDelivered is set once an intermediate TextBlock has been
 	// delivered as a bubble this turn, spoken or not (#1444; "or not" since
@@ -375,9 +376,9 @@ func (s *appSink) synthesize(ctx context.Context, text string) ([]byte, error) {
 	}
 	var served string
 	start := time.Now()
-	audio, err := s.tts.Synthesize(voice.WithServedRecorder(ctx, func(id string) { served = id }), voice.NormalizeForSpeech(text))
+	audio, rate, err := voice.SynthesizeRated(voice.WithServedRecorder(ctx, func(id string) { served = id }), s.tts, voice.NormalizeForSpeech(text))
 	if err == nil {
-		s.info.pendingVoice = &messageVoiceRecord{provider: served, ms: time.Since(start).Milliseconds()}
+		s.info.pendingVoice = &messageVoiceRecord{provider: served, ms: time.Since(start).Milliseconds(), rate: rate}
 	}
 	return audio, err
 }
@@ -392,7 +393,11 @@ func (s *appSink) attachVoiceClip(audio []byte) {
 	if len(audio) == 0 || s.attachVoice == nil {
 		return
 	}
-	if err := s.attachVoice(audio, s.backend.lastMsgID); err != nil {
+	var rate float64
+	if pending != nil {
+		rate = pending.rate
+	}
+	if err := s.attachVoice(audio, rate, s.backend.lastMsgID); err != nil {
 		appLog.Warnf("voice-mode: attach synthesized audio (conv=%s): %v", s.b.convID, err)
 		return
 	}

@@ -1069,6 +1069,14 @@ type Media struct {
 	// delivered text message to belong to (and on every other Media frame);
 	// a client then draws it as its own row, as before.
 	TextMessageID string `json:"textMessageId,omitempty"`
+	// TTSRate is, on audio the server synthesized, the speech rate it applied
+	// to the clip ([voice] tts_rate times the voice's own rate, as the voice
+	// actually applied it) (#3366). The app's playback-speed control shows the
+	// EFFECTIVE speed: it plays the clip at the chosen speed divided by this
+	// rate, so a 1.5 clip at no client speed-up reads "1.5x". Omitted (0) when
+	// the server applied no rate (rate 1) and on audio it did not synthesize
+	// (a file, a user's recording); the client then takes the clip as 1.0.
+	TTSRate float64 `json:"ttsRate,omitempty"`
 }
 
 func (Media) Type() string { return TypeMedia }

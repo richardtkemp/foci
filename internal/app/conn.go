@@ -275,12 +275,12 @@ func (c *appConn) speakInVoiceMode(b *convBinding, textMessageID, text string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), sendSpeakTimeout)
 	defer cancel()
-	audio, err := c.tts.Synthesize(ctx, voice.NormalizeForSpeech(c.hub.voiceSpeechText(ctx, text, b.key(), b.agent())))
+	audio, rate, err := voice.SynthesizeRated(ctx, c.tts, voice.NormalizeForSpeech(c.hub.voiceSpeechText(ctx, text, b.key(), b.agent())))
 	if err != nil {
 		appLog.Warnf("voice-mode: TTS of a sent message (conv=%s): %v", b.convID, err)
 		return
 	}
-	if err := c.sendVoiceModeAttachment(b, audio, textMessageID); err != nil {
+	if err := c.sendVoiceModeAttachment(b, audio, rate, textMessageID); err != nil {
 		appLog.Warnf("voice-mode: attach synthesized audio (conv=%s): %v", b.convID, err)
 	}
 }
@@ -554,7 +554,7 @@ func (c *appConn) SendAnimation(path, caption string) error {
 	return c.sendMediaFile(c.SessionKey(), path, caption, fap.MediaAnimation)
 }
 func (c *appConn) SendVoiceData(audioData []byte) error {
-	return c.sendMediaBytes(c.SessionKey(), audioData, fap.MediaVoice, "voice.mp3", "audio/mpeg")
+	return c.sendMediaBytes(c.SessionKey(), audioData, fap.MediaVoice, "voice.mp3", "audio/mpeg", 0)
 }
 
 // SendRenderedPhoto implements platform.RenderedPhotoSender: the photo is sent
@@ -591,7 +591,19 @@ func (c *appConn) SendAnimationToChat(chatID int64, path, caption string) error 
 	return c.sendMediaFile(c.SessionKeyForChat(chatID), path, caption, fap.MediaAnimation)
 }
 func (c *appConn) SendVoiceDataToChat(chatID int64, audioData []byte) error {
-	return c.sendMediaBytes(c.SessionKeyForChat(chatID), audioData, fap.MediaVoice, "voice.mp3", "audio/mpeg")
+	return c.sendMediaBytes(c.SessionKeyForChat(chatID), audioData, fap.MediaVoice, "voice.mp3", "audio/mpeg", 0)
+}
+
+// SendVoiceDataRated implements platform.RatedVoiceSender: a synthesized voice
+// note (send_to_chat send_as="voice", #3366) goes out like SendVoiceData /
+// SendVoiceDataToChat, carrying the speech rate the voice applied, so the
+// app's speed control can show its effective speed. chatID 0 = own session.
+func (c *appConn) SendVoiceDataRated(chatID int64, audioData []byte, rate float64) error {
+	key := c.SessionKey()
+	if chatID != 0 {
+		key = c.SessionKeyForChat(chatID)
+	}
+	return c.sendMediaBytes(key, audioData, fap.MediaVoice, "voice.mp3", "audio/mpeg", rate)
 }
 
 // SendDocumentOwnChat implements platform.OwnChatDocumentSender: the document
@@ -639,11 +651,13 @@ func (c *appConn) emitMediaFile(b *convBinding, path, caption, kind string, anno
 	if err != nil {
 		return err
 	}
-	c.emitMedia(b, meta, caption, announce)
+	c.emitMedia(b, meta, caption, announce, 0)
 	return nil
 }
 
-func (c *appConn) sendMediaBytes(sessionKey string, data []byte, kind, name, mimeType string) error {
+// sendMediaBytes stores data and sends it as a file. ttsRate is the speech
+// rate applied to synthesized audio (#3366), 0 for anything else.
+func (c *appConn) sendMediaBytes(sessionKey string, data []byte, kind, name, mimeType string, ttsRate float64) error {
 	b, note, err := c.mediaBinding(sessionKey)
 	if err != nil {
 		return err
@@ -652,11 +666,11 @@ func (c *appConn) sendMediaBytes(sessionKey string, data []byte, kind, name, mim
 	if err != nil {
 		return err
 	}
-	c.emitMedia(b, meta, note, true)
+	c.emitMedia(b, meta, note, true, ttsRate)
 	return nil
 }
 
-func (c *appConn) emitMedia(b *convBinding, meta *blobMeta, caption string, announce bool) {
+func (c *appConn) emitMedia(b *convBinding, meta *blobMeta, caption string, announce bool, ttsRate float64) {
 	b.send(fap.Media{
 		ConversationID: b.convID,
 		MessageID:      fap.NewULID(),
@@ -665,6 +679,7 @@ func (c *appConn) emitMedia(b *convBinding, meta *blobMeta, caption string, anno
 		Name:           meta.name,
 		Caption:        caption,
 		Size:           meta.size,
+		TTSRate:        wireTTSRate(ttsRate),
 	})
 	// In persistent voice mode a file is announced aloud (#3048, Dick
 	// 2026-11-11: "File sends should say something like 'received file
@@ -699,8 +714,9 @@ func fileAnnouncement(meta *blobMeta, caption string) string {
 // same binding the reply text was just delivered to, so no sessionKey lookup
 // (unlike sendMediaBytes, which is the tool-invoked send_to_chat voice-note
 // path and resolves its own binding). textMessageID names the text message
-// the clip reads aloud (#2985); "" sends an unlinked clip.
-func (c *appConn) sendVoiceModeAttachment(b *convBinding, audio []byte, textMessageID string) error {
+// the clip reads aloud (#2985); "" sends an unlinked clip. rate is the speech
+// rate the voice applied (#3366), sent as Media.TTSRate.
+func (c *appConn) sendVoiceModeAttachment(b *convBinding, audio []byte, rate float64, textMessageID string) error {
 	meta, err := c.hub.blobs.putBytes(audio, fap.MediaVoice, "voice-mode.mp3", "audio/mpeg")
 	if err != nil {
 		return err
@@ -714,8 +730,18 @@ func (c *appConn) sendVoiceModeAttachment(b *convBinding, audio []byte, textMess
 		Size:           meta.size,
 		VoiceMode:      true,
 		TextMessageID:  textMessageID,
+		TTSRate:        wireTTSRate(rate),
 	})
 	return nil
+}
+
+// wireTTSRate is a clip's applied speech rate as Media.TTSRate carries it
+// (#3366): 0, so omitted, for rate 1 or an unknown rate, else the rate.
+func wireTTSRate(rate float64) float64 {
+	if rate <= 0 || rate == 1 {
+		return 0
+	}
+	return rate
 }
 
 // --- platform.ButtonSender (slice 2: interactive prompts) ---
@@ -1005,8 +1031,8 @@ func (c *appConn) NewTurnSink(env agent.Envelope) (turnevent.Sink, func()) {
 	// a live resolver that resolves to none: voice.Configured), appSink
 	// degrades to text-only — no error.
 	sink.tts = c.tts
-	sink.attachVoice = func(audio []byte, textMessageID string) error {
-		return c.sendVoiceModeAttachment(b, audio, textMessageID)
+	sink.attachVoice = func(audio []byte, rate float64, textMessageID string) error {
+		return c.sendVoiceModeAttachment(b, audio, rate, textMessageID)
 	}
 	// Persistent voice mode (#3047): read live at each bubble, so turning it
 	// on or off mid-turn applies from the next bubble.

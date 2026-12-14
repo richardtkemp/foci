@@ -77,7 +77,7 @@ func TestAppSink_VoiceClipWithoutDeliveredTextIsUnlinked(t *testing.T) {
 	b := &convBinding{convID: "c1", clients: map[*wsClient]struct{}{fakeClient(): {}}}
 	s := newAppSink(b)
 	var links []string
-	s.attachVoice = func(_ []byte, link string) error { links = append(links, link); return nil }
+	s.attachVoice = func(_ []byte, _ float64, link string) error { links = append(links, link); return nil }
 	s.backend.lastMsgID = "stale-from-an-earlier-bubble"
 	s.attachVoiceClip([]byte("clip"))
 	s.backend.lastMsgID = ""

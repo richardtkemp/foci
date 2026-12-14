@@ -38,14 +38,18 @@ type mockVoiceTTS struct {
 	data []byte
 	err  error
 	got  []string // texts passed to Synthesize, in call order
+	rate float64  // reported as the applied speech rate on success (#3366); 0 = none
 }
 
 var _ voice.TTS = (*mockVoiceTTS)(nil)
 
-func (m *mockVoiceTTS) Synthesize(_ context.Context, text string) ([]byte, error) {
+func (m *mockVoiceTTS) Synthesize(ctx context.Context, text string) ([]byte, error) {
 	m.got = append(m.got, text)
 	if m.err != nil {
 		return nil, m.err
+	}
+	if m.rate != 0 {
+		voice.ReportAppliedRate(ctx, m.rate)
 	}
 	return m.data, nil
 }
@@ -720,7 +724,7 @@ func TestAppSink_VoiceTriggerBundlesTTSAttachment(t *testing.T) {
 	tts := &mockVoiceTTS{data: []byte("fake-mp3-bytes")}
 	s.tts = tts
 	var attached [][]byte
-	s.attachVoice = func(audio []byte, _ string) error {
+	s.attachVoice = func(audio []byte, _ float64, _ string) error {
 		attached = append(attached, audio)
 		return nil
 	}
@@ -749,7 +753,7 @@ func TestAppSink_TypedTriggerNoVoiceAttachment(t *testing.T) {
 	tts := &mockVoiceTTS{data: []byte("fake-mp3-bytes")}
 	s.tts = tts
 	attachCalled := false
-	s.attachVoice = func(audio []byte, _ string) error {
+	s.attachVoice = func(audio []byte, _ float64, _ string) error {
 		attachCalled = true
 		return nil
 	}
@@ -772,7 +776,7 @@ func TestAppSink_VoiceTriggerNoTTSConfiguredIsGraceful(t *testing.T) {
 	s := newAppSink(b)
 	// s.tts left nil — no TTS provider configured.
 	attachCalled := false
-	s.attachVoice = func(audio []byte, _ string) error {
+	s.attachVoice = func(audio []byte, _ float64, _ string) error {
 		attachCalled = true
 		return nil
 	}
@@ -798,7 +802,7 @@ func TestAppSink_VoiceTriggerSilentReplyNotSynthesized(t *testing.T) {
 	tts := &mockVoiceTTS{data: []byte("fake-mp3-bytes")}
 	s.tts = tts
 	attachCalled := false
-	s.attachVoice = func(audio []byte, _ string) error {
+	s.attachVoice = func(audio []byte, _ float64, _ string) error {
 		attachCalled = true
 		return nil
 	}
@@ -822,7 +826,7 @@ func TestAppSink_VoiceTriggerSynthesisErrorIsGraceful(t *testing.T) {
 	s := newAppSink(b)
 	s.tts = &mockVoiceTTS{err: errors.New("synth boom")}
 	attachCalled := false
-	s.attachVoice = func(audio []byte, _ string) error {
+	s.attachVoice = func(audio []byte, _ float64, _ string) error {
 		attachCalled = true
 		return nil
 	}
@@ -855,7 +859,7 @@ func TestAppSink_VoiceTriggerMultiBlockTurnSynthesizesPerBlock(t *testing.T) {
 	tts := &mockVoiceTTS{data: []byte("clip")}
 	s.tts = tts
 	var attached [][]byte
-	s.attachVoice = func(audio []byte, _ string) error {
+	s.attachVoice = func(audio []byte, _ float64, _ string) error {
 		attached = append(attached, audio)
 		return nil
 	}

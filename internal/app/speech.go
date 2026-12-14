@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"foci/internal/fap"
@@ -44,8 +45,13 @@ func (h *Hub) speechSources() []fap.SpeechSource {
 	return out
 }
 
+// SpeechRateHeader names the response header that carries the speech rate the
+// voice applied to the clip (#3366), as Media.TTSRate does for a pushed clip.
+// Absent when the voice applied none (rate 1).
+const SpeechRateHeader = "X-Foci-Tts-Rate"
+
 // ServeSpeech handles POST /app/speech with a JSON speechRequest. The response is
-// the audio, with its sniffed content type. Errors, with a short body and never a
+// the audio, with its sniffed content type, and SpeechRateHeader. Errors, with a short body and never a
 // provider's own message: 400 bad request or no speakable text, 404 the source is
 // no longer available, 413 request too large or text over the voice's max_chars
 // (no provider call), 429 the voice is rate limited, 502 the voice failed. Cancelling the request cancels the synthesis.
@@ -85,7 +91,7 @@ func (h *Hub) ServeSpeech(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "voice not available", http.StatusNotFound)
 		return
 	}
-	audio, err := tts.Synthesize(r.Context(), text)
+	audio, rate, err := voice.SynthesizeRated(r.Context(), tts, text)
 	if err == nil && len(audio) == 0 {
 		err = errors.New("empty audio")
 	}
@@ -111,5 +117,8 @@ func (h *Hub) ServeSpeech(w http.ResponseWriter, r *http.Request) {
 	appLog.Debugf("speech: device=%s source=%s text=%d chars audio=%d bytes", dev.DeviceID, req.Source, len(text), len(audio))
 	w.Header().Set("Content-Type", http.DetectContentType(audio))
 	w.Header().Set("Cache-Control", "no-store")
+	if wr := wireTTSRate(rate); wr != 0 {
+		w.Header().Set(SpeechRateHeader, strconv.FormatFloat(wr, 'f', -1, 64))
+	}
 	_, _ = w.Write(audio)
 }
