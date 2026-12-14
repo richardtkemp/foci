@@ -1,6 +1,7 @@
 package usagehold
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -193,4 +194,126 @@ func TestClear_CallsResetSubscribers(t *testing.T) {
 	unsub := r.SubscribeReset("ccstream", func() { t.Error("ended subscription called") })
 	unsub()
 	r.Clear("ccstream", now)
+}
+
+// TestLiftBand_NoFlap is #3382 (work Mac, 6 Dec 09:28): at a 95% threshold,
+// codex readings of 95% and 94% arrived interleaved (an interrupted turn
+// pushes its older snapshot) and each one flipped the hold. A reading just
+// under the threshold must leave a held window held; only a reading under the
+// lift line (threshold less LiftBandPercent) lifts it.
+func TestLiftBand_NoFlap(t *testing.T) {
+	now := time.Now()
+	reset := now.Add(72 * time.Hour)
+	r := New()
+	r.SetThresholdPercent(95)
+	var changes []Change
+	r.Subscribe("codex", func(c Change) { changes = append(changes, c) })
+
+	for i, u := range []float64{0.95, 0.94, 0.95, 0.94, 0.91, 0.90, 0.95, 0.94} {
+		if st := r.Observe("codex", util("codex primary", u, reset), now); st.Phase != Hold {
+			t.Fatalf("reading %d (%.2f): phase %v, want hold", i, u, st.Phase)
+		}
+	}
+	if len(changes) != 1 || changes[0].To.Phase != Hold {
+		t.Fatalf("changes = %+v, want one open -> hold", changes)
+	}
+	if st := r.Observe("codex", util("codex primary", 0.89, reset), now); st.Phase != Open {
+		t.Fatalf("0.89 under the 90%% lift line: phase %v, want open", st.Phase)
+	}
+	if len(changes) != 2 || changes[1].To.Phase != Open {
+		t.Fatalf("changes = %+v, want hold then open", changes)
+	}
+	// Open stays open on a reading just under the threshold.
+	if st := r.Observe("codex", util("codex primary", 0.94, reset), now); st.Phase != Open {
+		t.Errorf("open account, 0.94 at 95%%: phase %v, want open", st.Phase)
+	}
+}
+
+// TestLiftBand_ResetAndClearStillLift: the band does not keep a window past
+// its reset time or past a Clear (#3382 ruling).
+func TestLiftBand_ResetAndClearStillLift(t *testing.T) {
+	now := time.Now()
+	r := New()
+	r.SetThresholdPercent(95)
+	r.Observe("codex", util("codex primary", 0.95, now.Add(time.Hour)), now)
+	r.Observe("codex", util("codex primary", 0.94, now.Add(time.Hour)), now)
+	if st := r.State("codex", now.Add(time.Hour)); st.Phase != Open {
+		t.Errorf("at the reset time: phase %v, want open", st.Phase)
+	}
+	r.Observe("codex", util("codex primary", 0.95, now.Add(3*time.Hour)), now.Add(2*time.Hour))
+	r.Observe("codex", util("codex primary", 0.94, now.Add(3*time.Hour)), now.Add(2*time.Hour))
+	if _, st := r.Clear("codex", now.Add(2*time.Hour)); st.Phase != Open {
+		t.Errorf("after Clear: phase %v, want open", st.Phase)
+	}
+}
+
+// TestLiftBand_ReachedWindow: a reached window is not lifted by a reading
+// just under the threshold either, but is by a clearly lower one.
+func TestLiftBand_ReachedWindow(t *testing.T) {
+	now := time.Now()
+	reset := now.Add(time.Hour)
+	r := New()
+	r.SetThresholdPercent(95)
+	r.Observe("codex", Event{Window: "codex primary", Reached: true, ResetAt: reset}, now)
+	if st := r.Observe("codex", util("codex primary", 0.93, reset), now); st.Phase != Stop {
+		t.Errorf("reached, then 0.93: phase %v, want stop", st.Phase)
+	}
+	if st := r.Observe("codex", util("codex primary", 0.10, reset), now); st.Phase != Open {
+		t.Errorf("reached, then 0.10: phase %v, want open", st.Phase)
+	}
+}
+
+// TestLiftBand_LowThreshold: at a threshold at or under the band the lift
+// line is 0, so no reading lifts a held window; its reset time still does.
+func TestLiftBand_LowThreshold(t *testing.T) {
+	now := time.Now()
+	r := New()
+	r.SetThresholdPercent(3)
+	r.Observe("codex", util("codex primary", 0.03, now.Add(time.Hour)), now)
+	if st := r.Observe("codex", util("codex primary", 0, now.Add(time.Hour)), now); st.Phase != Hold {
+		t.Errorf("threshold 3%%, reading 0: phase %v, want hold", st.Phase)
+	}
+	if st := r.State("codex", now.Add(time.Hour)); st.Phase != Open {
+		t.Errorf("at the reset time: phase %v, want open", st.Phase)
+	}
+}
+
+// TestChangeCause: each change names the reading, reset or Clear that drove
+// it, with the threshold and lift line (#3382: foci logs it).
+func TestChangeCause(t *testing.T) {
+	now := time.Now()
+	reset := time.Date(2026, 12, 10, 7, 50, 0, 0, time.UTC)
+	r := New()
+	r.SetThresholdPercent(95)
+	var causes []string
+	r.Subscribe("codex", func(c Change) { causes = append(causes, c.Cause) })
+	at := reset.Add(-time.Hour)
+	r.Observe("codex", util("codex primary", 0.95, reset), at)
+	r.Observe("codex", util("codex primary", 0.885, reset), at)
+	r.Observe("codex", Event{Window: "codex primary", Reached: true, ResetAt: reset}, at)
+	r.State("codex", reset)
+	r.Observe("codex", util("codex primary", 0.97, now.Add(time.Hour)), now)
+	r.Clear("codex", now)
+	want := []string{
+		"reading: codex primary 95% (hold at 95%, lift under 90%, resets 2026-12-10T07:50:00Z)",
+		"reading: codex primary 88.5% (hold at 95%, lift under 90%, resets 2026-12-10T07:50:00Z)",
+		"reading: codex primary limit reached (resets 2026-12-10T07:50:00Z)",
+		"reset time passed: codex primary",
+		"", // the hold at 97%, checked by prefix below
+		"cleared (/limit_reset, or a /usage read that found usage available)",
+	}
+	if len(causes) != len(want) {
+		t.Fatalf("causes = %q, want %d", causes, len(want))
+	}
+	for i, w := range want {
+		if w == "" {
+			if !strings.HasPrefix(causes[i], "reading: codex primary 97% ") {
+				t.Errorf("cause %d = %q, want the 97%% reading", i, causes[i])
+			}
+			continue
+		}
+		if causes[i] != w {
+			t.Errorf("cause %d = %q, want %q", i, causes[i], w)
+		}
+	}
 }

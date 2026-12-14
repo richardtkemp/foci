@@ -835,7 +835,7 @@ bind = "127.0.0.1"
 # ─── Usage hold (global only) ────────────────────────────────────────
 # When a Claude Code or Codex usage window reaches this percentage, every agent on
 # that account pauses all work except keepalives and reminders until the window
-# resets or drops below it. No per-agent setting.
+# resets or drops more than 5 points below it. No per-agent setting.
 # [usage_hold]
 # threshold = 98                          # 1-100; live-appliable
 # resume_max_idle = "12h"                 # idle at lift past this: ask the user instead of resuming; "0" = always resume; live-appliable

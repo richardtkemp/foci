@@ -15,7 +15,12 @@
 // before: all codex agents are one account.
 //
 // Each window clears on its own: at its reset time, or when a usage event for
-// THAT window reports less than the threshold and not reached. The account
+// THAT window reports a use clearly under the threshold (below the lift line,
+// LiftBandPercent points under it) and not reached. A reading just under the
+// threshold leaves a held window held (#3382, Dick 2026-12-14: "Lift only on
+// a reading a few points lower"): readings near the threshold arrive out of
+// order (an interrupted codex turn pushes its last, older snapshot), and
+// lifting on each made the hold flap on and off within seconds. The account
 // lifts when no window holds or stops it. Clear lifts it at once (#3043: the
 // /limit_reset command, or a /usage read that finds usage available). The state survives a restart
 // through a Store.
@@ -28,8 +33,11 @@ package usagehold
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"math"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -60,6 +68,14 @@ func (p Phase) String() string {
 
 // DefaultThresholdPercent is the hold threshold when none is configured.
 const DefaultThresholdPercent = 98
+
+// LiftBandPercent is how far under the hold threshold a reading must be to
+// lift a window that holds (#3382): at a threshold of 95%, a held window
+// lifts on a reading under 90%. A reading at or above the lift line and under
+// the threshold changes nothing: a held window stays held, an open one stays
+// open. The window's reset time, Clear (/limit_reset, a /usage read that
+// finds usage available) and a reading under the lift line still lift it.
+const LiftBandPercent = 5
 
 // rejectedFallback is how long a reached window with no reset time stays
 // closed, matching the shared usage fallback (internal/ratelimit).
@@ -118,6 +134,10 @@ type Change struct {
 	Account string
 	From    Phase
 	To      State
+	// Cause says what drove the transition, for the log (#3382): the usage
+	// reading with the threshold or lift line it crossed, a window whose
+	// reset time passed, or a Clear.
+	Cause string
 }
 
 // Store persists each account's windows across a restart.
@@ -257,6 +277,7 @@ func (r *Registry) SubscribeReset(acct string, fn func()) func() {
 func (r *Registry) Observe(acct string, ev Event, now time.Time) State {
 	r.mu.Lock()
 	a := r.accountLocked(acct)
+	lift := r.liftLineLocked()
 	switch {
 	case ev.Reached:
 		reset := ev.ResetAt
@@ -268,12 +289,44 @@ func (r *Registry) Observe(acct string, ev Event, now time.Time) State {
 		if ev.ResetAt.IsZero() || ev.ResetAt.After(now) {
 			a.windows[ev.Window] = Window{Name: ev.Window, Util: ev.Util, ResetAt: ev.ResetAt}
 		}
+	case ev.HasUtil && ev.Util >= lift-1e-9:
+		// Under the threshold but not clearly (#3382): a held window stays
+		// held, an open one stays open.
 	case ev.HasUtil:
-		// Below the threshold and not reached: this window clears. Another
+		// Under the lift line and not reached: this window clears. Another
 		// window's event never clears it.
 		delete(a.windows, ev.Window)
 	}
-	return r.settleLocked(acct, a, now, true)
+	return r.settleLocked(acct, a, now, true, readingCause(ev, r.threshold, lift))
+}
+
+// liftLineLocked is the use (a fraction) under which a reading lifts a held
+// window: the threshold less LiftBandPercent, never below 0 (at a threshold
+// of LiftBandPercent or less, only the reset time or a Clear lifts it).
+// Caller holds r.mu.
+func (r *Registry) liftLineLocked() float64 {
+	return math.Max(r.threshold-LiftBandPercent/100.0, 0)
+}
+
+// readingCause describes one usage reading for Change.Cause.
+func readingCause(ev Event, threshold, lift float64) string {
+	reset := "unknown"
+	if !ev.ResetAt.IsZero() {
+		reset = ev.ResetAt.UTC().Format(time.RFC3339)
+	}
+	switch {
+	case ev.Reached:
+		return fmt.Sprintf("reading: %s limit reached (resets %s)", ev.Window, reset)
+	case !ev.HasUtil:
+		return fmt.Sprintf("reading: %s with no use figure (resets %s)", ev.Window, reset)
+	}
+	return fmt.Sprintf("reading: %s %s%% (hold at %s%%, lift under %s%%, resets %s)",
+		ev.Window, pct(ev.Util), pct(threshold), pct(lift), reset)
+}
+
+// pct formats a fraction as a percentage with at most one decimal.
+func pct(f float64) string {
+	return strconv.FormatFloat(math.Round(f*1000)/10, 'f', -1, 64)
 }
 
 // Clear lifts acct at once, whatever its windows say (#3043, /limit_reset
@@ -288,7 +341,7 @@ func (r *Registry) Clear(acct string, now time.Time) (Phase, State) {
 	from := a.phase
 	changed := len(a.windows) > 0
 	a.windows = map[string]Window{}
-	st := r.settleLocked(acct, a, now, changed)
+	st := r.settleLocked(acct, a, now, changed, "cleared (/limit_reset, or a /usage read that found usage available)")
 	r.mu.Lock()
 	var resets []func()
 	for _, fn := range r.resetSubs[acct] {
@@ -320,7 +373,7 @@ func (r *Registry) Tick(now time.Time) {
 func (r *Registry) State(acct string, now time.Time) State {
 	r.mu.Lock()
 	a := r.accountLocked(acct)
-	return r.settleLocked(acct, a, now, false)
+	return r.settleLocked(acct, a, now, false, "")
 }
 
 // accountLocked returns acct's state, loading it from the store the first
@@ -350,12 +403,24 @@ func (r *Registry) accountLocked(acct string) *account {
 }
 
 // settleLocked expires windows, recomputes the phase, persists a change and
-// notifies subscribers. It releases r.mu.
-func (r *Registry) settleLocked(acct string, a *account, now time.Time, changed bool) State {
+// notifies subscribers. cause says what the caller did (Change.Cause); each
+// window that expires here is added to it. It releases r.mu.
+func (r *Registry) settleLocked(acct string, a *account, now time.Time, changed bool, cause string) State {
+	var expired []string
 	for n, w := range a.windows {
 		if !w.ResetAt.IsZero() && !w.ResetAt.After(now) {
 			delete(a.windows, n)
 			changed = true
+			expired = append(expired, n)
+		}
+	}
+	if len(expired) > 0 {
+		sort.Strings(expired)
+		e := "reset time passed: " + strings.Join(expired, ", ")
+		if cause == "" {
+			cause = e
+		} else {
+			cause += "; " + e
 		}
 	}
 	from := a.phase
@@ -376,7 +441,7 @@ func (r *Registry) settleLocked(acct string, a *account, now time.Time, changed 
 	}
 	r.mu.Unlock()
 	for _, fn := range subs {
-		fn(Change{Account: acct, From: from, To: st})
+		fn(Change{Account: acct, From: from, To: st, Cause: cause})
 	}
 	return st
 }

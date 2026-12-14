@@ -157,7 +157,11 @@ func (a *Agent) onUsageHoldChange(acct *account.Account, c usagehold.Change) {
 	a.usageHold.changed = make(chan struct{})
 	a.usageHold.mu.Unlock()
 
-	a.logger().Infof("usage hold (%s): %s -> %s (lifts %s)", c.Account, c.From, c.To.Phase, formatLift(c.To.LiftAt))
+	cause := c.Cause
+	if cause == "" {
+		cause = "unknown"
+	}
+	a.logger().Infof("usage hold (%s): %s -> %s (lifts %s) cause: %s", c.Account, c.From, c.To.Phase, formatLift(c.To.LiftAt), cause)
 	if a.UsageHoldNotifyFunc != nil {
 		a.queueUsageHoldNotice(holdNotice{acct: acct, text: acct.WithName(UsageHoldNotice(c))})
 	}
