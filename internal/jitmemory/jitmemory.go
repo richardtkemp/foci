@@ -1055,7 +1055,8 @@ func ParseQueries(answer string) []string {
 }
 
 // verdictList is a bare answer: "none", or note numbers separated by
-// commas, with an optional full stop.
+// commas, with an optional full stop. ParseVerdict removes square brackets
+// first (#3455).
 var verdictList = regexp.MustCompile(`(?i)^(?:none|\d+(?:\s*,\s*\d+)*)\.?$`)
 
 // ParseVerdict reads the judge's answer strictly (#3304): only "none" or a
@@ -1063,9 +1064,17 @@ var verdictList = regexp.MustCompile(`(?i)^(?:none|\d+(?:\s*,\s*\d+)*)\.?$`)
 // picked notes as 0-based indexes in the order the judge named them
 // (duplicates and numbers outside 1..n dropped) and ok true. Anything else
 // (prose, which names notes it rejects as well as ones it picks) is ok
-// false.
+// false. Square brackets around the list or a number are not prose and are
+// ignored: the work Mac's fast model answered "[6]", "[3, 7]", "[7], [6]"
+// (#3455); "[]" is none.
 func ParseVerdict(answer string, n int) ([]int, bool) {
 	a := strings.TrimSpace(answer)
+	if strings.ContainsAny(a, "[]") {
+		a = strings.TrimSpace(strings.NewReplacer("[", "", "]", "").Replace(a))
+		if a == "" || a == "." {
+			return nil, true
+		}
+	}
 	if !verdictList.MatchString(a) {
 		return nil, false
 	}
