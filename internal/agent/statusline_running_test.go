@@ -125,3 +125,28 @@ func TestStatuslineSpawns_ShowsName(t *testing.T) {
 		}
 	}
 }
+
+// TestStatuslineSpawns_UsagePaused is #3381: a spawn the usage hold pauses
+// reads "paused by the usage hold until <time>" on the [running] line, not
+// just its running age; a spawn not paused is unchanged.
+func TestStatuslineSpawns_UsagePaused(t *testing.T) {
+	t.Parallel()
+	a := runningAgent("a/main", nil,
+		tools.RunningSpawn{ID: "spawn-1", Name: "held-one", Started: time.Now().Add(-time.Hour)},
+		tools.RunningSpawn{ID: "spawn-2", Name: "free-one", Started: time.Now()},
+	)
+	lift := time.Date(2026, 12, 6, 13, 10, 0, 0, time.UTC)
+	a.Spawns.SetUsagePaused("a/main", "spawn-1", true, lift)
+	got := a.statusSpawns("a/main")
+	want := "held-one 1h0m paused by the usage hold until " + tools.FormatUsageLift(lift)
+	if !strings.Contains(got, want) {
+		t.Errorf("statusSpawns = %q, lacks %q", got, want)
+	}
+	if strings.Count(got, "paused") != 1 {
+		t.Errorf("statusSpawns = %q, want only the held spawn marked paused", got)
+	}
+	a.Spawns.SetUsagePaused("a/main", "spawn-1", false, time.Time{})
+	if got := a.statusSpawns("a/main"); strings.Contains(got, "paused") {
+		t.Errorf("statusSpawns after the lift = %q, still paused", got)
+	}
+}

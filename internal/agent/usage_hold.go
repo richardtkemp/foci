@@ -253,10 +253,7 @@ func windowLabel(name string) string {
 }
 
 func formatLift(t time.Time) string {
-	if t.IsZero() {
-		return "the window resets"
-	}
-	return t.Local().Format("Mon 2 Jan 15:04")
+	return tools.FormatUsageLift(t)
 }
 
 // usageHoldPhase is the phase of sessionKey's account now (Open with no

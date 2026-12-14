@@ -199,6 +199,14 @@ type trackedSpawn struct {
 	queued      bool
 	queuedFirst bool
 	queuedAt    time.Time
+	// usagePaused: the usage hold pauses it (waitHoldLift, #3381): it is
+	// running to its parent, but nothing runs until the hold lifts.
+	// pausedAt: when the pause began. pauseLift: when the hold lifts, zero
+	// when no lift time is known. In memory only: a restored spawn waits
+	// for the lift through waitHoldLift again, which sets it again.
+	usagePaused bool
+	pausedAt    time.Time
+	pauseLift   time.Time
 	ended       time.Time // when its last run ended; zero while running
 	outcome     string    // last run's end: "completed", "failed" or "stopped"
 	pending     []string  // parent messages waiting for the spawn's next step
@@ -275,6 +283,12 @@ type SpawnSnapshot struct {
 	// it began to wait.
 	Queued      bool
 	QueuedSince time.Time
+	// UsagePaused: running, but the usage hold pauses it (#3381).
+	// PausedSince: when the pause began. PauseLift: when the hold lifts,
+	// zero when no lift time is known.
+	UsagePaused bool
+	PausedSince time.Time
+	PauseLift   time.Time
 	Outcome     string // "" while running
 	Ended       time.Time
 	Pending     int // parent messages not yet delivered
@@ -558,6 +572,9 @@ func (s *trackedSpawn) snapshot(n int) SpawnSnapshot {
 		RunningSpawn: s.info, Running: s.running, Stopping: (s.running && s.stopped) || s.quieting, Queued: s.queued, QueuedSince: s.queuedAt, Ended: s.ended,
 		Pending: len(s.pending), Resumes: s.resumes,
 	}
+	if s.running && s.usagePaused {
+		snap.UsagePaused, snap.PausedSince, snap.PauseLift = true, s.pausedAt, s.pauseLift
+	}
 	if !s.running {
 		snap.Outcome = s.outcome
 	}
@@ -771,6 +788,31 @@ func (t *SpawnTracker) setQueued(parent, id string, firstRun bool) {
 	s.queued, s.queuedFirst, s.queuedAt = true, firstRun, time.Now()
 	t.mu.Unlock()
 	t.persist(parent, id)
+}
+
+// SetUsagePaused marks parent's spawn id as paused by the usage hold (on),
+// with when the hold lifts (zero: not known), or clears the mark (#3381).
+// spawn_status and the [running] statusline read it. A repeat while paused
+// keeps when the pause began and takes the new lift time, so a hold that
+// moves its lift time is followed. Not persisted: see trackedSpawn.
+func (t *SpawnTracker) SetUsagePaused(parent, id string, on bool, lift time.Time) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	s := t.spawns[parent][id]
+	if s == nil {
+		return
+	}
+	if !on {
+		s.usagePaused, s.pausedAt, s.pauseLift = false, time.Time{}, time.Time{}
+		return
+	}
+	if !s.usagePaused {
+		s.usagePaused, s.pausedAt = true, time.Now()
+	}
+	s.pauseLift = lift
 }
 
 // startQueued records that a queued spawn got its slot and starts its run

@@ -280,6 +280,21 @@ func spawnState(snap SpawnSnapshot, now time.Time) string {
 		}
 		return st + resumed
 	}
+	if snap.Running && snap.UsagePaused {
+		// #3381: the usage hold pauses it; nothing runs until it lifts.
+		st := "paused by the usage hold until " + FormatUsageLift(snap.PauseLift)
+		if !snap.PausedSince.IsZero() {
+			st += ", paused " + spawnAge(now.Sub(snap.PausedSince))
+		}
+		st += ", started " + spawnAge(now.Sub(snap.Started)) + " ago"
+		if snap.Pending > 0 {
+			st += fmt.Sprintf(", %d message(s) waiting", snap.Pending)
+		}
+		if snap.Stopping {
+			st += ", being stopped"
+		}
+		return st + resumed
+	}
 	if snap.Running {
 		st := "running " + spawnAge(now.Sub(snap.Started))
 		if snap.Awaiting != "" {
@@ -364,6 +379,16 @@ func formatSpawnStatus(snap SpawnSnapshot, now time.Time) string {
 		fmt.Fprintf(&b, "\n[%s ago] %s: %s\n", spawnAge(now.Sub(e.At)), e.Kind, e.Text)
 	}
 	return strings.TrimRight(b.String(), "\n")
+}
+
+// FormatUsageLift renders when a usage hold lifts, as the hold's own notices
+// do (agent.formatLift): local "Mon 2 Jan 15:04", or "the window resets"
+// when no lift time is known (#3381).
+func FormatUsageLift(t time.Time) string {
+	if t.IsZero() {
+		return "the window resets"
+	}
+	return t.Local().Format("Mon 2 Jan 15:04")
 }
 
 // spawnAge is a coarse duration: 42s, 3m10s, 2h05m.

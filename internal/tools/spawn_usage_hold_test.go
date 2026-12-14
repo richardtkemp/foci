@@ -380,3 +380,84 @@ func TestSpawn_UsageHoldShowsHeld(t *testing.T) {
 		t.Fatalf("held calls after the lift = %+v, want the pause ended", calls)
 	}
 }
+
+// TestSpawn_UsageHoldStatusSaysPaused is #3381: while the usage hold pauses a
+// spawn, spawn_status says it is paused by the hold and when the hold lifts,
+// not "running"; after the lift it reads running again. No app observer is
+// set: spawn_status must not depend on one.
+func TestSpawn_UsageHoldStatusSaysPaused(t *testing.T) {
+	t.Parallel()
+	inner := newHoldSpawnAgent(true)
+	liftAt := time.Date(2026, 12, 6, 13, 10, 0, 0, time.UTC)
+	ag := &liftHoldSpawnAgent{holdSpawnAgent: inner, liftAt: liftAt}
+	results := make(chan string, 4)
+	notifier := NewAsyncNotifier(func(_, msg, _, _ string, _ *AgentOrigin) { results <- msg })
+	tracker := NewSpawnTracker()
+	deps := SpawnDeps{Sessions: &mockSessionBrancher{}, AgentID: "test", FallbackModel: "anthropic/claude-haiku-4-5",
+		FallbackFormat: "anthropic", MaxInherit: 2, Notifier: notifier, Tracker: tracker}
+	tool := NewSpawner(deps, func() SpawnAgent { return ag }).SpawnTool()
+	params, _ := json.Marshal(map[string]any{"name": "held", "prompt": "long task", "context": "clone"})
+	if _, err := tool.Execute(WithSessionKey(context.Background(), "test/imain"), params); err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	select {
+	case <-inner.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the spawn's first step never started")
+	}
+	list := func() string { return formatSpawnList(tracker.List("test/imain"), nil, time.Now()) }
+	if got := list(); !strings.Contains(got, "running") || strings.Contains(got, "paused") {
+		t.Fatalf("spawn_status before the hold = %q, want running and not paused", got)
+	}
+
+	inner.startHold()
+	want := "paused by the usage hold until " + FormatUsageLift(liftAt)
+	deadline := time.Now().Add(2 * time.Second)
+	for !strings.Contains(list(), want) && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	got := list()
+	if !strings.Contains(got, want) {
+		t.Fatalf("spawn_status during the hold = %q, want %q", got, want)
+	}
+	if strings.Contains(got, "  running ") {
+		t.Errorf("spawn_status during the hold = %q, still reads running", got)
+	}
+	snaps := tracker.List("test/imain")
+	if len(snaps) != 1 || !snaps[0].UsagePaused || !snaps[0].PauseLift.Equal(liftAt) {
+		t.Fatalf("snapshot during the hold = %+v, want UsagePaused with the lift time", snaps)
+	}
+
+	inner.liftHold()
+	select {
+	case <-results:
+	case <-time.After(3 * time.Second):
+		t.Fatal("no [SPAWN RESULT] after the lift")
+	}
+	if snaps := tracker.List("test/imain"); len(snaps) != 1 || snaps[0].UsagePaused {
+		t.Fatalf("snapshot after the lift = %+v, want the pause cleared", snaps)
+	}
+}
+
+// TestSpawnState_UsagePaused pins the paused wording (#3381): with a lift
+// time, with none known, and with the running age and pending messages kept.
+func TestSpawnState_UsagePaused(t *testing.T) {
+	t.Parallel()
+	now := time.Date(2026, 12, 6, 10, 18, 0, 0, time.UTC)
+	lift := time.Date(2026, 12, 6, 13, 10, 0, 0, time.UTC)
+	snap := SpawnSnapshot{Running: true, UsagePaused: true, PausedSince: now.Add(-47 * time.Minute), PauseLift: lift, Pending: 2}
+	snap.Started = now.Add(-82 * time.Minute)
+	got := spawnState(snap, now)
+	for _, want := range []string{"paused by the usage hold until " + FormatUsageLift(lift), "paused 47m", "started 1h22m ago", "2 message(s) waiting"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("spawnState = %q, lacks %q", got, want)
+		}
+	}
+	if strings.HasPrefix(got, "running") {
+		t.Errorf("spawnState = %q, starts with running", got)
+	}
+	snap.PauseLift = time.Time{}
+	if got := spawnState(snap, now); !strings.Contains(got, "paused by the usage hold until the window resets") {
+		t.Errorf("spawnState with no lift time = %q", got)
+	}
+}

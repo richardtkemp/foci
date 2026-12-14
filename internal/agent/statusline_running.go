@@ -21,10 +21,12 @@ const (
 	runningMaxDescLen = 40 // display columns of each item's description
 )
 
-// runningItem is one listed background job: its label and start time.
+// runningItem is one listed background job: its label, start time, and a
+// state note shown after its age ("" for none).
 type runningItem struct {
 	desc    string
 	started time.Time
+	note    string
 }
 
 // spawnTracker returns the tracker the spawn tool registers with.
@@ -49,7 +51,7 @@ func (a *Agent) statusSubagents(sessionKey string) string {
 	var items []runningItem
 	for _, r := range a.backendRunning(sessionKey) {
 		if r.Kind != delegator.SubagentKindCommand {
-			items = append(items, runningItem{r.Description, r.Started})
+			items = append(items, runningItem{desc: r.Description, started: r.Started})
 		}
 	}
 	return formatRunning("subagents", items)
@@ -65,7 +67,7 @@ func (a *Agent) statusBgCommands(sessionKey string) string {
 			if desc == "" {
 				desc = r.Command
 			}
-			items = append(items, runningItem{desc, r.Started})
+			items = append(items, runningItem{desc: desc, started: r.Started})
 		}
 	}
 	return formatRunning("bg_commands", items)
@@ -73,14 +75,23 @@ func (a *Agent) statusBgCommands(sessionKey string) string {
 
 // statusSpawns renders "spawns: N (…)" for the background spawns this session
 // started, or "". Backs the {spawns} field. Each spawn is listed by its name
-// (RunningSpawn.Label, #2779), "(unnamed spawn)" for one made before names.
+// (RunningSpawn.Label, #2779), "(unnamed spawn)" for one made before names;
+// one the usage hold pauses says so, with when the hold lifts (#3381).
 func (a *Agent) statusSpawns(sessionKey string) string {
 	if a == nil {
 		return ""
 	}
 	var items []runningItem
-	for _, s := range a.spawnTracker().Running(sessionKey) {
-		items = append(items, runningItem{s.Label(), s.Started})
+	for _, s := range a.spawnTracker().List(sessionKey) {
+		if !s.Running {
+			continue
+		}
+		it := runningItem{desc: s.Label(), started: s.Started}
+		if s.UsagePaused {
+			// #3381: held, not running; say so and when it goes on.
+			it.note = "paused by the usage hold until " + tools.FormatUsageLift(s.PauseLift)
+		}
+		items = append(items, it)
 	}
 	return formatRunning("spawns", items)
 }
@@ -110,6 +121,9 @@ func formatRunning(label string, items []runningItem) string {
 		desc := display.Truncate(strings.Join(strings.Fields(it.desc), " "), runningMaxDescLen)
 		if !it.started.IsZero() {
 			desc = strings.TrimSpace(desc + " " + display.FormatDuration(time.Since(it.started).Truncate(time.Second)))
+		}
+		if it.note != "" {
+			desc = strings.TrimSpace(desc + " " + it.note)
 		}
 		if desc != "" {
 			shown = append(shown, desc)

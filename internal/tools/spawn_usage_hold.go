@@ -142,27 +142,32 @@ func (s *Spawner) waitHoldLift(pauser UsageHoldPauser, spawnCtx context.Context,
 // there too. The app drops a repeat that changes nothing.
 var heldLiftPoll = 30 * time.Second
 
-// showHeld tells the observer the spawn is paused by the usage hold, with
-// when the hold lifts, and tells it again every heldLiftPoll while the pause
-// lasts (#3256): the app then shows the spawn as held, not as running. The
-// returned func ends the pause shown. A no-op without an observer that shows
-// holds.
+// showHeld records the spawn as paused by the usage hold, with when the hold
+// lifts, on its tracker (spawn_status and the [running] statusline read it,
+// #3381) and tells the observer (the app then shows the spawn as held, not as
+// running, #3256). Both are told again every heldLiftPoll while the pause
+// lasts. The returned func ends the pause shown.
 func (s *Spawner) showHeld(pauser UsageHoldPauser, parent, id, branchKey string) (end func()) {
-	ho, ok := s.deps.Observer.(SpawnHoldObserver)
-	if !ok {
-		return func() {}
-	}
-	liftMs := func() int64 {
-		l, ok := pauser.(UsageHoldLifter)
-		if !ok {
-			return 0
+	tr := s.deps.Tracker
+	ho, hasObs := s.deps.Observer.(SpawnHoldObserver)
+	liftAt := func() time.Time {
+		if l, ok := pauser.(UsageHoldLifter); ok {
+			return l.UsageHoldLiftAt(branchKey)
 		}
-		if at := l.UsageHoldLiftAt(branchKey); !at.IsZero() {
-			return at.UnixMilli()
-		}
-		return 0
+		return time.Time{}
 	}
-	ho.SpawnHeld(parent, id, true, liftMs())
+	tell := func() {
+		at := liftAt()
+		tr.SetUsagePaused(parent, id, true, at)
+		if hasObs {
+			var ms int64
+			if !at.IsZero() {
+				ms = at.UnixMilli()
+			}
+			ho.SpawnHeld(parent, id, true, ms)
+		}
+	}
+	tell()
 	stop, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
@@ -173,14 +178,17 @@ func (s *Spawner) showHeld(pauser UsageHoldPauser, parent, id, branchKey string)
 			case <-stop:
 				return
 			case <-t.C:
-				ho.SpawnHeld(parent, id, true, liftMs())
+				tell()
 			}
 		}
 	}()
 	return func() {
 		close(stop)
 		<-done
-		ho.SpawnHeld(parent, id, false, 0)
+		tr.SetUsagePaused(parent, id, false, time.Time{})
+		if hasObs {
+			ho.SpawnHeld(parent, id, false, 0)
+		}
 	}
 }
 
