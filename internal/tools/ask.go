@@ -26,6 +26,13 @@ const (
 	maxGraderOutput       = 256 * 1024 // cap grader stdout delivered to the agent
 	graderOnErrorFallback = "fallback" // deliver raw answers + note on failure (default)
 	graderOnErrorReport   = "report"   // deliver a failure report (+ raw answers) instead
+	// graderSilentToken: a grader whose whole stdout is exactly this token
+	// (surrounding whitespace ignored) has handled the answers itself, e.g. a
+	// pure logging grader, so foci delivers nothing and starts no agent turn
+	// (#3387, Dick 2026-12-16). Any other output, empty output included, is
+	// delivered as before: a grader that prints nothing by mistake still wakes
+	// the agent.
+	graderSilentToken = "[[NO_RESPONSE]]"
 )
 
 // graderConfig carries the optional answer-grader settings for one ask.
@@ -275,6 +282,11 @@ type askState struct {
 	// fd on a specific retry attempt, so ETXTBSY recovery is causally ordered
 	// rather than racing the retry budget on the wall clock. nil in production.
 	onGraderAttempt func(attempt int)
+	// onGraderDone, when set, is called once a grader's result has been handled,
+	// with whether a message was delivered (false = the silent token). Test seam
+	// only (#3387): it lets a test prove a non-delivery without a sleep. nil in
+	// production.
+	onGraderDone func(delivered bool)
 	// graderAreas confines the grader executable (#3083); see WithGraderAreas.
 	graderAreas graderScope
 	// restoring is set for the duration of restorePending; while it is, deliverMsg
@@ -721,7 +733,7 @@ func (a *askState) deliverPartial(p *pendingAsk, qs []question.Question, answers
 		return
 	}
 	go func() {
-		a.deliverMsg(deliverUserInput, p.sessionKey, p.requestID, a.runGrader(p, qs, answers, multi, raw, true, answered, total))
+		a.deliverGraded(p, a.runGrader(p, qs, answers, multi, raw, true, answered, total))
 	}()
 }
 
@@ -824,8 +836,23 @@ func (a *askState) deliverBatch(p *pendingAsk) {
 	go func() {
 		raw := formatAnswerBatch(p.acc.Questions(), p.acc.Answers(), p.acc.Multi())
 		total := p.acc.Total()
-		a.deliverMsg(deliverUserInput, p.sessionKey, p.requestID, a.runGrader(p, p.acc.Questions(), p.acc.Answers(), p.acc.Multi(), raw, false, total, total))
+		a.deliverGraded(p, a.runGrader(p, p.acc.Questions(), p.acc.Answers(), p.acc.Multi(), raw, false, total, total))
 	}()
+}
+
+// deliverGraded delivers a grader's result to the asking session, or nothing
+// when the grader printed the silent token (#3387): runGrader returns msg ""
+// for that case and only for that case.
+func (a *askState) deliverGraded(p *pendingAsk, msg string) {
+	delivered := msg != ""
+	if delivered {
+		a.deliverMsg(deliverUserInput, p.sessionKey, p.requestID, msg)
+	} else {
+		askLog.Infof("session=%s req=%s grader printed %s: nothing delivered, no agent turn", p.sessionKey, p.requestID, graderSilentToken)
+	}
+	if a.onGraderDone != nil {
+		a.onGraderDone(delivered)
+	}
 }
 
 // handleBatchResponse records every answer of a batched (app) ask at once and
@@ -1637,7 +1664,8 @@ type graderInput struct {
 
 // runGrader executes the configured grader with the answers as JSON on stdin and
 // returns the message to deliver to the asking agent. On success the grader's
-// stdout (verbatim, capped) replaces the raw answer batch. On any failure —
+// stdout (verbatim, capped) replaces the raw answer batch, except that stdout
+// of exactly graderSilentToken returns "" (deliver nothing, #3387). On any failure —
 // missing/blank output is allowed; non-zero exit, timeout, or launch error is not
 // — it applies the on-error policy so the user's real answers are never lost.
 func (a *askState) runGrader(p *pendingAsk, qs []question.Question, answers map[string]string, multi map[string]question.MultiAnswer, rawBatch string, partial bool, answered, total int) string {
@@ -1710,8 +1738,19 @@ func (a *askState) runGrader(p *pendingAsk, qs []question.Question, answers map[
 		return graderErrorMsg(p, rawBatch, msg)
 	}
 
-	out := truncateStr(strings.TrimRight(stdout.String(), "\n"), maxGraderOutput)
-	return fmt.Sprintf("[SYSTEM: graded result for your `ask` request (req %s) — act on this.]\n%s", p.requestID, out)
+	return gradedMessage(p.requestID, stdout.String())
+}
+
+// gradedMessage turns a successful grader's stdout into the message delivered
+// to the agent: "" (deliver nothing) when the output is exactly
+// graderSilentToken after trimming whitespace, else the graded-result wrapper
+// around the output. Empty output is NOT silent: it is wrapped and delivered.
+func gradedMessage(requestID, stdout string) string {
+	if strings.TrimSpace(stdout) == graderSilentToken {
+		return ""
+	}
+	out := truncateStr(strings.TrimRight(stdout, "\n"), maxGraderOutput)
+	return fmt.Sprintf("[SYSTEM: graded result for your `ask` request (req %s) — act on this.]\n%s", requestID, out)
 }
 
 // graderErrorMsg builds the delivery message when a grader cannot produce a valid
@@ -1857,7 +1896,7 @@ func NewAskTool(present AskPresentFn, restore AskRestoreFn, deliver AskDeliverFn
 						"required": ["question"]
 					}
 				},
-				"grader": {"type": "string", "description": "Optional absolute path to an executable in a skill directory, your workspace, /tmp or an operator-listed directory (tools.file_allowed_paths); any other path is refused. When the user finishes answering, foci runs it with {request_id, questions, answers} as JSON on stdin; its stdout is delivered to you INSTEAD of the raw answers. Use for deterministic post-processing (quiz grading, answer normalization, lookups)."},
+				"grader": {"type": "string", "description": "Optional absolute path to an executable in a skill directory, your workspace, /tmp or an operator-listed directory (tools.file_allowed_paths); any other path is refused. When the user finishes answering, foci runs it with {request_id, questions, answers} as JSON on stdin; its stdout is delivered to you INSTEAD of the raw answers. If its whole stdout is exactly [[NO_RESPONSE]] (surrounding whitespace ignored), nothing is delivered and you get no turn: use that for a grader that only logs. Any other output, empty output included, is delivered. Use for deterministic post-processing (quiz grading, answer normalization, lookups)."},
 				"grader_args": {"type": "array", "items": {"type": "string"}, "description": "Optional extra argv for the grader, appended AFTER request_id: the grader is run as [path, request_id, ...grader_args]. Pure vector (no shell), so safe for arbitrary strings — use it to pass context the grader needs, e.g. the source quiz filename. Ignored if 'grader' is unset."},
 				"grader_timeout_seconds": {"type": "integer", "description": "Hard timeout for the grader in seconds (default 15). Past it the grader is killed and the user's raw answers are delivered instead."},
 				"grader_on_error": {"type": "string", "enum": ["fallback", "report"], "description": "What to deliver if the grader fails (non-zero exit / timeout / launch error). 'fallback' (default): the raw answers plus a brief note. 'report': a failure report plus the raw answers. The user's answers are never lost either way."},
