@@ -89,3 +89,23 @@ func IsSpawnCharacter(ctx context.Context) bool {
 func errSpawnNeedsUser(tool string) error {
 	return fmt.Errorf("%s: refused in a character spawn — nobody is there to answer; decide for yourself or put it in your result", tool)
 }
+
+// spawnSendRunKey is the context key marking a spawn run that a parent's
+// spawn_send started (#3399).
+type spawnSendRunKey struct{}
+
+// WithSpawnSendRun marks ctx as a run that spawn_send resumed on a spawn's
+// branch. Its turns begin at once, even while the spawn's own background work
+// (a run_in_background command, a subagent) is still pending: Dick 2026-12-16
+// (#3399) "must run at once, not wait for that work (#2792 hold)". The usage
+// gates, the active-turn refusal and the post-run grace still apply.
+func WithSpawnSendRun(ctx context.Context) context.Context {
+	return context.WithValue(ctx, spawnSendRunKey{}, true)
+}
+
+// IsSpawnSendRun reports whether ctx is a run spawn_send resumed
+// (WithSpawnSendRun).
+func IsSpawnSendRun(ctx context.Context) bool {
+	v, _ := ctx.Value(spawnSendRunKey{}).(bool)
+	return v
+}

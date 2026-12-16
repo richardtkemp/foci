@@ -160,6 +160,9 @@ func (s *Spawner) resume(ctx context.Context, agent SpawnAgent, parent string, r
 	tr := s.deps.Tracker
 	wait := s.slots.reserve() // nil: it holds a slot now
 	spawnCtx, cancel := s.runContext(ctx, running, true)
+	// The parent's message runs at once, even while work the spawn started
+	// in the background is still pending (#3399): no #2792 hold.
+	spawnCtx = WithSpawnSendRun(spawnCtx)
 	ok, fromWait := tr.restart(parent, running.ID, cancel)
 	if !ok {
 		cancel()

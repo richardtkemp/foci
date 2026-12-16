@@ -203,6 +203,14 @@ func TestSpawnAwait_SendTakesOverAndWaitsAgain(t *testing.T) {
 		t.Errorf("send to the waiting spawn = %q", got)
 	}
 	waitStarted(t, agent, 1)
+	// The spawn_send turn is marked to begin past the pending background
+	// work (#3399); the spawn's first turn is not.
+	agent.mu.Lock()
+	runs := append([]bool(nil), agent.sendRuns...)
+	agent.mu.Unlock()
+	if len(runs) != 2 || runs[0] || !runs[1] {
+		t.Errorf("spawn_send marks per turn = %v, want [false true]", runs)
+	}
 	h.waitAwaiting(t, id)
 	h.noResult(t)
 

@@ -12,6 +12,7 @@ import (
 	"foci/internal/log"
 	"foci/internal/platform"
 	"foci/internal/provider"
+	"foci/internal/tools"
 	"foci/internal/turnevent"
 )
 
@@ -639,6 +640,13 @@ func (t *DelegatedTransport) beginTurn(ts *TurnState, be delegator.Delegator, fo
 			// past the pending-work refusal. The active-turn refusal and the
 			// post-run grace still apply, so it never interrupts a turn that
 			// is actually running.
+			inj.PendingWorkExempt = true
+		}
+		if src == delegator.SourceSystem && tools.IsSpawnSendRun(ts.Ctx) {
+			// A parent's spawn_send resumed this spawn (#3399, Dick
+			// 2026-12-16): it runs at once, not after the spawn's own
+			// background work, as spawn_send tells the parent. The
+			// active-turn refusal and the post-run grace still apply.
 			inj.PendingWorkExempt = true
 		}
 		if src == delegator.SourceSystem && isKeepaliveTrigger(ts.Trigger) {

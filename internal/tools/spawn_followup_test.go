@@ -24,6 +24,7 @@ type scriptedSpawnAgent struct {
 	mu         sync.Mutex
 	calls      [][]string
 	keys       []string
+	sendRuns   []bool // per turn: its ctx carries WithSpawnSendRun (#3399)
 	gates      []chan struct{}
 	started    chan int
 	drainSteer bool
@@ -42,6 +43,7 @@ func (a *scriptedSpawnAgent) HandleMessage(ctx context.Context, sk string, texts
 	idx := len(a.calls)
 	a.calls = append(a.calls, texts)
 	a.keys = append(a.keys, sk)
+	a.sendRuns = append(a.sendRuns, IsSpawnSendRun(ctx))
 	var gate chan struct{}
 	if idx < len(a.gates) {
 		gate = a.gates[idx]
