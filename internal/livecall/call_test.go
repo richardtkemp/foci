@@ -176,8 +176,8 @@ func TestDialSendsSessionUpdate(t *testing.T) {
 	for _, tl := range sess["tools"].([]any) {
 		names = append(names, tl.(map[string]any)["name"].(string))
 	}
-	if strings.Join(names, ",") != "handoff,web_search" {
-		t.Errorf("tools = %v, want handoff,web_search", names)
+	if strings.Join(names, ",") != "handoff,web_search,hang_up" {
+		t.Errorf("tools = %v, want handoff,web_search,hang_up", names)
 	}
 	h.call.Hangup()
 	if r := <-h.ended; r != EndHangup {

@@ -17,6 +17,7 @@ import (
 	"foci/internal/livecall"
 	"foci/internal/secrets"
 	"foci/internal/tools"
+	"foci/internal/turnevent"
 	"foci/internal/usercmd"
 	"foci/internal/workspace"
 )
@@ -187,7 +188,9 @@ func TestLiveCallHostNeedsKey(t *testing.T) {
 		t.Fatal("calls not offered with fish.api_key set")
 	}
 	var asked int
+	var shown int
 	setup, err := host.Prepare(livecall.Request{SessionKey: "clutch/c1", CallID: "x", InputRate: 16000,
+		ToolEvent: func(turnevent.Event) { shown++ },
 		Recent: func(n int) []livecall.ContextMessage {
 			asked = n
 			return []livecall.ContextMessage{{User: true, Text: "hi"}}
@@ -203,6 +206,15 @@ func TestLiveCallHostNeedsKey(t *testing.T) {
 	}
 	if setup.Handoff == nil {
 		t.Error("no handoff")
+	}
+	// #3476 R3: the app's tool-event sink reaches the call, and its log
+	// lines are redacted.
+	if setup.ToolEvent == nil || setup.Redact == nil {
+		t.Fatal("the call has no tool-event sink or no redaction")
+	}
+	setup.ToolEvent(turnevent.ToolCall{Name: "x"})
+	if shown != 1 {
+		t.Errorf("tool events reaching the app = %d, want 1", shown)
 	}
 	// #3473: the call's tunables come from the live [voice_call] too.
 	tn := setup.Tuning

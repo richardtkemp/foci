@@ -200,3 +200,27 @@ func TestDatedPrefixes(t *testing.T) {
 		t.Fatalf("DatedPrefixes(0) = %s", got)
 	}
 }
+
+// TestRun_FactsOnlyInjection (#3476 J1): a facts-only run (a live call's
+// voice agent) gets the same notes under FactsOnlyHeader alone: none of the
+// text-chat injection's instruction lines (the "no response necessary"
+// header, WikiFixLine) although a wiki note is among them.
+func TestRun_FactsOnlyInjection(t *testing.T) {
+	f := newWikiFixture(t, true)
+	out := f.engine.Run(context.Background(), Request{SessionKey: "clutch/c1", Role: RoleUser, Text: "what disks does the NUC have?", Settings: wikiSettings(), FactsOnly: true})
+	if out.Err != nil || out.Injection == "" {
+		t.Fatalf("outcome = %+v", out)
+	}
+	inj := out.Injection
+	if !strings.HasPrefix(inj, FactsOnlyHeader+"\n\n--- ") {
+		t.Fatalf("facts-only injection does not open with the bare header and a note:\n%s", inj)
+	}
+	for _, banned := range []string{WikiFixLine, "no response necessary", "Auto-injected", "household-wiki"} {
+		if strings.Contains(inj, banned) {
+			t.Fatalf("facts-only injection carries the instruction %q:\n%s", banned, inj)
+		}
+	}
+	if !strings.Contains(inj, "- The NUC has two bulk disks.") {
+		t.Fatalf("facts-only injection lost the wiki fact:\n%s", inj)
+	}
+}

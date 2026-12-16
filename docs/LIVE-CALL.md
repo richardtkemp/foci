@@ -62,13 +62,14 @@ Refusals come **before** the upgrade, as plain HTTP statuses:
 | `{"type":"handoffs","pending":N}` | N tasks the voice agent handed to the chat's agent are still running (0 = none): drive the "agent working" indicator from it. |
 | `{"type":"caption","role":"user"\|"assistant","text":"..."}` | One finished utterance, as it is written into the chat. Optional live caption; the durable transcript is the chat itself. |
 | `{"type":"error","message":"..."}` | Something failed; a `closed` follows. |
-| `{"type":"closed","reason":"..."}` | foci ended the call; the socket closes next. |
+| `{"type":"closed","reason":"..."}` | foci ended the call; the socket closes next. With reason `agent`, play out the agent audio already received (its goodbye) before stopping playback. |
 
 `closed` reasons:
 
 | Reason | Meaning |
 | - | - |
 | `hangup` | The app sent `hangup` or its socket closed. |
+| `agent` | The voice agent hung up after the caller had finished. foci sends `closed` only once its goodbye has been sent in full; the app plays it out. |
 | `silence` | No caller speech for `[voice_call] silence_timeout` (default 5 minutes). |
 | `provider` | The realtime service could not start the conversation or ended it. |
 | `shutdown` | foci is stopping. |
@@ -95,6 +96,13 @@ with one extra field:
 - The frames are stored and replayed verbatim like any others (`callId`
   included), so every device of the user shows the transcript, during and
   after the call.
+
+## Tool calls, in the chat
+
+Each tool the voice agent calls (a lookup, a shell check, a handoff, the
+hang-up) is shown in the chat as any turn's tool calls are: `tool.call`
+frames, a start and its completion, only when the chat's `show_tool_calls`
+is `preview` or `full` (read when the call starts).
 
 ## Handoffs and results after hang-up
 

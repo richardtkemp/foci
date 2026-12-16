@@ -196,6 +196,11 @@ type Request struct {
 	// ForkJudge, when set, makes the session's fork the judge (#3402:
 	// [jit_memory] judge_mode fork); nil = the external judge.
 	ForkJudge ForkJudgeFunc
+	// FactsOnly makes the injection carry the notes alone under
+	// FactsOnlyHeader, with no instruction to the reader (no "no response
+	// necessary", no WikiFixLine): for a reader that must not act on the
+	// notes, the voice agent of a live call (#3476 J1).
+	FactsOnly bool
 }
 
 // Outcome is what one run produced.
@@ -436,7 +441,7 @@ func (e *Engine) Run(ctx context.Context, req Request) Outcome {
 	if !ok {
 		return finish(out)
 	}
-	return finish(inject(cands, picked, s, MaxInjectedNotes, false))
+	return finish(inject(cands, picked, s, MaxInjectedNotes, injectionHead(req, false)))
 }
 
 // externalJudge runs the fast-model judge over cands. ok false: the call
@@ -473,9 +478,8 @@ func (e *Engine) externalJudge(ctx context.Context, sk string, rec *RunRecord, s
 // (Dick 2026-11-30 Q6: "Cap at 2 notes (code)"), the rest are logged as
 // capped. limit <= 0 means no limits: the fork judge's picks are all
 // injected whole, with no count ceiling and no InjectMaxChars budget (#3422).
-// byFork picks the header: InjectionHeaderFork when the fork judged,
-// InjectionHeader when the fast model did (#3427).
-func inject(cands []*Hit, picked []int, s Settings, limit int, byFork bool) Outcome {
+// head is the injection's opening (injectionHead).
+func inject(cands []*Hit, picked []int, s Settings, limit int, head injectionStyle) Outcome {
 	for _, c := range cands {
 		if c.Verdict == "" {
 			c.Verdict = "judged_irrelevant"
@@ -499,11 +503,7 @@ func inject(cands []*Hit, picked []int, s Settings, limit int, byFork bool) Outc
 		// 2026-12-08: "Fork picks exempt from limits", #3422).
 		maxChars = 0
 	}
-	header := InjectionHeader
-	if byFork {
-		header = InjectionHeaderFork
-	}
-	return Outcome{Injection: FormatInjection(header, relevant, maxChars)}
+	return Outcome{Injection: FormatInjection(head.text(relevant), relevant, maxChars)}
 }
 
 // forkJudge is the judge step of fork mode (#3402). With CheapJudgeFirst
@@ -558,7 +558,7 @@ func (e *Engine) forkJudge(ctx context.Context, req Request, rec *RunRecord, pro
 		rec.ForkAnswer = "(no fork: " + err.Error() + ")"
 		jitLog.Infof("session=%s no fork judge (%v); the external judge decides", sk, err)
 		if cheapRan {
-			return inject(cands, cheap, s, MaxInjectedNotes, false)
+			return inject(cands, cheap, s, MaxInjectedNotes, injectionHead(req, false))
 		}
 		for _, c := range cands {
 			c.Verdict, c.Detail = "", ""
@@ -567,7 +567,7 @@ func (e *Engine) forkJudge(ctx context.Context, req Request, rec *RunRecord, pro
 		if !ok {
 			return out
 		}
-		return inject(cands, picked, s, MaxInjectedNotes, false)
+		return inject(cands, picked, s, MaxInjectedNotes, injectionHead(req, false))
 	}
 	rec.addCall("fork_judge", rep, err)
 	rec.ForkCostUSD, rec.ForkMS = rep.CostUSD, rep.Duration.Milliseconds()
@@ -600,7 +600,7 @@ func (e *Engine) forkJudge(ctx context.Context, req Request, rec *RunRecord, pro
 		c.Verdict, c.Detail = "", "fork judge"
 	}
 	// The fork knows what it needs: no count ceiling on its picks (#3422).
-	return inject(cands, mapped, s, 0, true)
+	return inject(cands, mapped, s, 0, injectionHead(req, true))
 }
 
 // label names a hit for the judge and the injection: its path, or for a
@@ -1101,22 +1101,56 @@ const InjectionHeader = "[foci JIT memory: notes from your memory files and past
 const InjectionHeaderFork = "[foci JIT memory: notes from your memory files and past conversations that a fork of this conversation judged useful to this message. " +
 	"Auto-injected for your consideration; no response necessary.]"
 
+// FactsOnlyHeader opens a facts-only injection (Request.FactsOnly): it
+// names what the notes are and tells the reader nothing to do (#3476 J1;
+// the live call's voice instructions say how to treat them).
+const FactsOnlyHeader = "[Memory notes]"
+
 // WikiFixLine follows the header when an injection holds a wiki note (#3335
 // requirement 5; Dick 2026-12-02: "I lean towards immediate correction").
+// A facts-only injection never carries it.
 const WikiFixLine = "A wiki fact you find wrong: fix it now (household-wiki skill)."
 
-// FormatInjection renders the relevant sections under header
-// (InjectionHeader or InjectionHeaderFork) within maxChars (runes; 0 =
-// no cap). Sections are kept whole in judge order until the next would not
-// fit; the first one is cut to fit when it alone is too long. With a wiki
-// note among them, WikiFixLine follows the header.
-func FormatInjection(header string, hits []*Hit, maxChars int) string {
-	for _, h := range hits {
-		if h.Wiki {
-			header += "\n" + WikiFixLine
-			break
+// injectionStyle is how an injection opens.
+type injectionStyle struct {
+	header string
+	// wikiFix adds WikiFixLine after the header when a wiki note is
+	// among the notes.
+	wikiFix bool
+}
+
+// injectionHead picks req's injection opening: FactsOnlyHeader alone for a
+// facts-only request, else InjectionHeaderFork when the fork judged
+// (byFork) or InjectionHeader when the fast model did (#3427), with
+// WikiFixLine.
+func injectionHead(req Request, byFork bool) injectionStyle {
+	switch {
+	case req.FactsOnly:
+		return injectionStyle{header: FactsOnlyHeader}
+	case byFork:
+		return injectionStyle{header: InjectionHeaderFork, wikiFix: true}
+	default:
+		return injectionStyle{header: InjectionHeader, wikiFix: true}
+	}
+}
+
+// text is the opening for an injection of hits.
+func (st injectionStyle) text(hits []*Hit) string {
+	if st.wikiFix {
+		for _, h := range hits {
+			if h.Wiki {
+				return st.header + "\n" + WikiFixLine
+			}
 		}
 	}
+	return st.header
+}
+
+// FormatInjection renders the relevant sections under header (the opening
+// lines, injectionStyle.text) within maxChars (runes; 0 = no cap).
+// Sections are kept whole in judge order until the next would not fit; the
+// first one is cut to fit when it alone is too long.
+func FormatInjection(header string, hits []*Hit, maxChars int) string {
 	var b strings.Builder
 	b.WriteString(header)
 	used := utf8.RuneCountInString(header)

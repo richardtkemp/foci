@@ -77,6 +77,8 @@ func newLiveCallHost(ag *agent.Agent, p setupParams, promptSearchDirs []string) 
 				Handoff:        liveCallHandoff(ag, p, agentID, req.SessionKey),
 				JIT:            liveCallJIT(ag, req.SessionKey, vc),
 				Transcript:     req.Transcript,
+				ToolEvent:      req.ToolEvent,
+				Redact:         redact,
 				SilenceTimeout: vc.SilenceTimeout,
 				MaxToolCalls:   vc.MaxToolCalls,
 				MaxResultChars: vc.MaxResultChars,

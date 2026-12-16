@@ -441,3 +441,18 @@ func TestJIT_RootSessions_NamedRunsBranchesDoNot(t *testing.T) {
 		}
 	}
 }
+
+// TestCallJIT_FactsOnly (#3476 J1): the notes a live call gets from CallJIT
+// open with the facts-only header and carry no text-chat directive (the
+// "no response necessary" header), while a text turn's injection still does.
+func TestCallJIT_FactsOnly(t *testing.T) {
+	h := newJITHarness(t, true, 5*time.Second)
+	close(h.release)
+	got := h.a.CallJIT("test/c1", jitmemory.RoleUser, "what about Plex2Shell web search?")
+	if !strings.HasPrefix(got, jitmemory.FactsOnlyHeader+"\n\n--- ") || !strings.Contains(got, "web search plugin") {
+		t.Fatalf("call notes = %q", got)
+	}
+	if strings.Contains(got, "no response necessary") || strings.Contains(got, jitmemory.InjectionHeader) {
+		t.Fatalf("call notes carry a directive: %q", got)
+	}
+}

@@ -12,6 +12,7 @@ import (
 
 	"foci/internal/fap"
 	"foci/internal/livecall"
+	"foci/internal/turnevent"
 )
 
 // Live voice calls (#3465): GET /app/call?agentId=<id>&conversationId=<conv>
@@ -158,6 +159,7 @@ func (h *Hub) ServeLiveCall(w http.ResponseWriter, r *http.Request) {
 
 	callID := fap.NewULID()
 	setup, err := conn.liveCall.Prepare(livecall.Request{
+		ToolEvent:  liveCallToolEvents(conn, b),
 		SessionKey: b.key(),
 		CallID:     callID,
 		InputRate:  rate,
@@ -213,6 +215,26 @@ func (h *Hub) ServeLiveCall(w http.ResponseWriter, r *http.Request) {
 	appLog.Infof("live call %s: device=%s agent=%s conv=%s rate=%d started", callID, dev.DeviceID, agentID, convID, rate)
 	reason := call.Run(ctx, callID)
 	appLog.Infof("live call %s: ended after %s: %s", callID, time.Since(started).Round(time.Second), reason)
+}
+
+// liveCallToolEvents shows a call's tool calls in its chat as any turn's
+// are (#3476 R3): tool.call frames by the same emitter, under the same
+// show_tool_calls gate, resolved when the call starts. nil when the gate is
+// off.
+func liveCallToolEvents(conn *appConn, b *convBinding) func(turnevent.Event) {
+	mode := conn.toolCallMode(b.key())
+	if mode == "" {
+		return nil
+	}
+	tc := newToolCallEmitter(b, mode, conn.redact)
+	return func(ev turnevent.Event) {
+		switch e := ev.(type) {
+		case turnevent.ToolCall:
+			tc.call(e)
+		case turnevent.ToolResult:
+			tc.result(e)
+		}
+	}
 }
 
 // transcriptRole is the chat message role of a call line: the voice agent's

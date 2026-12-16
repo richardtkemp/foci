@@ -10,7 +10,8 @@ import (
 // 2026-12-16): short schemas that a speech model fills reliably. A host tool
 // (ToolMemorySearch ... ToolSendToChat) is passed to the agent's own foci tool
 // of the same name with the arguments as given, so each schema here is a
-// subset of that tool's parameters.
+// subset of that tool's parameters. ToolHandoff, ToolShell and ToolHangUp are
+// run by the call itself.
 const (
 	ToolHandoff      = "handoff"
 	ToolShell        = "shell"
@@ -19,6 +20,7 @@ const (
 	ToolRemind       = "remind"
 	ToolWebSearch    = "web_search"
 	ToolSendToChat   = "send_to_chat"
+	ToolHangUp       = "hang_up"
 )
 
 // HostTools are the tools the voice model may call that map one to one onto
@@ -65,10 +67,17 @@ var toolDefs = map[string]Tool{
 		Description: "Put a link or a note into the chat for the user to read later.",
 		Parameters:  json.RawMessage(`{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}`),
 	},
+	// hang_up (#3476 H1): the call ends once the response that calls it is
+	// complete, so a goodbye spoken in that response is heard whole.
+	ToolHangUp: {
+		Name:        ToolHangUp,
+		Description: "End the call. Only when the user has clearly finished: say goodbye in the same reply, then call this. The call ends after your goodbye has played.",
+		Parameters:  json.RawMessage(`{"type":"object","properties":{}}`),
+	},
 }
 
 // declareOrder is the order the tools are declared in.
-var declareOrder = []string{ToolHandoff, ToolShell, ToolMemorySearch, ToolTodo, ToolRemind, ToolWebSearch, ToolSendToChat}
+var declareOrder = []string{ToolHandoff, ToolShell, ToolMemorySearch, ToolTodo, ToolRemind, ToolWebSearch, ToolSendToChat, ToolHangUp}
 
 // declaredTools returns the declarations of the tools have reports present.
 func declaredTools(have func(name string) bool) []Tool {

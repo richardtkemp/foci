@@ -21,6 +21,7 @@ import (
 	"foci/internal/livecall"
 	"foci/internal/livecall/realtimefake"
 	"foci/internal/platform"
+	"foci/internal/turnevent"
 )
 
 const (
@@ -235,4 +236,33 @@ func transcriptFrame(h *Hub, convID, role, text, callID string) bool {
 		}
 	}
 	return false
+}
+
+// TestLiveCallToolEvents (#3476 R3) proves a call's tool events become the
+// chat's tool.call frames exactly as a turn's do, under the same gate: none
+// with show_tool_calls off, a start and its paired completion with it on.
+func TestLiveCallToolEvents(t *testing.T) {
+	configured, override := "off", ""
+	_, b, c, conn := toolTurnConn(t, capableClient, &configured, &override)
+	if liveCallToolEvents(conn, b) != nil {
+		t.Fatal("tool events shown with show_tool_calls off")
+	}
+	configured = "preview"
+	emit := liveCallToolEvents(conn, b)
+	if emit == nil {
+		t.Fatal("no tool events with show_tool_calls preview")
+	}
+	emit(turnevent.ToolCall{ID: "w1", Name: livecall.ToolWebSearch, Args: json.RawMessage(`{"query":"weather"}`)})
+	emit(turnevent.ToolResult{ID: "w1", Name: livecall.ToolWebSearch, Output: "sunny"})
+	tc := toolCallFrames(drainRaw(t, c))
+	if len(tc) != 2 {
+		t.Fatalf("tool.call frames = %d, want 2", len(tc))
+	}
+	start, done := tc[0], tc[1]
+	if start.d["state"] != fap.ToolCallRunning || start.d["name"] != livecall.ToolWebSearch || start.d["args"] != `{"query":"weather"}` || start.d["mode"] != "preview" {
+		t.Errorf("start = %v", start.d)
+	}
+	if done.d["state"] != fap.ToolCallDone || done.d["result"] != "sunny" || done.d["toolCallId"] != start.d["toolCallId"] {
+		t.Errorf("done = %v (start id %v)", done.d, start.d["toolCallId"])
+	}
 }

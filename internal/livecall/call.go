@@ -8,6 +8,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"foci/internal/turnevent"
 )
 
 // Audio rates (PCM16 mono). The realtime service accepts 8 to 48 kHz input;
@@ -36,6 +38,7 @@ const (
 // Call end reasons, as the app sees them in its "closed" message.
 const (
 	EndHangup   = "hangup"   // the caller hung up or the app's socket went
+	EndAgent    = "agent"    // the voice agent hung up (ToolHangUp) after its goodbye
 	EndSilence  = "silence"  // no caller speech for Setup.SilenceTimeout
 	EndProvider = "provider" // the realtime service ended the conversation
 	EndShutdown = "shutdown" // foci is stopping
@@ -121,6 +124,13 @@ type Setup struct {
 
 	// Transcript writes one finished line into the chat.
 	Transcript func(Line)
+	// ToolEvent receives a turnevent.ToolCall when the voice model calls a
+	// tool and the matching turnevent.ToolResult when the call is answered
+	// (#3476 R3), on the call's loop goroutine, in order; nil = not shown.
+	ToolEvent func(turnevent.Event)
+	// Redact scrubs secrets from the INFO line each tool call logs; nil =
+	// the text is logged as is.
+	Redact func(string) string
 	// Finished reports the ended call (cost, unsent transcript).
 	Finished func(Summary)
 
@@ -181,6 +191,7 @@ type Caller interface {
 type Call struct {
 	setup  Setup
 	caller Caller
+	id     string // the call's id, set by Run
 
 	rtMu sync.Mutex
 	rt   Realtime // nil until connected
@@ -207,11 +218,22 @@ type Call struct {
 	callerPending    int    // caller turns whose transcript has not come
 	heldSince        time.Time
 	usage            Usage
+	tools            map[string]toolCall // function calls not yet answered, by call id
+	hangUpCall       string              // the hang_up call waiting for its response to finish
+	hungUp           bool                // the agent's goodbye is done: end the call
+}
+
+// toolCall is one function call of the voice model, from its start to its
+// answer, for its ToolResult event and log line.
+type toolCall struct {
+	name  string
+	args  string
+	start time.Time
 }
 
 // New prepares a call; Run starts it.
 func New(setup Setup, caller Caller) *Call {
-	return &Call{setup: setup, caller: caller, results: make(chan func(), 64), hangup: make(chan struct{})}
+	return &Call{setup: setup, caller: caller, results: make(chan func(), 64), hangup: make(chan struct{}), tools: map[string]toolCall{}}
 }
 
 // AppendAudio forwards caller audio to the realtime conversation; audio sent
@@ -244,6 +266,7 @@ func (c *Call) post(fn func()) {
 // Setup.Finished. It returns the end reason. ctx ending is a shutdown.
 func (c *Call) Run(ctx context.Context, callID string) string {
 	s := c.setup
+	c.id = callID
 	sum := Summary{}
 	defer func() {
 		sum.Ended = time.Now()
@@ -314,6 +337,9 @@ func (c *Call) Run(ctx context.Context, callID string) string {
 			return end(EndSilence)
 		case fn := <-c.results:
 			fn()
+			if c.hungUp {
+				return end(c.agentHangUp())
+			}
 			c.maybeAnnounce()
 		case <-tick.C:
 			c.flushHeld(false)
@@ -331,6 +357,9 @@ func (c *Call) Run(ctx context.Context, callID string) string {
 				resetSilence()
 			}
 			c.handle(callCtx, ev)
+			if c.hungUp {
+				return end(c.agentHangUp())
+			}
 			c.maybeAnnounce()
 		}
 	}
@@ -356,6 +385,8 @@ func (c *Call) has(name string) bool {
 		return c.setup.Handoff != nil
 	case ToolShell:
 		return c.setup.Shell != nil
+	case ToolHangUp:
+		return true
 	}
 	_, ok := c.setup.Tools[name]
 	return ok
@@ -380,6 +411,11 @@ func (c *Call) handle(ctx context.Context, ev Event) {
 		if c.speaking {
 			c.speaking = false
 			c.caller.SendControl(Control{Type: CtlState, State: StateListening})
+		}
+		if id := c.hangUpCall; id != "" {
+			// The caller has not finished after all: the call goes on.
+			c.hangUpCall = ""
+			c.answer(id, "Not hung up: the caller started speaking again. Carry on with the call.")
 		}
 	case EvSpeechStopped:
 		c.callerSpeaking = false
@@ -427,6 +463,10 @@ func (c *Call) handle(ctx context.Context, ev Event) {
 		}
 		if ev.Status == StatusFailed {
 			callLog.Warnf("realtime response failed")
+		}
+		if c.hangUpCall != "" {
+			// The response that called hang_up (its goodbye) is complete.
+			c.hungUp = true
 		}
 	case EvError:
 		if ev.Error != nil {
@@ -508,13 +548,99 @@ func (c *Call) cap(s string) string {
 }
 
 // answer sends a tool result back (loop goroutine).
-func (c *Call) answer(callID, output string) {
+func (c *Call) answer(callID, output string) { c.reply(callID, output, false) }
+
+// refuse answers a tool call with a refusal, an error result.
+func (c *Call) refuse(callID, why string) { c.reply(callID, "Refused: "+why, true) }
+
+// reply sends a tool result back and reports the call finished (loop
+// goroutine).
+func (c *Call) reply(callID, output string, isError bool) {
+	output = c.cap(output)
+	c.toolDone(callID, output, isError)
+	if rt := c.realtime(); rt != nil {
+		_ = rt.AddToolOutput(callID, output)
+	}
+}
+
+// toolStart records a function call and reports it: a ToolCall event into
+// the chat (#3476 R3). Every call the model makes starts here.
+func (c *Call) toolStart(callID, name, args string) {
+	c.tools[callID] = toolCall{name: name, args: args, start: time.Now()}
+	if c.setup.ToolEvent != nil {
+		c.setup.ToolEvent(turnevent.ToolCall{Name: name, ID: callID, Args: toolEventArgs(args)})
+	}
+}
+
+// toolDone ends a function call: the ToolResult event and one INFO line
+// (#3476 R3). A call it does not know (answered twice) does nothing.
+func (c *Call) toolDone(callID, output string, isError bool) {
+	t, ok := c.tools[callID]
+	if !ok {
+		return
+	}
+	delete(c.tools, callID)
 	if c.toolsOutstanding > 0 {
 		c.toolsOutstanding--
 	}
-	if rt := c.realtime(); rt != nil {
-		_ = rt.AddToolOutput(callID, c.cap(output))
+	outcome := "ok"
+	if isError {
+		outcome = "error"
 	}
+	callLog.Infof("call %s: tool %s id=%s %s in %s: args=%s result=%d chars",
+		c.id, t.name, callID, outcome, time.Since(t.start).Round(time.Millisecond), c.redact(headRunes(t.args, logArgsMax)), utf8.RuneCountInString(output))
+	if c.setup.ToolEvent != nil {
+		c.setup.ToolEvent(turnevent.ToolResult{Name: t.name, ID: callID, Output: output, IsError: isError})
+	}
+}
+
+// logArgsMax bounds the arguments a tool call's log line shows (runes).
+const logArgsMax = 300
+
+// toolEventArgs is a call's arguments as JSON for its ToolCall event: the
+// model's text when it is JSON, else that text as a JSON string.
+func toolEventArgs(args string) json.RawMessage {
+	if json.Valid([]byte(args)) {
+		return json.RawMessage(args)
+	}
+	b, _ := json.Marshal(args)
+	return b
+}
+
+func (c *Call) redact(s string) string {
+	if c.setup.Redact != nil {
+		return c.setup.Redact(s)
+	}
+	return s
+}
+
+func headRunes(s string, n int) string {
+	if utf8.RuneCountInString(s) <= n {
+		return s
+	}
+	return string([]rune(s)[:n]) + "…"
+}
+
+// startHangUp takes the voice model's hang_up: the call ends when the
+// response that called it (its goodbye) is complete, so the goodbye is not
+// cut. The caller speaking first cancels it (handle, EvSpeechStarted).
+func (c *Call) startHangUp(callID string) {
+	if c.hangUpCall != "" {
+		c.answer(callID, "Already hanging up.")
+		return
+	}
+	c.hangUpCall = callID
+	if !c.responding {
+		c.hungUp = true
+	}
+}
+
+// agentHangUp closes the hang_up call (the realtime conversation closes
+// with the call, so it gets no answer) and returns the end reason.
+func (c *Call) agentHangUp() string {
+	c.toolDone(c.hangUpCall, "The call ended.", false)
+	c.hangUpCall = ""
+	return EndAgent
 }
 
 // runTool starts one function call. Its result reaches the model through
@@ -522,17 +648,22 @@ func (c *Call) answer(callID, output string) {
 func (c *Call) runTool(ctx context.Context, ev Event) {
 	name, callID := ev.Name, ev.CallID
 	args := json.RawMessage(ev.Arguments)
-	if name == ToolHandoff {
+	c.toolStart(callID, name, ev.Arguments)
+	switch name {
+	case ToolHandoff:
 		c.startHandoff(callID, args)
+		return
+	case ToolHangUp:
+		c.startHangUp(callID)
 		return
 	}
 	if !c.has(name) {
-		c.answer(callID, "Refused: there is no tool named "+name+" in this call.")
+		c.refuse(callID, "there is no tool named "+name+" in this call.")
 		return
 	}
 	c.toolCalls++
 	if max := c.setup.MaxToolCalls; max > 0 && c.toolCalls > max {
-		c.answer(callID, fmt.Sprintf("Refused: %d tool calls for this request already. Answer the user now with what you have, or hand the task off.", max))
+		c.refuse(callID, fmt.Sprintf("%d tool calls for this request already. Answer the user now with what you have, or hand the task off.", max))
 		return
 	}
 	if name == ToolShell {
@@ -542,7 +673,7 @@ func (c *Call) runTool(ctx context.Context, ev Event) {
 	fn := c.setup.Tools[name]
 	hostArgs, refusal, ok := HostArgs(name, args)
 	if !ok {
-		c.answer(callID, "Refused: "+refusal+".")
+		c.refuse(callID, refusal+".")
 		return
 	}
 	go func() {
@@ -554,7 +685,7 @@ func (c *Call) runTool(ctx context.Context, ev Event) {
 		} else if strings.TrimSpace(out) == "" {
 			out = "(no output)"
 		}
-		c.post(func() { c.answer(callID, out) })
+		c.post(func() { c.reply(callID, out, err != nil) })
 	}()
 }
 
@@ -566,11 +697,11 @@ func (c *Call) startShell(ctx context.Context, callID string, args json.RawMessa
 		Command string `json:"command"`
 	}
 	if err := json.Unmarshal(args, &p); err != nil || strings.TrimSpace(p.Command) == "" {
-		c.answer(callID, "Refused: command is required.")
+		c.refuse(callID, "command is required.")
 		return
 	}
 	if ok, why := c.setup.Shell.Check(p.Command); !ok {
-		c.answer(callID, "Refused: "+why+". A command that needs approval cannot run in a call; hand it off instead.")
+		c.refuse(callID, why+". A command that needs approval cannot run in a call; hand it off instead.")
 		return
 	}
 	done := make(chan string, 1)
@@ -630,14 +761,14 @@ func FormatLines(lines []Line) string {
 // far longer).
 func (c *Call) startHandoff(callID string, args json.RawMessage) {
 	if c.setup.Handoff == nil {
-		c.answer(callID, "Refused: handoff is not available in this call.")
+		c.refuse(callID, "handoff is not available in this call.")
 		return
 	}
 	var p struct {
 		Task string `json:"task"`
 	}
 	if err := json.Unmarshal(args, &p); err != nil || strings.TrimSpace(p.Task) == "" {
-		c.answer(callID, "Refused: task is required.")
+		c.refuse(callID, "task is required.")
 		return
 	}
 	// The held agent lines belong before the handoff in the transcript.
@@ -661,7 +792,7 @@ func (c *Call) startHandoff(callID string, args json.RawMessage) {
 		})
 	})
 	if err != nil {
-		c.answer(callID, "Refused: the agent could not take the task: "+err.Error())
+		c.refuse(callID, "the agent could not take the task: "+err.Error())
 		return
 	}
 	c.unsent = nil
@@ -744,6 +875,9 @@ type Request struct {
 	Recent func(limit int) []ContextMessage
 	// Transcript writes one finished line into the chat.
 	Transcript func(Line)
+	// ToolEvent shows the voice model's tool calls in the chat
+	// (Setup.ToolEvent); nil = not shown.
+	ToolEvent func(turnevent.Event)
 }
 
 // Host is an agent's side of its live calls, built by the gateway.
