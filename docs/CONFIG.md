@@ -1188,7 +1188,7 @@ Supported keys: `show_tool_calls`, `show_thinking`, `stream_output`, `display_wi
 The `statusline` controls the `[meta]`/`[state]` header prepended to every message an agent receives. When empty, the built-in default is used:
 
 ```
-[meta] time={time} gap={gap} model={model} via={via}
+[meta] time={time} gap={gap} {human_gap} model={model} via={via}
 [state] {state}
 [running] {running}
 [ask] {ask}
@@ -1227,6 +1227,7 @@ Available fields:
 |-------|---------|-------|
 | `{time}` | message timestamp (RFC3339) | always |
 | `{gap}` | time since last message, or `none` | always |
+| `{human_gap}` | `human_gap=3d2h`: time since the human last wrote to this agent, in any of its chats; cron, wake, keepalive, agent and system messages do not count | `human_gap=none` if no human input is recorded; empty only when the agent has no session index |
 | `{model}` | resolved model | always |
 | `{via}` | platform (`telegram`/`api`/`cron`/…) | always |
 | `{cost}` | `prev_cost=$X` | empty on first message |

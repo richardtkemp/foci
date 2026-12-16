@@ -52,7 +52,11 @@ import (
 //
 // The [running] line lists the session's background work (#2127): a deploy or
 // restart kills it, and the agent otherwise has to go and look.
-const DefaultStatuslineTemplate = "[meta] time={time} gap={gap} model={model} via={via}\n[state] {state}\n[running] {running}\n[ask] {ask}"
+//
+// {human_gap} is in the [meta] line by Dick's ruling (2026-12-16, #3390: "add
+// it to the default message metadata header too"). It carries its own label
+// because it self-omits when the agent has no activity source wired.
+const DefaultStatuslineTemplate = "[meta] time={time} gap={gap} {human_gap} model={model} via={via}\n[state] {state}\n[running] {running}\n[ask] {ask}"
 
 // statuslineDefaultToken in a custom template expands to the whole default
 // template, so a custom header can add lines to the default and keep every
@@ -133,6 +137,43 @@ var statuslineFields = map[string]func(statuslineInputs) string{
 		return display.FormatDuration(in.now.Sub(in.sm.lastMessageTime))
 	},
 
+	// Time since the human last wrote to this agent, in ANY of its sessions
+	// (#3390). {gap} cannot answer that: it counts every message, and cron
+	// prompts, keepalives, wakes and system notices arrive in the human's own
+	// chat. An agent that read a silence length off its own apparatus told its
+	// human "27 days of silence" when it had been three (polaris #33).
+	//
+	// The source is the human-gated stamp the idle gates already use
+	// (last_user_activity_at, written only for interactive platform turns or a
+	// request declared human; plus the runner's in-process receipts), maxed
+	// over every session of the agent: a human has several chats, so pinning
+	// one would undercount. On a human's own message it reads ~0s, since that
+	// message is already stamped when the header is built.
+	//
+	// Labelled and conditional: "human_gap=none" when no human interaction is
+	// recorded, "" when the agent has no source wired at all (unknown is not
+	// "none").
+	"human_gap": func(in statuslineInputs) string {
+		if in.agent == nil {
+			return ""
+		}
+		last, ok, wired := in.agent.lastHumanActivity()
+		if !wired {
+			return ""
+		}
+		if !ok {
+			return "human_gap=none"
+		}
+		// Clamp: the stamp is taken at dispatch, after the receipt time a queued
+		// message renders as {time}, so it can be later than now. FormatDuration
+		// would print the absolute value, a false gap.
+		d := in.now.Sub(last)
+		if d < 0 {
+			d = 0
+		}
+		return "human_gap=" + display.FormatDuration(d)
+	},
+
 	// Conditional composite fields (label baked in; empty on absence).
 	"cost": func(in statuslineInputs) string {
 		if statuslineFirstMsg(in.sm) {
@@ -182,6 +223,22 @@ var statuslineFields = map[string]func(statuslineInputs) string{
 	"tokens_out":  func(in statuslineInputs) string { return strconv.Itoa(in.sm.prevOutput) },
 	"cache_read":  func(in statuslineInputs) string { return strconv.Itoa(in.sm.prevCacheRead) },
 	"cache_write": func(in statuslineInputs) string { return strconv.Itoa(in.sm.prevCacheWrite) },
+}
+
+// lastHumanActivity is the agent-wide time of the last genuine human
+// interaction (#3390), whether one is recorded, and whether any source is
+// wired: the runner's LastUserActivity when set, else the session index's
+// per-agent max.
+func (a *Agent) lastHumanActivity() (last time.Time, ok, wired bool) {
+	if a.LastUserActivityFn != nil {
+		last, ok = a.LastUserActivityFn()
+		return last, ok, true
+	}
+	if a.SessionIndex != nil && a.AgentID != "" {
+		last, ok = a.SessionIndex.LastUserActivityForAgent(a.AgentID)
+		return last, ok, true
+	}
+	return time.Time{}, false, false
 }
 
 // MetaStatus returns the status chips for a session that platforms with a

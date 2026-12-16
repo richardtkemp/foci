@@ -156,6 +156,7 @@ type Agent struct {
 	OnActivity                    HookList[func(string)]                            // callbacks when a session has activity (session key)
 	Redact                        func(string) string                               // redact secrets from tool output; nil disables
 	SessionIndex                  *session.SessionIndex                             // nil disables state persistence
+	LastUserActivityFn            func() (time.Time, bool)                          // agent-wide time of the last genuine human interaction (periodic.Runner.LastUserActivity: the persisted stamp plus in-process receipts), for the {human_gap} statusline field (#3390); nil = SessionIndex.LastUserActivityForAgent
 	MessageTransforms             []CompiledTransform                               // compiled regex rules for inbound message transformation
 	CompactionHandoffMsg          string                                            // inline handoff message; empty resolves from search dirs or embedded default
 	PromptSearchDirs              []string                                          // directories to search for prompt files (agent workspace, shared)

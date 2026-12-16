@@ -28,10 +28,11 @@ The **character files** that make up your identity are separate from these turn 
 
 ## The `[meta]` / `[state]` / `[ask]` header (the statusline)
 
-Every inbound message carries a header built from a configurable **statusline template** (`internal/agent/statusline.go`). The default template is `[meta] time={time} gap={gap} model={model} via={via}` / `[state] {state}` / `[ask] {ask}`; a line whose only placeholders all render empty is dropped entirely, so on a fresh session with nothing to report only `[meta]` appears.
+Every inbound message carries a header built from a configurable **statusline template** (`internal/agent/statusline.go`). The default template is `[meta] time={time} gap={gap} {human_gap} model={model} via={via}` / `[state] {state}` / `[ask] {ask}`; a line whose only placeholders all render empty is dropped entirely, so on a fresh session with nothing to report only `[meta]` appears.
 
 - `time` — RFC3339 receipt timestamp (the user's send time).
 - `gap` — time since the previous message (`none` on first).
+- `human_gap` — time since the human last wrote to this agent, in any of its chats (`none` if never). Cron prompts, wakes, keepalives, agent and system messages do not count, so this, not `gap`, answers "how long has the human been silent?". On the human's own message it reads ~0s.
 - `model` — the model for this turn (developer prefix stripped).
 - `via` — delivery channel: `telegram`, `android`, `voice`, `api`, or `cron` for system-initiated turns (keepalive, reflection, scheduled wake), `async` for async tool results, `tmux` for watch notifications.
 - `[state]` — a dashboard line (todos open/high, tasks, scratchpad entries), self-omits when every store is empty.

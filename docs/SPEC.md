@@ -147,12 +147,13 @@ Converted text is subject to the tool result size guard (`max_result_chars`): ov
 Each user message injected into the conversation carries metadata the agent can see. This is NOT in the system prompt (that would bust cache) — it's prepended to the user message content. The exact lines are produced by the per-agent `statusline` template (the default reproduces the `[meta]`/`[state]` layout shown below); see `docs/CONFIG.md` for the field list and `${cmd}` embedding.
 
 ```
-[meta] time={time} gap={gap} model={model} via={via}
+[meta] time={time} gap={gap} {human_gap} model={model} via={via}
 ```
 
 Fields:
 - `time` — current UTC timestamp
 - `gap` — time since the previous message in this session (human-readable: "3h12m", "2d4h", "38s")
+- `human_gap` — time since the human last wrote to this agent, in any of its chats (`human_gap=3d2h`, or `none`). Unlike `gap`, cron prompts, wakes, keepalives, agent and system messages do not count (#3390)
 - `model` — current model name (so the agent knows its own capabilities)
 - `via` — transport that delivered the message (telegram, discord, slack, app, voice, api, cron)
 

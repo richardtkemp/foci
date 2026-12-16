@@ -110,6 +110,10 @@ func TestPeriodicRederiveCarriesQuietCompaction(t *testing.T) {
 	if inst.kaRunner == nil {
 		t.Fatal("setupPeriodic did not install the runner")
 	}
+	// The {human_gap} statusline field reads the runner's answer (#3390).
+	if inst.ag.LastUserActivityFn == nil {
+		t.Error("setupPeriodic did not wire Agent.LastUserActivityFn to the runner")
+	}
 }
 
 // TestSetupPeriodicWiresQuietCompaction proves the BOOT wiring (#2218) end to

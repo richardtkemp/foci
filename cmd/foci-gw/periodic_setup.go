@@ -341,6 +341,10 @@ func setupPeriodic(inst *agentInstance, acfg config.AgentConfig, p periodicParam
 			holdRunner.UsageHoldStarted(c.To.LiftAt, func(sk string) bool { return inst.ag.AccountFor(sk) == acct })
 		}
 	})
+	// The {human_gap} statusline field reads the same human-activity answer
+	// as the idle gates (#3390): the persisted stamp plus this process's
+	// receipts. Set before Start, like the hooks above.
+	inst.ag.LastUserActivityFn = runner.LastUserActivity
 	runner.Start(p.ctx)
 	inst.kaRunner = runner
 
