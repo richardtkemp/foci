@@ -22,6 +22,7 @@ import (
 
 	"foci/internal/log"
 	"foci/internal/procx"
+	"foci/internal/secrets"
 )
 
 var (
@@ -358,7 +359,9 @@ func (s *Store) Redact(text string) string {
 	s.mu.RLock()
 	var vals []string
 	for _, cv := range s.values {
-		if len(cv.value) >= 4 && time.Now().Before(cv.expires) {
+		// Short values and placeholders ("none", #3461) would rewrite
+		// ordinary text, so they are not redacted.
+		if len(cv.value) >= 4 && !secrets.IsPlaceholderValue(cv.value) && time.Now().Before(cv.expires) {
 			vals = append(vals, cv.value)
 		}
 	}

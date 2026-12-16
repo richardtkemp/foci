@@ -199,3 +199,26 @@ func TestHTTPRequestBinarySaveWithSecretRefused(t *testing.T) {
 		}
 	})
 }
+
+// #3461: a secret whose value is a placeholder ("none", for a keyless local
+// endpoint) is not scrubbed from a saved file. Before the fix every "none" in a
+// downloaded en_GB.dic became "[REDACTED]" ("can[REDACTED]er/SM").
+func TestHTTPRequestSaveToKeepsPlaceholderSecretText(t *testing.T) {
+	t.Parallel()
+	body := "benzophenone/SM\ncannoneer/SM\nnone\n"
+	srv := saveEchoServer(t, "text/plain", []byte(body))
+	tool := spillScrubTool(t, "none")
+
+	dest := filepath.Join(t.TempDir(), "en_GB.dic")
+	params, _ := json.Marshal(map[string]any{"url": srv.URL, "save_to": dest})
+	if _, err := tool.Execute(context.Background(), params); err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatalf("read saved file: %v", err)
+	}
+	if string(got) != body {
+		t.Errorf("saved file = %q, want it unchanged %q", got, body)
+	}
+}

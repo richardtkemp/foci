@@ -617,3 +617,22 @@ func TestStartCleanupAndClose(t *testing.T) {
 
 	s.Close()
 }
+
+// TestRedactSkipsPlaceholderValues: a cached value on the placeholder list
+// ("none", #3461) is not redacted, so ordinary words keep their text.
+func TestRedactSkipsPlaceholderValues(t *testing.T) {
+	mock := &mockExecutor{listJSON: testListJSON(t)}
+	s := newTestStore(t, mock)
+
+	s.mu.Lock()
+	s.values["placeholder-id"] = cachedValue{
+		value:   "none",
+		expires: time.Now().Add(10 * time.Minute),
+	}
+	s.mu.Unlock()
+
+	text := "cannoneer/SM benzophenone"
+	if got := s.Redact(text); got != text {
+		t.Errorf("placeholder value was redacted: %q", got)
+	}
+}

@@ -285,7 +285,9 @@ func (s *Store) Redact(text string) string {
 	// Sort values by length descending so longer secrets are redacted first
 	redactable := make([]string, 0, len(vals))
 	for _, v := range vals {
-		if len(v) >= 4 { // don't redact very short values that would cause false positives
+		// Very short values and placeholders ("none", "n/a", #3461) would
+		// rewrite ordinary text, so they are not redacted.
+		if len(v) >= 4 && !IsPlaceholderValue(v) {
 			redactable = append(redactable, v)
 		}
 	}
@@ -305,9 +307,16 @@ func (s *Store) Redact(text string) string {
 // value in the file — the globals plus every [agents.<id>.*] table; a
 // per-agent view gets only the values that view can already see (its Redact
 // set), never another agent's overrides. Returns a fresh slice the caller
-// may keep.
+// may keep. Placeholder values ("none", "n/a", ...) are left out (#3461).
 func (s *Store) RedactionValues() []string {
-	return s.src.current().redactionValuesFor(s.agentID)
+	vals := s.src.current().redactionValuesFor(s.agentID)
+	out := vals[:0]
+	for _, v := range vals {
+		if !IsPlaceholderValue(v) {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // AddBlockedPaths adds additional paths to the blocklist.
