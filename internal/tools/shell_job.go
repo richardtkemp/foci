@@ -10,8 +10,20 @@ package tools
 // delivered through Spawner.deliver, so it is held and passed up the depth
 // tree like any spawn's when the leaf has reported (#2624).
 //
-// Dick's rulings (2026-11-26): leaves only; a command no rule of the agent
-// allows is put to the user in the app and runs only on approval; a job
+// Background spawns run them too (#3401, Dick 2026-12-16 16:54: "spawns to
+// get access to foci_shell_job and instruction on when to use it"): a stop
+// ends every process a spawn started (spawn_stop_kill.go), so a command that
+// must outlive the spawn, or keep running after it is stopped, runs in foci
+// as its shell job instead. A stop of the spawn does not stop its jobs (no
+// stop reaches a spawn's own spawns). The job's result is the spawn's child's
+// result (#3163, spawn_wake_parent.go): folded into the spawn's run while it
+// goes on, resuming the spawn once its run has ended, and passed up to the
+// spawn's own spawner once the spawn was stopped. A foreground spawn may not
+// start one, as it may not start any spawn (#3081): its session ends with
+// its spawner's call.
+//
+// Dick's rulings (2026-11-26): leaves only (widened to background spawns by
+// #3401); a command no rule of the agent allows is put to the user in the app and runs only on approval; a job
 // takes no spawn slot ([tools] max_concurrent_spawns); a job running when
 // foci restarts is reported lost, never run again; its own tool, not a spawn
 // mode; timeout 1 h by default, 4 h at most.
@@ -119,17 +131,12 @@ var shellJobParams = json.RawMessage(`{
 // ShellJobTool is shell_job (#3286).
 func (s *Spawner) ShellJobTool() *Tool {
 	return &Tool{
-		Name:       "shell_job",
-		ExecExport: true,
-		Positional: []string{"command"},
-		StdinParam: "command",
-		Description: "Inside a depth leaf only: run a plain shell command in the background, in foci, with no model. " +
-			"Use it to wait on a script (watch CI, then merge) instead of a spawn. The command runs under your own permission rules: " +
-			"one they do not allow is put to the user in the app, and runs only if they approve it. " +
-			"Its result (exit status and the end of its output) comes as a [SPAWN RESULT], to you or, once you have reported, " +
-			"to the node you report to; you may call foci_depth_report while it runs. spawn_status lists it; spawn_stop stops it. " +
-			"It takes no spawn slot. A foci restart while it runs ends it, and it is reported lost, never run again.",
-		Parameters: shellJobParams,
+		Name:        "shell_job",
+		ExecExport:  true,
+		Positional:  []string{"command"},
+		StdinParam:  "command",
+		Description: shellJobDescription,
+		Parameters:  shellJobParams,
 		Execute: func(ctx context.Context, params json.RawMessage) (ToolResult, error) {
 			p, err := UnmarshalParams[struct {
 				Name    string `json:"name"`
@@ -142,6 +149,44 @@ func (s *Spawner) ShellJobTool() *Tool {
 			return s.startShellJob(ctx, p.Name, p.Command, p.Timeout)
 		},
 	}
+}
+
+// shellJobDescription is shell_job's text (= its --help): what it is, and
+// when to use it (#3401).
+// Its first sentence is the line a delegated agent's environment block lists,
+// so it carries the when.
+const shellJobDescription = "Inside a background spawn or a depth leaf only: run a plain shell command in the background, in foci, with no model; " +
+	"use it for a command that must outlive you (a stop of a spawn ends every process it started, its background shells included, but not its shell jobs), " +
+	"or to wait on a script (watch CI, then merge) without a model. For a short command whose output you need now, run it in the foreground. " +
+	"The command runs under your own permission rules: one they do not allow is put to the user in the app, and runs only if they approve it. " +
+	"Its result (exit status and the end of its output) comes as a [SPAWN RESULT]: to you while you run; if your run has ended, " +
+	"it resumes you with it; if you were stopped, it goes to your spawner; in a depth leaf that has reported, to the node you report to " +
+	"(you may call foci_depth_report while it runs). spawn_status lists it; spawn_stop stops it. " +
+	"It takes no spawn slot. At most 4h. A foci restart while it runs ends it, and it is reported lost, never run again."
+
+// shellJobRefusal says why caller may not start a shell job, nil when it
+// may: it is a depth leaf or a background spawn (#3401). A foreground spawn
+// may not (#3081).
+func (s *Spawner) shellJobRefusal(ctx context.Context, caller string) error {
+	if callerIsDirectSpawn(ctx) {
+		return errors.New("shell_job: NOT started: you are a foreground spawn (your spawner waits for your result), and a foreground spawn cannot start a shell job, as it cannot start a spawn. Run the command in the foreground, or say in your result what is left")
+	}
+	if s.inDepthLeaf(caller) || s.inBackgroundSpawn(caller) {
+		return nil
+	}
+	return errors.New("shell_job runs only inside a background spawn or a depth leaf. Here, run the command in the foreground, or in your own backend's background")
+}
+
+// inBackgroundSpawn reports whether sessionKey is a background spawn's
+// branch: in this spawner's tracker, or, for a spawn run as this agent from
+// another one, in its caller's (Spawns, in the gateway).
+func (s *Spawner) inBackgroundSpawn(sessionKey string) bool {
+	for _, tr := range []*SpawnTracker{s.deps.Tracker, Spawns} {
+		if _, info, ok := tr.ForBranch(sessionKey); ok && !info.Direct {
+			return true
+		}
+	}
+	return false
 }
 
 // inDepthLeaf is SpawnDeps.InDepthLeaf, or InDepthLeaf when unset.
@@ -183,8 +228,8 @@ func (s *Spawner) startShellJob(ctx context.Context, rawName, rawCommand, rawTim
 	if caller == "" {
 		return ToolResult{}, errors.New("shell_job: no session in context")
 	}
-	if !s.inDepthLeaf(caller) {
-		return ToolResult{}, errors.New("shell_job runs only inside a depth leaf. Here, run the command in the foreground, or in your own backend's background")
+	if err := s.shellJobRefusal(ctx, caller); err != nil {
+		return ToolResult{}, err
 	}
 	var env *ShellJobEnv
 	if s.deps.ShellJobs != nil {
@@ -248,12 +293,12 @@ func (s *Spawner) startShellJob(ctx context.Context, rawName, rawCommand, rawTim
 	}()
 
 	pending := fmt.Sprintf("Shell job started in the background (no model runs).\nName: %s\nJob: %s\nCommand: %s\nTimeout: %s\n"+
-		"Its [SPAWN RESULT] comes when it ends: to you, or, once you have reported, to the node you report to. "+
+		"Its [SPAWN RESULT] comes when it ends: %s "+
 		"spawn_status shows it; spawn_stop stops it.",
-		running.Label(), id, truncatePromptPreview(oneLine(command)), timeout)
+		running.Label(), id, truncatePromptPreview(oneLine(command)), timeout, shellJobResultRoute)
 	if ask {
 		pending = fmt.Sprintf("Shell job NOT started yet: it is WAITING FOR THE USER'S APPROVAL in the app (%s). It runs only if they approve it; if they deny it, its [SPAWN RESULT] says so.\nName: %s\nJob: %s\nCommand: %s\nTimeout: %s\n"+
-			"Its [SPAWN RESULT] goes to you, or, once you have reported, to the node you report to. spawn_status shows it; spawn_stop withdraws it.",
+			"Its [SPAWN RESULT] comes when it ends: "+shellJobResultRoute+" spawn_status shows it; spawn_stop withdraws it.",
 			chk.Reason, running.Label(), id, truncatePromptPreview(oneLine(command)), timeout)
 	}
 	return RunInBackground(ctx, BackgroundParams{
@@ -266,6 +311,10 @@ func (s *Spawner) startShellJob(ctx context.Context, rawName, rawCommand, rawTim
 		PendingResult: TextResult(pending),
 	})
 }
+
+// shellJobResultRoute says where a shell job's result goes (#3163, #2624).
+const shellJobResultRoute = "to you while you run; if your run has ended, it resumes you with it; if you were stopped, to your spawner; " +
+	"in a depth leaf that has reported, to the node you report to."
 
 // runShellJob waits for the user's approval when ask is set, then runs the
 // command, and returns the job's [SPAWN RESULT]: "" when foci's shutdown cut

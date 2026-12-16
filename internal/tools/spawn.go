@@ -424,8 +424,9 @@ type SpawnDeps struct {
 	// (yet: the gateway sets it once the agent's rules are built). Read at
 	// each call.
 	ShellJobs func() *ShellJobEnv
-	// InDepthLeaf reports whether a session is a depth leaf, the only place
-	// shell_job runs (Dick 2026-11-26: leaves only). Nil = InDepthLeaf.
+	// InDepthLeaf reports whether a session is a depth leaf, where
+	// shell_job runs (Dick 2026-11-26), as it does in a background spawn
+	// (#3401, Spawner.shellJobRefusal). Nil = InDepthLeaf.
 	InDepthLeaf func(sessionKey string) bool
 }
 

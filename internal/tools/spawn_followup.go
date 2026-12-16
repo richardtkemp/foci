@@ -416,7 +416,7 @@ func (s *Spawner) StopTool() *Tool {
 		Name:        "spawn_stop",
 		ExecExport:  true,
 		Positional:  []string{"id"},
-		Description: "Stop one of your running spawns, of any mode, by its name or id: a background one reports [SPAWN RESULT] as stopped; one that returns directly ends its call as stopped. The stop is gentle: it drops the messages waiting for the spawn and interrupts it until it is idle, then ends it, and every process it started ends with it (its background shells, what they run, and their children); the output names them. A message it had already queued can still run a tool call before it is idle. A spawn cannot leave a command running after it. A second spawn_stop while it is still being stopped kills it, as spawn_kill does. spawn_status lists them, their names and their ids. id 'all' stops every running spawn of this session.",
+		Description: "Stop one of your running spawns, of any mode, by its name or id: a background one reports [SPAWN RESULT] as stopped; one that returns directly ends its call as stopped. The stop is gentle: it drops the messages waiting for the spawn and interrupts it until it is idle, then ends it, and every process it started ends with it (its background shells, what they run, and their children); the output names them. A message it had already queued can still run a tool call before it is idle. A command the spawn started with shell_job runs in foci and is not ended. A second spawn_stop while it is still being stopped kills it, as spawn_kill does. spawn_status lists them, their names and their ids. id 'all' stops every running spawn of this session.",
 		Parameters:  spawnStopParams,
 		Execute: func(ctx context.Context, params json.RawMessage) (ToolResult, error) {
 			id, err := spawnStopID(params)
@@ -438,7 +438,7 @@ func (s *Spawner) KillTool() *Tool {
 		Name:        "spawn_kill",
 		ExecExport:  true,
 		Positional:  []string{"id"},
-		Description: "Kill one of your running spawns, of any mode, by its name or id: its process ends at once, with its subagents and every process it started (its background shells, what they run, and their children; the output names them), and the messages it had not taken are dropped. Use it when spawn_stop is not enough: the spawn must make no further tool call, or it is still running after a spawn_stop. A background one reports [SPAWN RESULT] as stopped, and spawn_send can resume it later. id 'all' kills every running spawn of this session.",
+		Description: "Kill one of your running spawns, of any mode, by its name or id: its process ends at once, with its subagents and every process it started (its background shells, what they run, and their children; the output names them; not its shell_job commands), and the messages it had not taken are dropped. Use it when spawn_stop is not enough: the spawn must make no further tool call, or it is still running after a spawn_stop. A background one reports [SPAWN RESULT] as stopped, and spawn_send can resume it later. id 'all' kills every running spawn of this session.",
 		Parameters:  spawnStopParams,
 		Execute: func(ctx context.Context, params json.RawMessage) (ToolResult, error) {
 			id, err := spawnStopID(params)

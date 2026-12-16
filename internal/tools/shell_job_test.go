@@ -158,11 +158,12 @@ func (h *shellJobHarness) mustStart(t *testing.T, key, name, command string) str
 	return id
 }
 
-// A shell job outside a depth leaf is refused, and nothing runs.
+// A shell job outside a depth leaf (and outside a background spawn, #3401)
+// is refused, and nothing runs.
 func TestShellJob_RefusedOutsideLeaf(t *testing.T) {
 	h := newShellJobHarness(t, ShellJobAllow, nil)
 	_, err := h.start(t, depthRoot, "ci", "echo hi", "")
-	if err == nil || !strings.Contains(err.Error(), "only inside a depth leaf") {
+	if err == nil || !strings.Contains(err.Error(), "only inside a background spawn or a depth leaf") {
 		t.Fatalf("err = %v, want the leaf-only refusal", err)
 	}
 	if r := h.jobs.ran(); len(r) != 0 {

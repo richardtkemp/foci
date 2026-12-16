@@ -458,12 +458,15 @@ var toolTable = []toolEntry{
 	{name: "spawn_kill", paths: pathBoth, enabled: spawnEnabled, build: func(d *toolDeps) *tools.Tool {
 		return d.getSpawner().KillTool()
 	}},
-	// shell_job (#3286): a depth leaf runs a plain shell command in the
-	// background, in foci, with no model; tracked, stopped and reported as a
-	// spawn. Delegated agents only (pathExec): their backend refuses a
-	// leaf's background shells (#2625), and their auto-approve rules are what
-	// the command is judged by (Agent.ShellJobs). It refuses outside a leaf.
-	{name: "shell_job", paths: pathExec, enabled: func(d *toolDeps) bool { return spawnEnabled(d) && depthEnabled(d) },
+	// shell_job (#3286): a depth leaf or a background spawn (#3401) runs a
+	// plain shell command in the background, in foci, with no model; tracked,
+	// stopped and reported as a spawn. Delegated agents only (pathExec): their
+	// backend refuses a leaf's background shells (#2625) and a stop ends a
+	// spawn's (#3401), and their auto-approve rules are what the command is
+	// judged by (Agent.ShellJobs). It refuses anywhere else
+	// (Spawner.shellJobRefusal). Not gated on depth mode: spawns need it
+	// without it.
+	{name: "shell_job", paths: pathExec, enabled: spawnEnabled,
 		build: func(d *toolDeps) *tools.Tool { return d.getSpawner().ShellJobTool() }},
 	// send_to_spawner: a spawn, of any mode, messages the session that
 	// spawned it while it runs (#2662). Outside a spawn it refuses.
