@@ -373,6 +373,9 @@ func TestDisplayCommand_AppChatPerDevice(t *testing.T) {
 	cc := displayCC()
 	full := config.ToolCallFull
 	cc.AgentConfig.Display.ShowToolCalls = &full
+	// The agent's resolved value, as live in an app agent: the app provider's
+	// code default "off". It is no per-chat override (#3484).
+	cc.Agent.ShowToolCalls = "off"
 	sk := "app-session"
 
 	res, err := cmd.Execute(context.Background(), Request{SessionKey: sk, Source: SourceApp}, cc)
@@ -392,6 +395,9 @@ func TestDisplayCommand_AppChatPerDevice(t *testing.T) {
 		t.Errorf("single key = %q", res.Text)
 	}
 
+	// Outside the app the agent's value still reads as the effective one
+	// (Telegram applies it over its platform value): left as before #3484.
+	cc.Agent.ShowToolCalls = ""
 	res, _ = cmd.Execute(context.Background(), Request{Args: "show_tool_calls", SessionKey: "tg-session", Source: SourceTelegram}, cc)
 	if res.Text != "show_tool_calls: full" {
 		t.Errorf("telegram chat = %q, want the config value", res.Text)

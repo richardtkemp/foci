@@ -184,7 +184,10 @@ func (c *appConn) displayAudiences(sessionKey string) (tool, think *fap.DisplayA
 	var ov struct{ tool, think string }
 	if c.displayOverride != nil {
 		d := c.displayOverride(sessionKey)
-		ov.tool, ov.think = toolCallOverride(d.ShowToolCalls), thinkingOverride(d.ShowThinking)
+		// ShowToolCallsOverride, not ShowToolCalls: the latter falls back to
+		// the agent's config value ("off" by the app's code default), which
+		// is no per-chat choice and would hide every device's (#3484).
+		ov.tool, ov.think = toolCallOverride(d.ShowToolCallsOverride), thinkingOverride(d.ShowThinking)
 	}
 	devTool, devThink := c.hub.display.audiences(c.hub.frames)
 	tool, think = devTool, devThink

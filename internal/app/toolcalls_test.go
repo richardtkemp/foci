@@ -105,7 +105,14 @@ func toolTurnConn(t *testing.T, client func(*Hub) *wsClient, device, override *s
 		hub:     h,
 		agentID: "ag",
 		displayOverride: func(string) platform.DisplaySettings {
-			return platform.DisplaySettings{ShowToolCalls: *override}
+			// ShowToolCalls falls back to the agent's resolved value, live
+			// the app's code default "off"; only ShowToolCallsOverride is the
+			// chat's own (#3484).
+			stc := *override
+			if stc == "" {
+				stc = "off"
+			}
+			return platform.DisplaySettings{ShowToolCalls: stc, ShowToolCallsOverride: *override}
 		},
 	}
 	return h, b, c, conn

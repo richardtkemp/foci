@@ -547,12 +547,17 @@ const perDeviceValue = "chosen per device in the app's settings"
 func displayFieldValue(sessionKey string, cc CommandContext, key string, app bool) (override, effective string) {
 	switch key {
 	case "show_tool_calls":
+		if app {
+			// Only a stored per-chat value: SessionShowToolCalls falls back to
+			// the agent's config value, which the app ignores (#3484).
+			if override = cc.Agent.SessionShowToolCallsOverride(sessionKey); override != "" {
+				return override, override
+			}
+			return "", perDeviceValue
+		}
 		override = cc.Agent.SessionShowToolCalls(sessionKey)
 		if override != "" {
 			return override, override
-		}
-		if app {
-			return "", perDeviceValue
 		}
 		effective = "off"
 		if cc.AgentConfig.Display.ShowToolCalls != nil {

@@ -943,6 +943,15 @@ func (a *Agent) SessionShowToolCalls(sessionKey string) string {
 	return a.getStringSetting(sessionKey, settingShowToolCalls)
 }
 
+// SessionShowToolCallsOverride returns the chat's own stored show_tool_calls
+// (session_metadata) only, "" when it has none (#3484). Unlike
+// SessionShowToolCalls it never falls back to the agent's resolved config
+// value: in the app that value is the provider's code default "off", and read
+// as a per-chat choice it hid every device's choice.
+func (a *Agent) SessionShowToolCallsOverride(sessionKey string) string {
+	return a.readSessionString(sessionKey, settingShowToolCalls.getter)
+}
+
 // SetSessionShowToolCalls sets the per-session show_tool_calls override and persists it.
 func (a *Agent) SetSessionShowToolCalls(sessionKey, value string) {
 	a.setStringSetting(sessionKey, value, settingShowToolCalls)
