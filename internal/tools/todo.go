@@ -32,7 +32,7 @@ func NewTodoTool(store *memory.TodoStore, agentID string) *Tool {
 				},
 				"text": {
 					"type": "string",
-					"description": "Text for the todo item — required on add unless title is given. On complete/drop it aliases --reason"
+					"description": "Text for the todo item — required on add unless title is given. On edit it replaces the body: an item with a bold '*Title*' line keeps that title (change it with title); an item without one has its whole text replaced. On complete/drop it aliases --reason"
 				},
 				"title": {
 					"type": "string",
@@ -801,6 +801,23 @@ func todoEdit(store *memory.TodoStore, agentID string, id int64, ids []int64, te
 			}
 			finalText = retitleItemText(base, title)
 		}
+		// #3388 (Dick, 2026-12-16): without --title, a --text replace keeps
+		// the item's bold *Title* line and replaces only the body. Before,
+		// it replaced the whole stored text, so a multi-line value silently
+		// became a new title. Needs the just-fetched oldItem: without it the
+		// title cannot be kept, and replacing the whole text is the clobber
+		// this guards against.
+		keptTitle, titleKept := "", false
+		if title == "" && text != "" && !appendText {
+			if getErr != nil {
+				results = append(results, fmt.Sprintf("#%d: error: %v", rid, getErr))
+				continue
+			}
+			if t, ok := itemTitleLine(oldItem.Text); ok {
+				keptTitle, titleKept = t, true
+				finalText = composeTitledText(t, text)
+			}
+		}
 		itemTag, itemSetTags := tag, setTags
 		if deltaTags {
 			// Computed from the just-fetched oldItem; without it there is no
@@ -830,6 +847,14 @@ func todoEdit(store *memory.TodoStore, agentID string, id int64, ids []int64, te
 			// underlying text diff for a rename-only edit is just the title
 			// line moving, which describeTextChange would render unhelpfully.
 			changes = append(changes, fmt.Sprintf("title: → %q", title))
+		case titleKept:
+			// Describe the BODY change: the title line did not move, and
+			// naming it kept tells a caller used to the old whole-text
+			// replace what happened to it.
+			oldBody := todoTitleLineRe.FindStringSubmatch(oldItem.Text)[1]
+			if oldBody != text {
+				changes = append(changes, describeTextChange(oldBody, text, false)+fmt.Sprintf(" (title %q kept)", keptTitle))
+			}
 		case text != "" && oldItem.Text != item.Text:
 			changes = append(changes, describeTextChange(oldItem.Text, item.Text, appendText))
 		}
@@ -878,6 +903,16 @@ func retitleItemText(text, newTitle string) string {
 		body = m[1]
 	}
 	return composeTitledText(newTitle, body)
+}
+
+// itemTitleLine returns the title held in text's leading bold "*Title*" line
+// (the form todoTitleLineRe matches), and false when text has none.
+func itemTitleLine(text string) (string, bool) {
+	if todoTitleLineRe.FindStringSubmatch(text) == nil {
+		return "", false
+	}
+	line, _, _ := strings.Cut(text, "\n")
+	return line[1 : len(line)-1], true
 }
 
 // composeTitledText builds item text from a headline and a body in the bold
