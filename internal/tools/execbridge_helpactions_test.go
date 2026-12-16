@@ -133,7 +133,8 @@ func TestTodoHelpFlagActionsPinned(t *testing.T) {
 	help := generateHelpText(NewTodoTool(store, "agent-help"))
 	for _, pin := range []struct{ flag, want string }{
 		{"--text", "[actions: add, complete, drop, edit]"},
-		{"--status", "[actions: list, search]"},
+		// #3392 added edit (edit --status runs the verb for the status).
+		{"--status", "[actions: list, search, edit]"},
 	} {
 		line := helpFlagLine(t, help, pin.flag)
 		if !strings.HasSuffix(line, pin.want) {

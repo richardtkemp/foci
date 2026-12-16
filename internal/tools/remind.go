@@ -69,7 +69,10 @@ func NewRemindTool(rs *memory.ReminderStore, agentID string, wakeFn ScheduleWake
 		Name:        "remind",
 		Description: "Defer a thought for later. By default (passive) the reminder is added as context to the next message to ANY of your root chats once it is due: not at an exact time, and possibly in a different chat of yours. Use wake=true ONLY when (a) it must happen at a specific time rather than just \"later\", or (b) it must come back to THIS exact session rather than any of your chats; a wake sends this session a message to yourself at the specified time. Set list=true to show pending wakes, or cancel=<id> to cancel one.",
 		ExecExport:  true,
-		JSONOutput:  `list: [{"id", "due_at" (RFC 3339), "text" (full), "state" ("pending" until the timer fires, then "held" while background work delays the wake or "fired" while it waits to run)}], [] when none pending. Otherwise one object: {"set": "reminder", "when", "text"} for a passive reminder, {"set": "wake", "id", "due_at", "text"} for wake=true, {"cancelled": id, "due_at", "text"} for cancel.`,
+		// #3392 (Dick 2026-12-16): --at and --message are the names callers
+		// reach for first; they set when and text.
+		Aliases:    map[string][]string{"when": {"at"}, "text": {"message"}},
+		JSONOutput: `list: [{"id", "due_at" (RFC 3339), "text" (full), "state" ("pending" until the timer fires, then "held" while background work delays the wake or "fired" while it waits to run)}], [] when none pending. Otherwise one object: {"set": "reminder", "when", "text"} for a passive reminder, {"set": "wake", "id", "due_at", "text"} for wake=true, {"cancelled": id, "due_at", "text"} for cancel.`,
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
@@ -79,7 +82,7 @@ func NewRemindTool(rs *memory.ReminderStore, agentID string, wakeFn ScheduleWake
 				},
 				"when": {
 					"type": "string",
-					"description": "When to surface: a duration (e.g. '2h', '30m', '7d', '2w'), 'tomorrow', a date (YYYY-MM-DD), or an ISO timestamp (e.g. '2026-02-26T12:00:00Z'). Required unless list or cancel is set."
+					"description": "When to surface: a duration (e.g. '2h', '30m', '7d', '2w'), 'tomorrow', a date (YYYY-MM-DD), a local date and time (e.g. '2026-02-26 09:00' or '2026-02-26T09:00', in foci's timezone), or an ISO timestamp with a zone (e.g. '2026-02-26T12:00:00Z'). Required unless list or cancel is set."
 				},
 				"wake": {
 					"type": "boolean",
@@ -317,6 +320,15 @@ func resolveWakeDuration(when string) (time.Duration, error) {
 		return dur, nil
 	}
 
+	// #3392: a date and time without a zone is local time (foci's timezone).
+	if t, ok := memory.ParseLocalDateTime(when); ok {
+		dur := time.Until(t)
+		if dur < 0 {
+			return 0, fmt.Errorf("time is in the past")
+		}
+		return dur, nil
+	}
+
 	// Try date
 	if t, err := time.Parse("2006-01-02", when); err == nil {
 		dur := time.Until(t)
@@ -340,5 +352,5 @@ func resolveWakeDuration(when string) (time.Duration, error) {
 		return 0, fmt.Errorf("when %q is no longer supported: use a duration (e.g. '30m', '7d'), 'tomorrow', a date (YYYY-MM-DD) or an ISO timestamp", when)
 	}
 
-	return 0, fmt.Errorf("cannot parse when %q: use a duration (e.g. '30m', '7d'), 'tomorrow', a date (YYYY-MM-DD) or an ISO timestamp", when)
+	return 0, fmt.Errorf("cannot parse when %q: use a duration (e.g. '30m', '7d'), 'tomorrow', a date (YYYY-MM-DD), a local date and time (YYYY-MM-DD HH:MM) or an ISO timestamp", when)
 }

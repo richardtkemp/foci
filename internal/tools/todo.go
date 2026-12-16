@@ -70,7 +70,7 @@ func NewTodoTool(store *memory.TodoStore, agentID string) *Tool {
 				},
 				"status": {
 					"type": "string",
-					"description": "Filter by status. Values: 'active' (open or started), 'open', 'started', 'closed' (done or dropped), 'done', 'dropped', 'all'. Default: active for list, all for search. An unknown value is rejected"
+					"description": "Filter by status. Values: 'active' (open or started), 'open', 'started', 'closed' (done or dropped), 'done', 'dropped', 'all'. Default: active for list, all for search. An unknown value is rejected. On edit (alias update) it changes the item's status instead, by the same path as the verb: done = complete, dropped = drop, open = reopen, started = start"
 				},
 				"query": {
 					"type": "string",
@@ -82,7 +82,7 @@ func NewTodoTool(store *memory.TodoStore, agentID string) *Tool {
 				},
 				"reason": {
 					"type": "string",
-					"description": "Reason for closing — required, e.g. 'implemented in abc1234', 'no longer relevant'"
+					"description": "Reason for closing — required on complete/drop, and on edit with status done/dropped, e.g. 'implemented in abc1234', 'no longer relevant'"
 				},
 				"sort": {
 					"type": "string",
@@ -173,6 +173,9 @@ func NewTodoTool(store *memory.TodoStore, agentID string) *Tool {
 				// New callers should use 'complete' or 'drop'.
 				return todoTransition(store, agentID, p.ID, p.IDs, p.State, p.Reason)
 			case "edit":
+				if p.Status != "" {
+					return todoEditStatus(store, agentID, p.ID, p.IDs, p.Status, p.Reason, p.Text, p.Title, p.Append, p.Priority, p.Tag, p.AddTag, p.RmTag, params)
+				}
 				return todoEdit(store, agentID, p.ID, p.IDs, p.Text, p.Title, p.Append, p.Priority, p.Tag, p.AddTag, p.RmTag, params)
 			case "remove":
 				return todoRemove(store, agentID, p.ID, p.IDs)
@@ -736,6 +739,56 @@ func todoTransition(store *memory.TodoStore, agentID string, id int64, ids []int
 		}
 	}
 	return TextResult(strings.Join(results, "\n")), nil
+}
+
+// todoEditStatus serves edit (and its alias update) with a status (#3392,
+// Dick 2026-12-16): "--status X calls the existing verb for X
+// (complete/drop/reopen/start), never sets the field directly". The status
+// goes through normalizeState and todoTransition, the same path those four
+// verbs take, so the close-reason rule and the completed_at/close_reason
+// bookkeeping are theirs. Any other edit fields given are applied first, by
+// todoEdit; everything that can be refused is checked before either write, so
+// a missing close reason does not leave a half-applied edit.
+//
+// reason is the close reason for done/dropped, as on complete/drop. For
+// open/started (whose verbs take no reason) a reason is appended to the body,
+// as --note does on a plain edit, rather than dropped.
+func todoEditStatus(store *memory.TodoStore, agentID string, id int64, ids []int64, status, reason, text, title string, appendText bool, priority, tag, addTag, removeTag string, params json.RawMessage) (ToolResult, error) {
+	target, err := normalizeState(status)
+	if err != nil {
+		return ToolResult{}, fmt.Errorf("edit --status: %w", err)
+	}
+	if target != "done" && target != "dropped" && reason != "" {
+		if text != "" {
+			return ToolResult{}, fmt.Errorf("edit: status %s takes no close reason, and text was also given; put the note in text", target)
+		}
+		text, appendText, reason = reason, true, ""
+	}
+	if err := memory.RequireCloseReason(target, reason); err != nil {
+		return ToolResult{}, err
+	}
+	if _, err := resolveIDs(id, ids); err != nil {
+		return ToolResult{}, err
+	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(params, &raw); err != nil {
+		return ToolResult{}, fmt.Errorf("unmarshal params: %w", err)
+	}
+	_, setTags := raw["tag"]
+	var out []string
+	if text != "" || title != "" || priority != "" || setTags || addTag != "" || removeTag != "" {
+		res, err := todoEdit(store, agentID, id, ids, text, title, appendText, priority, tag, addTag, removeTag, params)
+		if err != nil {
+			return ToolResult{}, err
+		}
+		out = append(out, res.Text)
+	}
+	res, err := todoTransition(store, agentID, id, ids, target, reason)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	out = append(out, res.Text)
+	return TextResult(strings.Join(out, "\n")), nil
 }
 
 func todoEdit(store *memory.TodoStore, agentID string, id int64, ids []int64, text, title string, appendText bool, priority, tag, addTag, removeTag string, params json.RawMessage) (ToolResult, error) {

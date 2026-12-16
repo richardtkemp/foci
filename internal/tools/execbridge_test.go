@@ -983,7 +983,7 @@ func TestTodoShellFunc_UnknownActionRejectedBeforeFlagParsing(t *testing.T) {
 
 // TestTodoShellFunc_RejectsCrossActionFlag verifies the #1218 fix: a flag that
 // is globally-known to foci_todo but not valid for the current action (e.g.
-// `edit --status done`) is rejected in the flag loop instead of being parsed
+// `get --status done`) is rejected in the flag loop instead of being parsed
 // into its var and silently dropped by the action's JSON builder. The gate is
 // driven by the per-action action_flags allowlist.
 func TestTodoShellFunc_RejectsCrossActionFlag(t *testing.T) {
@@ -1032,7 +1032,7 @@ func TestTodoShellFunc_CloseReasonAliases(t *testing.T) {
 	// Kept as two cases (rather than --reason|--notes alternation) so the
 	// schema-params validator at validateShellFunc still sees `--reason)`
 	// as a literal substring.
-	if !strings.Contains(body, `--reason) reason="$2"; shift 2 ;;`) {
+	if !strings.Contains(body, `--reason) reason="$2"; reason_flag=true; shift 2 ;;`) {
 		t.Error("expected --reason flag parser case")
 	}
 	if !strings.Contains(body, `--notes) reason="$2"; shift 2 ;;`) {
@@ -2595,10 +2595,11 @@ func TestTodoHelpFlagActionsDerivedFromAllowlist(t *testing.T) {
 	store := newTestTodoStore(t)
 	help := generateHelpText(NewTodoTool(store, "agent-help"))
 
-	// --status belongs to list and search (#2817), not to list-all, which IS
-	// list with status=all and would render the flag meaningless.
-	if !strings.Contains(help, "[actions: list, search]") {
-		t.Errorf("--status must be annotated as list and search\n%s", help)
+	// --status belongs to list and search (#2817), and to edit, where it runs
+	// the verb for the status (#3392); not to list-all, which IS list with
+	// status=all and would render the flag meaningless.
+	if !strings.Contains(help, "[actions: list, search, edit]") {
+		t.Errorf("--status must be annotated as list, search and edit\n%s", help)
 	}
 	// Every flag's annotation must match the allowlist exactly.
 	for _, line := range strings.Split(help, "\n") {

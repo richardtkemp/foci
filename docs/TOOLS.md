@@ -190,7 +190,8 @@ EOF
 foci_todo list                    # active items only
 foci_todo list --status all       # include done/dropped
 foci_todo list-all                # shorthand for --status all
-foci_todo complete 3
+foci_todo complete 3 --reason "shipped in abc1234"   # alias: done
+foci_todo update 4 --status dropped --note "superseded"   # runs drop
 foci_todo search "review"
 foci_todo remove 5
 ```

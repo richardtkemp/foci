@@ -972,6 +972,10 @@ var todoActionAliases = map[string]string{
 	// while `foci_todo get <id>` worked. Alias it here so both surfaces
 	// agree.
 	"show": "get",
+	// #3392: "done" is the status complete sets, the value list --status
+	// filters on and the word the tool prints, so `foci_todo done 15` is the
+	// natural call (Dick 2026-12-16: add it as an alias of complete).
+	"done": "complete",
 }
 
 // resolveTodoAction returns the canonical action for an input action,
@@ -1035,11 +1039,11 @@ var todoActions = []struct {
 	{"list-all", "list-all [--tag T] [--priority P] [--sort F] [--reverse] [--limit N] [--truncate N] [--format jsonl|md]", "--tag --priority --sort --reverse --limit --truncate --format", false},
 	{"search", "search <query> [--status S] [--sort F] [--reverse] [--limit N] [--truncate N] [--format jsonl|md]   (query may also be given as --query TEXT; --status takes the list values and defaults to all; a double-quoted phrase matches those words in order and ranks first; --truncate: chars per item, default 300 unpiped / none piped, 0 = none)", "--query --status --sort --reverse --limit --truncate --format", false},
 	{"get", "get <id> [--format jsonl|md]   (alias: show; or --id N)", "--id --format", true},
-	{"complete", "complete <id> [--reason|--notes|--note|--text TEXT]   (or --id N / --ids 1,2,3)", "--id --ids --reason --notes --note --text", true},
+	{"complete", "complete <id> [--reason|--notes|--note|--text TEXT]   (alias: done; or --id N / --ids 1,2,3)", "--id --ids --reason --notes --note --text", true},
 	{"drop", "drop <id> [--reason|--notes|--note|--text TEXT]   (or --id N / --ids 1,2,3)", "--id --ids --reason --notes --note --text", true},
 	{"reopen", "reopen <id>   (status→open, clears completed_at/close_reason; or --id N / --ids 1,2,3)", "--id --ids", true},
 	{"start", "start <id>   (status→started; or --id N / --ids 1,2,3)", "--id --ids", true},
-	{"edit", "edit <id> [--text TEXT] [--title TEXT] [--append-text|--note|--add TEXT] [--append] [--priority P] [--tag T | --add-tag T --remove-tag T]   (alias: update; or --id N / --ids 1,2,3; --tag replaces the whole tag set, --add-tag/--remove-tag change one tag and keep the rest)", "--id --ids --text --title --append --append-text --add --note --notes --priority --tag --add-tag --remove-tag", false},
+	{"edit", "edit <id> [--text TEXT] [--title TEXT] [--append-text|--note|--add TEXT] [--append] [--priority P] [--tag T | --add-tag T --remove-tag T] [--status done|dropped|open|started [--reason|--note TEXT]]   (alias: update; or --id N / --ids 1,2,3; --tag replaces the whole tag set, --add-tag/--remove-tag change one tag and keep the rest; --status runs the verb for it: done = complete, dropped = drop, open = reopen, started = start, and with done/dropped --reason/--note is the close reason)", "--id --ids --text --title --append --append-text --add --note --notes --reason --priority --tag --add-tag --remove-tag --status", false},
 	{"remove", "remove --id N   (or --ids 1,2,3)", "--id --ids", true},
 }
 
@@ -1245,11 +1249,12 @@ func generateShellFunc(t *Tool) string {
     return 0
   fi
   local text="" priority="" tag="" query="" status="" id="" ids="" reason="" sort="" reverse="" limit="" truncate="" append="" append_text="" body="" title="" add_words="" add_tag="" remove_tag=""
+  local reason_flag=""
   while [ $# -gt 0 ]; do
     # #1218: reject flags that are globally-known but not valid for THIS action
-    # (e.g. edit --status done — --status is a list/search filter that edit's
-    # builder silently ignores, so the close looked like it worked but was a
-    # no-op). action_flags is the per-action allowlist from todoActions. Only
+    # (e.g. get --status done: --status is a list/search filter there, and a
+    # silently ignored flag makes the call look like it worked; #3392 later
+    # made edit --status run the verb for the status, so edit lists it). action_flags is the per-action allowlist from todoActions. Only
     # enforced for known actions (non-empty allowlist); an unknown or flagless
     # action falls through to the master unrecognized-flag handler below.
     if [ -n "$action_flags" ]; then
@@ -1293,7 +1298,7 @@ func generateShellFunc(t *Tool) string {
         esac
         id="$2"; shift 2 ;;
       --ids) ids="$2"; shift 2 ;;
-      --reason) reason="$2"; shift 2 ;;
+      --reason) reason="$2"; reason_flag=true; shift 2 ;;
       --notes) reason="$2"; shift 2 ;;
       --note) reason="$2"; shift 2 ;;
       --append-text) append_text="$2"; shift 2 ;;
@@ -1428,10 +1433,18 @@ func generateShellFunc(t *Tool) string {
       fi
       ;;
     edit)
+      # #3392: with --status, reason goes to the tool as-is: for done/dropped
+      # it is the close reason (as on complete/drop), for open/started the
+      # tool appends it to the body. Without --status, --reason has no close
+      # to describe: refuse it rather than quietly append it.
+      if [ -z "$status" ] && [ -n "$reason_flag" ]; then
+        echo "error: edit: --reason is a close reason and needs --status done|dropped; use --note or --append-text to add to the body" >&2
+        return 1
+      fi
       # Append content arrives via --append-text/--add directly, or via
       # --note/--notes (parsed into reason above) as an ergonomic alias on edit.
       # --append is the bare boolean form, paired with --text.
-      if [ -z "$append_text" ] && [ -n "$reason" ]; then
+      if [ -z "$status" ] && [ -z "$append_text" ] && [ -n "$reason" ]; then
         append_text="$reason"
         reason=""
       fi
@@ -1544,6 +1557,8 @@ func generateShellFunc(t *Tool) string {
       [ -n "$tag" ] && params="$(echo "$params" | jq --arg g "$tag" '. + {tag: $g}')"
       [ -n "$add_tag" ] && params="$(echo "$params" | jq --arg g "$add_tag" '. + {add_tag: $g}')"
       [ -n "$remove_tag" ] && params="$(echo "$params" | jq --arg g "$remove_tag" '. + {remove_tag: $g}')"
+      [ -n "$status" ] && params="$(echo "$params" | jq --arg s "$status" '. + {status: $s}')"
+      [ -n "$reason" ] && params="$(echo "$params" | jq --arg r "$reason" '. + {reason: $r}')"
       foci-call "$(jq -nc --argjson p "$params" '{"tool":"todo","params":$p}')"
       ;;
     remove)

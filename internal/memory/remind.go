@@ -208,6 +208,7 @@ func NewReminderStore(dbPath string) (*ReminderStore, error) {
 //   - "now" → now (surfaced at the next message to a root chat)
 //   - "tomorrow" → midnight tomorrow (local time)
 //   - YYYY-MM-DD → that date at midnight (local time)
+//   - YYYY-MM-DD HH:MM or YYYY-MM-DDTHH:MM → that time (local time, #3392)
 func (rs *ReminderStore) Add(agentID, text, when string) error {
 	dueAt := resolveWhen(when)
 	now := timeutil.Now()
@@ -378,6 +379,29 @@ func ParseDuration(s string) (time.Duration, error) {
 	return time.Duration(n * float64(unit)), nil
 }
 
+// localDateTimeLayouts are the zone-less date-and-time forms a reminder's
+// when accepts (#3392, Dick 2026-12-16: "YYYY-MM-DDTHH:MM and 'YYYY-MM-DD
+// HH:MM' as the agent's local time"). The seconds forms are the same
+// instants written out in full.
+var localDateTimeLayouts = []string{
+	"2006-01-02T15:04",
+	"2006-01-02 15:04",
+	"2006-01-02T15:04:05",
+	"2006-01-02 15:04:05",
+}
+
+// ParseLocalDateTime parses a date and time without a zone in foci's
+// configured timezone (timeutil.Location, the one timezone foci has). ok is
+// false for any other form, including one that carries a zone.
+func ParseLocalDateTime(s string) (time.Time, bool) {
+	for _, layout := range localDateTimeLayouts {
+		if t, err := time.ParseInLocation(layout, s, timeutil.Location()); err == nil {
+			return t, true
+		}
+	}
+	return time.Time{}, false
+}
+
 // resolveWhen converts a human tag to a concrete time.
 func resolveWhen(when string) time.Time {
 	now := timeutil.Now()
@@ -391,6 +415,10 @@ func resolveWhen(when string) time.Time {
 	default:
 		// Try parsing as an ISO 8601 / RFC3339 timestamp
 		if t, err := time.Parse(time.RFC3339, when); err == nil {
+			return t
+		}
+		// #3392: a date and time without a zone, in local time.
+		if t, ok := ParseLocalDateTime(when); ok {
 			return t
 		}
 		// Try parsing as a date (midnight local time)

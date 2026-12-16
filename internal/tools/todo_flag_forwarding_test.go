@@ -79,6 +79,11 @@ func todoFlagForwardBase(action, flag string) string {
 		}
 		return "base"
 	case "get", "complete", "drop", "reopen", "start", "edit", "remove":
+		// #3392: on edit, --reason is a close reason and is refused
+		// without --status.
+		if action == "edit" && flag == "--reason" {
+			return "9 --status done"
+		}
 		if flag == "--id" || flag == "--ids" {
 			return ""
 		}
