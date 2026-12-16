@@ -20,7 +20,7 @@
 | `memory.db` | `memory_fts`, `memory_meta` | FTS5 index |
 | `search.bleve/` | — | Bleve search index |
 
-**Reading `messages`.** Empty `user_id` = non-human sender (cron `foci send`, keepalive); filtering on `user_id`/`username` hides every injected prompt. Correlate recv→sent by `session`, never by time window: a shared chat carries concurrent peers. **A missing `sent` row does mean no chat text was emitted** (every delivery path wraps the conversation logger). Exception: a turn whose whole output is a stripped sentinel (`HEARTBEAT_OK`) writes nothing. Confirm from the turn's log lines.
+**Reading `messages`.** Empty `user_id` = non-human sender (cron `foci send`, keepalive); filtering on `user_id`/`username` hides every injected prompt. Correlate recv→sent by `session`, never by time window: a shared chat carries concurrent peers. **A missing `sent` row does mean no chat text was emitted** (every delivery path wraps the conversation logger). Exception: a turn whose whole output is a stripped sentinel (`HEARTBEAT_OK`) writes nothing. Confirm from the turn's log lines. **A `sent` row does NOT mean delivered**: it means the agent emitted the text. A turn ending `[[NO_RESPONSE]]` still writes a `sent` row with that token, and a non-delivered turn (reflection) sets `turn_kind`. What reached the app is in `app-frames.db` (see app-delivery.md) (#3386).
 
 **Timestamps are `2026-08-26T13:12:03+01:00`** (`T` separator, offset) in foci's SQLite DBs. A space-separated bound (`ts >= '2026-08-26 07:45'`) matches nothing and looks like "no rows". Re-run unbounded before you believe a zero.
 
