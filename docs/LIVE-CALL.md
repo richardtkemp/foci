@@ -83,16 +83,18 @@ with one extra field:
 {"t":"message","d":{"conversationId":"...","messageId":"...","role":"user","text":"what's on my calendar","callId":"<the ready message's callId>"}}
 ```
 
-- `role` is `"user"` for the caller's words and `"assistant"` for the voice
-  agent's.
+- `role` is `"user"` for the caller's words and `"agent"` for the voice
+  agent's, as for every message of the chat. (The call socket's `caption`
+  uses `"assistant"`.)
 - `callId` marks the frame as a line of a call transcript, so the app can show
   the lines of one call together (a call header, a different bubble style).
   An app that predates the field shows plain messages.
 - Lines are written in speaking order. The caller's words are a transcription
   that can trail the agent's answer by a moment; foci holds the agent's line
   until the caller's line before it has been written.
-- The frames replay like any others, so every device of the user shows the
-  transcript, during and after the call.
+- The frames are stored and replayed verbatim like any others (`callId`
+  included), so every device of the user shows the transcript, during and
+  after the call.
 
 ## Handoffs and results after hang-up
 

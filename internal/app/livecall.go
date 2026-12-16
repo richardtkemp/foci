@@ -163,7 +163,7 @@ func (h *Hub) ServeLiveCall(w http.ResponseWriter, r *http.Request) {
 		InputRate:  rate,
 		Recent:     func(limit int) []livecall.ContextMessage { return h.recentCallContext(convID, limit) },
 		Transcript: func(l livecall.Line) {
-			b.send(fap.ServerMessage{ConversationID: convID, MessageID: fap.NewULID(), Role: l.Role, Text: l.Text, CallID: callID})
+			b.send(fap.ServerMessage{ConversationID: convID, MessageID: fap.NewULID(), Role: transcriptRole(l.Role), Text: l.Text, CallID: callID})
 		},
 	})
 	if err != nil {
@@ -213,6 +213,16 @@ func (h *Hub) ServeLiveCall(w http.ResponseWriter, r *http.Request) {
 	appLog.Infof("live call %s: device=%s agent=%s conv=%s rate=%d started", callID, dev.DeviceID, agentID, convID, rate)
 	reason := call.Run(ctx, callID)
 	appLog.Infof("live call %s: ended after %s: %s", callID, time.Since(started).Round(time.Second), reason)
+}
+
+// transcriptRole is the chat message role of a call line: the voice agent's
+// lines are the agent's messages ("agent", as every agent message in the
+// chat), the caller's are "user".
+func transcriptRole(role string) string {
+	if role == livecall.RoleAssistant {
+		return "agent"
+	}
+	return role
 }
 
 // recentCallContext is the chat's newest limit messages for a call's start,

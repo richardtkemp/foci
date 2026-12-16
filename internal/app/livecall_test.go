@@ -183,6 +183,14 @@ func TestLiveCallEndToEnd(t *testing.T) {
 	if !transcriptFrame(h, "conv-1", "user", "hello there", ready.CallID) {
 		t.Error("the caller line is not in the conversation as a message with the call id")
 	}
+	// The voice agent's line is an agent message of the chat.
+	_ = srvConn.Send(realtimefake.Event("response.output_audio_transcript.done", "transcript", "hi Dick"))
+	if c, _ := nextControl(t, ws, livecall.CtlCaption); c.Text != "hi Dick" {
+		t.Errorf("caption = %+v", c)
+	}
+	if !transcriptFrame(h, "conv-1", "agent", "hi Dick", ready.CallID) {
+		t.Error("the agent line is not in the conversation as an agent message with the call id")
+	}
 
 	if err := ws.WriteMessage(websocket.TextMessage, []byte(`{"type":"hangup"}`)); err != nil {
 		t.Fatal(err)
