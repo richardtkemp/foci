@@ -41,8 +41,8 @@ Other sessions of this agent also reflect into the same daily file. Before you w
 ### How to write
 Append with a quoted heredoc (`cat >> memory/YYYY-MM-DD.md <<'EOF'` … `EOF`), or use the Edit or Write tool, or `echo "text" >> memory/YYYY-MM-DD.md`. Never generate memory text with a script (python, sed, awk): foci keeps track of which notes this session already has from the text of your write call, and a generated write hides it.
 
-### Do NOT edit MEMORY.md
-Daily files only. MEMORY.md curation is handled by the consolidation job.
+### Do NOT edit character files
+Daily files only. Never write to MEMORY.md or any other character file (SOUL.md, CRAFT.md, USER.md, COHERENCE.md, or anything else under `character/`). The consolidation job curates MEMORY.md, and the scheduled character review changes the others. Your copy of the conversation is a snapshot: the parent may still be working on the thread you would write about. If something belongs in a character file, write it in today's daily file, and those jobs fold it in.
 
 ## Todos
 
