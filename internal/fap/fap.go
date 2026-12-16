@@ -132,6 +132,14 @@ const (
 	// client gets a conversation.ack at the same seq instead (see
 	// app.convBinding.sendThen), so a pre-#999 build never meets the type.
 	TypeToolCall = "tool.call"
+	// TypeThinking (server->app) is one thinking block of a turn as transcript
+	// content (#3478): sent once when the block ends, in seq order with the
+	// turn's tool.call and text frames. Durable and seq'd like tool.call, and
+	// gated the same way: only to a client that advertised the "thinking"
+	// ClientHello feature and whose device chose preview or full for thinking
+	// (DisplayPut) or whose chat has a show_thinking override; any other client
+	// gets a conversation.ack at the same seq instead.
+	TypeThinking = "thinking"
 
 	// app -> server
 	TypeCommand                = "command"
@@ -244,6 +252,10 @@ const (
 	// in persistent voice mode (#3047): every agent message delivered to one of
 	// them is spoken as a voiceMode clip, not only the reply to a voice turn.
 	TypeVoiceModePut = "voicemode.put"
+	// TypeDisplayPut (app->server) reports this device's choice of tool-call
+	// and thinking content (#3478): off, preview or full for each. Sent only
+	// to a server whose hello advertised the "deviceDisplay" feature.
+	TypeDisplayPut = "display.put"
 	// TypeTyping is the app->server "user is typing" signal (ClientTyping). It is
 	// distinct from the server->app agent activity indicator, which is now the
 	// unified Activity frame (TypeActivity) with an "typing" ActivityKind.
@@ -1238,10 +1250,14 @@ const (
 // reported" rather than show an empty result. A tool that really printed
 // nothing has an absent Result and no ResultNotReported.
 //
-// Mode is the session's resolved show_tool_calls ("preview" or "full") at
-// the turn's start, with the Telegram meaning: preview = the client may
-// replace the card once the reply arrives; full = the card is kept. The
-// server only labels it; rendering is the client's.
+// Mode is the receiving device's tool-call choice ("preview" or "full") at
+// the turn's start (DisplayPut, #3478), or the chat's per-chat
+// show_tool_calls override when it has one, with the Telegram meaning:
+// preview = the client may replace the card once the reply arrives; full = the
+// card is kept. The server only labels it; rendering is the client's.
+//
+// Audience is server-internal and never reaches a client: see
+// DisplayAudience.
 type ToolCall struct {
 	ConversationID  string `json:"conversationId"`
 	ToolCallID      string `json:"toolCallId"`
@@ -1257,9 +1273,74 @@ type ToolCall struct {
 	IsError         bool   `json:"isError,omitempty"`
 	// ResultNotReported: the backend did not report this call's output (#3188).
 	ResultNotReported bool `json:"resultNotReported,omitempty"`
+	// Audience: server-internal, see DisplayAudience.
+	Audience *DisplayAudience `json:"audience,omitempty"`
 }
 
 func (ToolCall) Type() string { return TypeToolCall }
+
+// Device display choices (DisplayPut, ToolCall.Mode, Thinking.Mode, #3478).
+const (
+	DisplayOff     = "off"
+	DisplayPreview = "preview"
+	DisplayFull    = "full"
+)
+
+// DisplayAudience says which devices a tool.call or thinking frame is for,
+// and in which mode (#3478). It is SERVER-INTERNAL: the server stores it in
+// the canonical frame (the replay buffer and the durable store), and every
+// path that hands the frame to a device (live fan-out, resume replay, GET
+// /app/replay) replaces it with that device's own view, which never carries
+// an Audience: the frame with Mode set to the device's mode, or a
+// conversation.ack at the same seq when the device gets nothing.
+//
+// It is fixed when the turn starts, so a device's later change of setting
+// never adds or removes content of an earlier turn. All, when set, is the
+// mode for every device (the chat's per-chat override); otherwise Devices
+// maps a device id to its mode, and a device not in it gets nothing.
+type DisplayAudience struct {
+	All     string            `json:"all,omitempty"`
+	Devices map[string]string `json:"devices,omitempty"`
+}
+
+// ModeFor returns the mode deviceID gets from a, or "" for nothing.
+func (a *DisplayAudience) ModeFor(deviceID string) string {
+	if a == nil {
+		return ""
+	}
+	if a.All != "" {
+		return a.All
+	}
+	if deviceID == "" {
+		return ""
+	}
+	return a.Devices[deviceID]
+}
+
+// Thinking is one thinking block of a turn, as transcript content (#3478).
+// See TypeThinking. Consecutive thinking with no text or tool call between is
+// one block. ThinkingID is a server-minted ULID; the client upserts by it, so
+// a later server may re-send a block (same id, longer text) while it is still
+// being written.
+//
+// Text is secret-redacted exactly as tool-call args and results are, then
+// bounded (app.thinkingTextMax bytes, cut on a rune boundary). TextTruncated
+// says a cut happened, and TextBytes then gives the uncut size.
+//
+// Mode has ToolCall.Mode's meaning, for the device's thinking choice (or the
+// chat's per-chat show_thinking override: compact and true both mean full).
+type Thinking struct {
+	ConversationID string `json:"conversationId"`
+	ThinkingID     string `json:"thinkingId"`
+	Mode           string `json:"mode"` // "preview" | "full"
+	Text           string `json:"text,omitempty"`
+	TextTruncated  bool   `json:"textTruncated,omitempty"`
+	TextBytes      int    `json:"textBytes,omitempty"` // uncut size, set only when TextTruncated
+	// Audience: server-internal, see DisplayAudience.
+	Audience *DisplayAudience `json:"audience,omitempty"`
+}
+
+func (Thinking) Type() string { return TypeThinking }
 
 // SubagentPrompt carries a SendMessage follow-up sent to a subagent that is
 // STILL RUNNING (#1419) — no new run begins (CC never refires task_started for
@@ -2071,6 +2152,19 @@ type ViewingPut struct {
 // Fire-and-forget, not conversation-reliability-scoped.
 type VoiceModePut struct {
 	ConversationIDs []string `json:"conversationIds,omitempty"`
+}
+
+// DisplayPut reports this device's choice of tool-call and thinking content
+// (app->server, #3478): DisplayOff, DisplayPreview or DisplayFull for each. A
+// full replace; a missing or unknown value is off. The server keeps the last
+// report per device (the hello's DeviceID) across disconnects and restarts,
+// and applies it from the device's next turn. A device that never reported
+// gets neither. Sent after each hello and on each change, only to a server
+// that advertised the "deviceDisplay" feature. Fire-and-forget, not
+// conversation-scoped.
+type DisplayPut struct {
+	ToolCalls string `json:"toolCalls,omitempty"`
+	Thinking  string `json:"thinking,omitempty"`
 }
 
 // AskgwResponse answers one askgw prompt (app->server, #2707). Data is the

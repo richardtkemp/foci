@@ -79,15 +79,16 @@ type appConn struct {
 	routeLateAnswer func(la tools.LateAnswer) bool
 	commands        *command.Registry
 	cmdCtx          command.CommandContext
-	// toolCallConfig returns the app platform's resolved show_tool_calls from
-	// the live config snapshot, read once per turn (#999). nil = off.
-	toolCallConfig func() string
 	// displayOverride returns the session's display overrides from
 	// session_metadata (platform.AgentConnectionParams.DisplayOverrideFn, the
-	// same source Telegram's resolveDisplay reads). nil = none.
+	// same source Telegram's resolveDisplay reads): the per-chat
+	// show_tool_calls / show_thinking that win over every device's choice in
+	// an app chat (#3478). The config keys themselves do not apply to the app.
+	// nil = none.
 	displayOverride func(sessionKey string) platform.DisplaySettings
 	// redact is the agent's secret redaction (agent.Agent.Redact), applied to
-	// tool-call args and results before they go on the wire (#999). Reads the
+	// tool-call args and results and thinking text before they go on the wire
+	// (#999, #3478). Reads the
 	// field at call time: it is wired after the platform. nil = none.
 	redact func(string) string
 	stt    voice.STT // inbound voice transcription; nil = unsupported
@@ -1045,25 +1046,16 @@ func (c *appConn) NewTurnSink(env agent.Envelope) (turnevent.Sink, func()) {
 		return c.hub.voiceSpeechText(ctx, text, b.key(), b.agent())
 	}
 	sink.afterTurn = func() { c.hub.finishTurnRead(b) }
-	if mode := c.toolCallMode(env.SessionKey); mode != "" {
-		sink.toolCalls = newToolCallEmitter(b, mode, c.redact)
+	// Who gets this turn's tool calls and thinking is fixed now, at its
+	// start (#3478): a device's change of setting applies from its next turn.
+	tool, think := c.displayAudiences(env.SessionKey)
+	if tool != nil {
+		sink.toolCalls = newToolCallEmitter(b, tool, c.redact)
+	}
+	if think != nil {
+		sink.thinking = newThinkingEmitter(b, think, c.redact)
 	}
 	return sink, sink.cleanup
-}
-
-// toolCallMode resolves the tool-call gate for one turn (#999): the app
-// platform's show_tool_calls from the LIVE resolved config (so a /config set or
-// app-editor edit applies from the next turn, no restart), overridden by the
-// session's session_metadata value. "" = off.
-func (c *appConn) toolCallMode(sessionKey string) string {
-	var configured, override string
-	if c.toolCallConfig != nil {
-		configured = c.toolCallConfig()
-	}
-	if c.displayOverride != nil {
-		override = c.displayOverride(sessionKey).ShowToolCalls
-	}
-	return toolCallMode(configured, override)
 }
 
 func (c *appConn) Connection() platform.Connection { return c }

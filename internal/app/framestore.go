@@ -112,6 +112,15 @@ func newFrameStore(path string, ttl time.Duration) (*frameStore, error) {
 			message_id TEXT    NOT NULL,
 			command    TEXT    NOT NULL
 		)`,
+		// Each app device's last reported choice of tool-call and thinking
+		// content (fap.DisplayPut, #3478): off / preview / full. Kept here so
+		// it outlives the socket and a restart; a device with no row gets
+		// neither. Not trimmed: one small row per device that ever reported.
+		`CREATE TABLE IF NOT EXISTS app_device_display (
+			device_id  TEXT NOT NULL PRIMARY KEY,
+			tool_calls TEXT NOT NULL,
+			thinking   TEXT NOT NULL
+		)`,
 		`CREATE TABLE IF NOT EXISTS app_conv_seq (
 			conv_id TEXT    NOT NULL PRIMARY KEY,
 			max_seq INTEGER NOT NULL

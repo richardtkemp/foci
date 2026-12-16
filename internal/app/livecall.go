@@ -218,15 +218,15 @@ func (h *Hub) ServeLiveCall(w http.ResponseWriter, r *http.Request) {
 }
 
 // liveCallToolEvents shows a call's tool calls in its chat as any turn's
-// are (#3476 R3): tool.call frames by the same emitter, under the same
-// show_tool_calls gate, resolved when the call starts. nil when the gate is
-// off.
+// are (#3476 R3): tool.call frames by the same emitter, to the same audience
+// (each device's choice, or the chat's per-chat override, #3478), resolved
+// when the call starts. nil when no device gets them.
 func liveCallToolEvents(conn *appConn, b *convBinding) func(turnevent.Event) {
-	mode := conn.toolCallMode(b.key())
-	if mode == "" {
+	tool, _ := conn.displayAudiences(b.key())
+	if tool == nil {
 		return nil
 	}
-	tc := newToolCallEmitter(b, mode, conn.redact)
+	tc := newToolCallEmitter(b, tool, conn.redact)
 	return func(ev turnevent.Event) {
 		switch e := ev.(type) {
 		case turnevent.ToolCall:

@@ -158,6 +158,8 @@ func decodeClient(t string, d json.RawMessage) (any, error) {
 		dst = &ViewingPut{}
 	case TypeVoiceModePut:
 		dst = &VoiceModePut{}
+	case TypeDisplayPut:
+		dst = &DisplayPut{}
 	case TypeConfigGet:
 		dst = &ConfigGet{}
 	case TypeConfigPut:
@@ -255,6 +257,8 @@ func derefClient(dst any) any {
 	case *ViewingPut:
 		return *v
 	case *VoiceModePut:
+		return *v
+	case *DisplayPut:
 		return *v
 	case *ConfigGet:
 		return *v

@@ -182,6 +182,9 @@ func (h *Hub) dispatchInbound(client *wsClient, data []byte) {
 	case fap.VoiceModePut:
 		h.handleVoiceModePut(client, f)
 
+	case fap.DisplayPut:
+		h.handleDisplayPut(client, f)
+
 	case fap.ConversationList:
 		h.pushRoster(client)
 

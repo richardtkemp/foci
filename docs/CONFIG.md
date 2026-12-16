@@ -1174,7 +1174,7 @@ Set in `[platforms.display]`, overridable per-agent via `[agents.platforms.displ
 
 Supported keys: `show_tool_calls`, `show_thinking`, `stream_output`, `display_width`. Aliases: `stream` → `stream_output`, `width` → `display_width`.
 
-`show_tool_calls` applies to the app too (#999). The app's default is `"off"`; with `"preview"` or `"full"` (in `[platforms.display]` for the `app` platform, the agent or global `[display]`, or a per-session `/display` override) the app receives each tool call's name, arguments, result and error flag as structured transcript content, labelled with the mode, from the next turn — no restart. The app client decides how to draw it (preview = it may replace the card when the reply arrives; full = kept). Arguments are capped at 4 KiB and results at 8 KiB, secret-redacted; only clients that support tool-call content receive it.
+`show_tool_calls` and `show_thinking` do not apply to the app (#3478): the config keys are ignored for it at every layer. Each app device chooses Off / Preview / Full for tool calls and for thinking in the app's settings, and the server sends each device what it chose, from its next turn (a device that never chose gets neither). A per-session `/display show_tool_calls …` or `/display show_thinking …` override still applies in an app chat and wins over every device's choice (`compact` and `true` count as full); `/display` in an app chat reports the values as chosen per device unless the chat has an override. Tool-call arguments are capped at 4 KiB and results at 8 KiB, thinking blocks at 16 KiB, all secret-redacted; only clients that support the content receive it. Telegram and Discord are unchanged.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|

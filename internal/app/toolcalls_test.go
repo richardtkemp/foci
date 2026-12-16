@@ -10,7 +10,6 @@ import (
 	"unicode/utf8"
 
 	"foci/internal/agent"
-	"foci/internal/config"
 	"foci/internal/fap"
 	"foci/internal/platform"
 	"foci/internal/turnevent"
@@ -77,19 +76,34 @@ func capableClient(h *Hub) *wsClient {
 	return c
 }
 
-// toolTurnConn builds a binding with one attached client and an appConn whose
-// app-platform show_tool_calls reads *configured and whose session override
-// reads *override.
-func toolTurnConn(t *testing.T, client func(*Hub) *wsClient, configured, override *string) (*Hub, *convBinding, *wsClient, *appConn) {
+// testDevice is the device id toolTurnConn gives its client.
+const testDevice = "dev-1"
+
+// reportDevice records deviceID's display.put as handleDisplayPut does.
+// toolCalls "" = the device never reported (no row at all).
+func reportDevice(h *Hub, deviceID, toolCalls, thinking string) {
+	if toolCalls == "" && thinking == "" {
+		return
+	}
+	h.display.put(h.frames, deviceID, deviceDisplay{ToolCalls: normDisplay(toolCalls), Thinking: normDisplay(thinking)})
+}
+
+// toolTurnConn builds a binding with one attached client (device testDevice)
+// and an appConn whose session override reads *override. The client's device
+// reports *device as its tool-call choice ("" = never reported); since #3478
+// that, not the app platform's show_tool_calls, opens the gate. A test that
+// changes *device later reports it again (reportDevice).
+func toolTurnConn(t *testing.T, client func(*Hub) *wsClient, device, override *string) (*Hub, *convBinding, *wsClient, *appConn) {
 	t.Helper()
 	h := newTestHub()
 	b := h.ensureBinding(nil, "ag", "conv-1")
 	c := client(h)
+	c.deviceID = testDevice
 	b.attach(c)
+	reportDevice(h, testDevice, *device, "")
 	conn := &appConn{
-		hub:            h,
-		agentID:        "ag",
-		toolCallConfig: func() string { return *configured },
+		hub:     h,
+		agentID: "ag",
 		displayOverride: func(string) platform.DisplaySettings {
 			return platform.DisplaySettings{ShowToolCalls: *override}
 		},
@@ -156,7 +170,8 @@ func TestAppSink_ToolCalls_FullPairsStartAndCompletion(t *testing.T) {
 
 // Off (the app default) sends exactly the pre-#999 frames: the transient
 // activity frame for the call, back to warming on the result — no tool.call.
-// Fail-arm: forcing toolCallMode to return "full" makes this fail.
+// "" is a device that never reported (#3478 Q6: off).
+// Fail-arm: forcing displayAudiences to return {All: "full"} makes this fail.
 func TestAppSink_ToolCalls_OffSendsActivityOnly(t *testing.T) {
 	for _, configured := range []string{"off", ""} {
 		override := ""
@@ -189,7 +204,7 @@ func TestAppSink_ToolCalls_PreviewLabelsMode(t *testing.T) {
 // rebuild of anything: both directions, and it wins over the config value.
 func TestAppSink_ToolCalls_SessionOverrideFlipsGate(t *testing.T) {
 	configured, override := "off", ""
-	_, b, c, conn := toolTurnConn(t, capableClient, &configured, &override)
+	h, b, c, conn := toolTurnConn(t, capableClient, &configured, &override)
 
 	runToolTurn(t, conn, b)
 	if n := len(toolCallFrames(drainRaw(t, c))); n != 0 {
@@ -201,35 +216,10 @@ func TestAppSink_ToolCalls_SessionOverrideFlipsGate(t *testing.T) {
 		t.Fatalf("override full: %d tool.call frames, want 4", n)
 	}
 	configured, override = "full", "off"
+	reportDevice(h, testDevice, configured, "")
 	runToolTurn(t, conn, b)
 	if n := len(toolCallFrames(drainRaw(t, c))); n != 0 {
 		t.Fatalf("config full, override off: %d tool.call frames, want 0 (override wins)", n)
-	}
-}
-
-// A live config edit (a new resolved snapshot stored in the LiveValue, as
-// liveApplyResolvedAddrs does) applies from the next turn, through the real
-// 4-layer resolution of the app platform's display.
-func TestAppSink_ToolCalls_LiveConfigFlipsGate(t *testing.T) {
-	resolve := func(v config.ToolCallDisplay) *config.ResolvedAgentConfig {
-		cfg := &config.Config{Platforms: []config.PlatformConfig{{ID: "app", Display: config.DisplayConfig{ShowToolCalls: &v}}}}
-		return config.Resolve(cfg, config.AgentConfig{ID: "ag"})
-	}
-	live := config.NewLiveValue(resolve(config.ToolCallOff))
-	h := newTestHub()
-	b := h.ensureBinding(nil, "ag", "conv-1")
-	c := capableClient(h)
-	b.attach(c)
-	conn := &appConn{hub: h, agentID: "ag", toolCallConfig: liveToolCallConfig(live)}
-
-	runToolTurn(t, conn, b)
-	if n := len(toolCallFrames(drainRaw(t, c))); n != 0 {
-		t.Fatalf("live off: %d tool.call frames, want 0", n)
-	}
-	live.Store(resolve(config.ToolCallFull))
-	runToolTurn(t, conn, b)
-	if n := len(toolCallFrames(drainRaw(t, c))); n != 4 {
-		t.Fatalf("after live edit to full: %d tool.call frames, want 4", n)
 	}
 }
 
@@ -324,9 +314,13 @@ func TestAppSink_ToolCalls_Redacted(t *testing.T) {
 // type every build drops silently — so its contiguous resume mark still closes
 // over the seq. The capable device on the same binding gets the real frames.
 func TestToolCalls_PreFeatureClientGetsSameSeqAck(t *testing.T) {
-	configured, override := "full", ""
+	// A per-chat override gives every device the calls (#3478), so the
+	// feature is the old client's only reason to get the ack; it shares the
+	// capable client's device id for the same reason.
+	configured, override := "full", "full"
 	h, b, capable, conn := toolTurnConn(t, capableClient, &configured, &override)
 	old := fakeClientFor(h)
+	old.deviceID = testDevice
 	b.attach(old)
 	runToolTurn(t, conn, b)
 
@@ -398,6 +392,7 @@ func TestToolCalls_ReplayedInOrderAfterReconnect(t *testing.T) {
 			b.mu.Unlock()
 		}
 		re := capableClient(h)
+		re.deviceID = testDevice
 		b.attach(re)
 		b.replayTo(re, 0)
 		got := toolCallFrames(drainRaw(t, re))

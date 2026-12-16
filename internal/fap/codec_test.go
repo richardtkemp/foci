@@ -447,6 +447,7 @@ func TestEncode_AllServerFrames(t *testing.T) {
 		AskgwPrompts{Prompts: []AskgwPrompt{{PromptID: "p", Text: "t", Choices: []Choice{{Label: "Yes", Data: "y"}}}}},
 		LockScreen{Lock: &LockScreenInfo{ID: "l", Message: "m", StartedAt: 1, Until: 2}},
 		ToolCall{ConversationID: "c", ToolCallID: "tc", Name: "exec", State: ToolCallRunning, Mode: "full", Args: `{}`},
+		Thinking{ConversationID: "c", ThinkingID: "th", Mode: "preview", Text: "hm"},
 		Palette{ID: "00000000000000ab", Commands: []CommandInfo{{Name: "status"}}},
 		Commands{ConversationID: "c", Commands: []CommandInfo{}, PaletteID: "00000000000000ab"},
 	}
@@ -983,6 +984,46 @@ func TestDecode_VoiceModePut(t *testing.T) {
 	}
 	if f := in.Frame.(VoiceModePut); len(f.ConversationIDs) != 0 {
 		t.Errorf("empty put decoded as %+v, want none", f)
+	}
+}
+
+// TestDecode_DisplayPut pins the app->server per-device display report's
+// field names (#3478); an absent value is off (the server normalises it).
+func TestDecode_DisplayPut(t *testing.T) {
+	in, err := Decode(`{"t":"display.put","id":"i1","d":{"toolCalls":"preview","thinking":"full"}}`)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	f, ok := in.Frame.(DisplayPut)
+	if !ok || f.ToolCalls != DisplayPreview || f.Thinking != DisplayFull {
+		t.Fatalf("frame = %#v, want DisplayPut{preview full}", in.Frame)
+	}
+	in, err = Decode(`{"t":"display.put","id":"i2","d":{}}`)
+	if err != nil {
+		t.Fatalf("decode empty: %v", err)
+	}
+	if f := in.Frame.(DisplayPut); f.ToolCalls != "" || f.Thinking != "" {
+		t.Errorf("empty put decoded as %+v", f)
+	}
+}
+
+// TestThinking_Wire pins the thinking frame's field names (#3478) and that the
+// server-internal audience and the empty optionals are omitted.
+func TestThinking_Wire(t *testing.T) {
+	w, err := Encode(Thinking{ConversationID: "c", ThinkingID: "th", Mode: DisplayFull, Text: "abc", TextTruncated: true, TextBytes: 9}, 3, 0, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"t":"thinking"`, `"conversationId":"c"`, `"thinkingId":"th"`, `"mode":"full"`, `"text":"abc"`, `"textTruncated":true`, `"textBytes":9`} {
+		if !strings.Contains(w, want) {
+			t.Errorf("wire %s lacks %s", w, want)
+		}
+	}
+	w, _ = Encode(Thinking{ConversationID: "c", ThinkingID: "th", Mode: DisplayPreview}, 4, 0, "", "")
+	for _, absent := range []string{"audience", "textTruncated", "textBytes", `"text"`} {
+		if strings.Contains(w, absent) {
+			t.Errorf("wire %s carries %s", w, absent)
+		}
 	}
 }
 

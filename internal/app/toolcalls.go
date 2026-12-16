@@ -4,17 +4,16 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"foci/internal/config"
 	"foci/internal/fap"
 	"foci/internal/telemetry"
 	"foci/internal/turnevent"
 )
 
-// Tool-call transcript content on the app (#999): the app half of what
-// Telegram's ToolCallTracker shows. One toolCallEmitter per turn, built by
-// appConn.NewTurnSink only when the session's resolved show_tool_calls is
-// preview or full; with off (the app default) the sink has none and sends
-// exactly what it sent before #999 — the transient activity frame only.
+// Tool-call transcript content on the app (#999). One toolCallEmitter per
+// turn, built by appConn.NewTurnSink only when some device gets the turn's
+// tool calls (devicedisplay.go, #3478: each device's own choice, or the
+// chat's per-chat override); with nobody the sink has none and sends exactly
+// what it sent before #999 — the transient activity frame only.
 
 // Size bounds for the content of one tool.call frame, in bytes of UTF-8.
 //
@@ -36,8 +35,11 @@ const (
 // toolCallEmitter turns one turn's ToolCall / ToolResult events into tool.call
 // frames on the binding.
 type toolCallEmitter struct {
-	b    *convBinding
-	mode string // "preview" | "full"
+	b *convBinding
+	// audience is who gets this turn's calls, and in which mode, fixed at
+	// the turn's start (#3478). Every frame carries it; deviceFrameView
+	// turns it into each device's own view.
+	audience *fap.DisplayAudience
 	// redact scrubs secrets from args and results. Never nil (newToolCallEmitter
 	// installs the generic patterns at least).
 	redact func(string) string
@@ -49,58 +51,32 @@ type toolCallEmitter struct {
 	byName map[string][]string // tool name -> wire ToolCallIDs, oldest first
 }
 
-// toolCallMode maps a resolved show_tool_calls value to the wire mode, or ""
-// when the gate is closed. sessionOverride (session_metadata) wins over the
-// config value, as on Telegram (Bot.resolveDisplay).
-func toolCallMode(configured, sessionOverride string) string {
-	v := configured
-	if sessionOverride != "" {
-		v = sessionOverride
-	}
-	switch config.ToolCallDisplay(v) {
-	case config.ToolCallPreview, config.ToolCallFull:
-		return v
-	}
-	return ""
-}
-
-// liveToolCallConfig returns a reader of the app platform's resolved
-// show_tool_calls from the live config snapshot (the per-agent-platform →
-// agent → global-platform → global cascade). It reads the snapshot on every
-// call, so an edit applied live takes effect from the next turn. nil live = nil
-// reader (off).
-func liveToolCallConfig(live *config.LiveValue[*config.ResolvedAgentConfig]) func() string {
-	if live == nil {
-		return nil
-	}
-	return func() string {
-		r := live.Load()
-		if r == nil {
-			return ""
-		}
-		return r.PlatformDisplay("app").ShowToolCalls
-	}
-}
-
 // newToolCallEmitter builds the emitter for one turn. agentRedact is the
 // agent's own secret-value redaction (agent.Agent.Redact, the secrets store and
 // Bitwarden values; nil = none configured). The generic credential patterns the
 // trace exporter strips (telemetry.Redactor) run after it, so a token shape no
 // store knows about is still scrubbed.
-func newToolCallEmitter(b *convBinding, mode string, agentRedact func(string) string) *toolCallEmitter {
-	generic := telemetry.NewRedactor(nil)
+func newToolCallEmitter(b *convBinding, audience *fap.DisplayAudience, agentRedact func(string) string) *toolCallEmitter {
 	return &toolCallEmitter{
-		b:    b,
-		mode: mode,
-		redact: func(s string) string {
-			if agentRedact != nil {
-				s = agentRedact(s)
-			}
-			s, _ = generic.Redact(s)
-			return s
-		},
-		byID:   make(map[string]string),
-		byName: make(map[string][]string),
+		b:        b,
+		audience: audience,
+		redact:   contentRedactor(agentRedact),
+		byID:     make(map[string]string),
+		byName:   make(map[string][]string),
+	}
+}
+
+// contentRedactor is the redaction of every piece of transcript content the
+// app gets (tool-call args and results, #999; thinking text, #3478): the
+// agent's own secret values, then the generic credential patterns.
+func contentRedactor(agentRedact func(string) string) func(string) string {
+	generic := telemetry.NewRedactor(nil)
+	return func(s string) string {
+		if agentRedact != nil {
+			s = agentRedact(s)
+		}
+		s, _ = generic.Redact(s)
+		return s
 	}
 }
 
@@ -118,7 +94,7 @@ func (t *toolCallEmitter) call(e turnevent.ToolCall) {
 		ToolCallID:     id,
 		Name:           e.Name,
 		State:          fap.ToolCallRunning,
-		Mode:           t.mode,
+		Audience:       t.audience,
 		Args:           args,
 		ArgsTruncated:  cut,
 	}
@@ -137,7 +113,7 @@ func (t *toolCallEmitter) result(e turnevent.ToolResult) {
 		ToolCallID:      id,
 		Name:            e.Name,
 		State:           fap.ToolCallDone,
-		Mode:            t.mode,
+		Audience:        t.audience,
 		Result:          out,
 		ResultTruncated: cut,
 		IsError:         e.IsError,

@@ -114,6 +114,7 @@ type Hub struct {
 	replayDepth    int             // config-driven replay buffer depth (0 = default)
 	replayTTL      time.Duration   // config-driven replay buffer TTL (0 = default)
 	frames         *frameStore     // durable replay-frame backstop (nil when no data_dir)
+	display        deviceDisplays  // each device's tool-call / thinking choice (fap.DisplayPut, #3478)
 	checkboxes     *checkboxStore  // durable checkbox-state mirror store (nil when no data_dir → live-only mirror, #1360)
 	lockScreen     lockScreenState // the agent-started lock screen and its event log (#3365); zero value = in-memory only
 	allowedDevices map[string]bool // non-empty = pairing allowlist
@@ -238,7 +239,7 @@ const featureSettingsSync = "settingsSync"
 // the server advertises it in hello's Caps.Features (it can send tool.call
 // frames), and a client advertises it in its ClientHello to receive them. A
 // client without it never meets a tool.call frame: live and on resume it gets
-// a conversation.ack at the same seq instead (toolCallPlaceholder), because a
+// a conversation.ack at the same seq instead (deviceFrameView), because a
 // pre-#999 client shows an "Update needed" dialog for any live frame type it
 // cannot decode, and a skipped seq would hold its resume mark below the hole.
 const featureToolCalls = "toolCalls"
@@ -543,9 +544,10 @@ func (h *Hub) connectedDeviceIDs() map[string]bool {
 // push transports available.
 func (h *Hub) caps() fap.Caps {
 	c := fap.Caps{Versions: []int{fap.ProtocolVersion}, Host: h.host}
-	// Always on: whether frames are actually sent is the per-session
-	// show_tool_calls gate (appSink), not a server-wide switch.
-	c.Features = append(c.Features, featureToolCalls)
+	// Always on: whether frames are actually sent is each device's own choice
+	// (display.put) or the chat's per-chat override (#3478), not a server-wide
+	// switch.
+	c.Features = append(c.Features, featureToolCalls, featureDeviceDisplay)
 	if h.pusher != nil {
 		c.Push = []string{"fcm"}
 	}
@@ -832,9 +834,15 @@ func (h *Hub) ServeReplay(w http.ResponseWriter, r *http.Request) {
 	appLog.Debugf("replay GET: device=%s conv=%s fromSeq=%d returned=%d more=%v", dev.DeviceID, convID, fromSeq, len(frames), len(frames) == limit)
 	// Same closed-ask substitution as the reconnect replayTo path (see there).
 	orphaned := h.frames.OrphanedResolvedAsks(convID)
+	var devID string
+	if dev != nil {
+		devID = dev.DeviceID
+	}
+	view := h.httpView(devID)
 	out := make([]map[string]any, 0, len(frames))
 	for _, f := range frames {
-		out = append(out, map[string]any{"seq": f.seq, "wire": substituteResolvedAsk(f.wire, orphaned)})
+		// Each device gets its own view of tool-call and thinking content (#3478).
+		out = append(out, map[string]any{"seq": f.seq, "wire": deviceFrameView(substituteResolvedAsk(f.wire, orphaned), view)})
 	}
 	resp := map[string]any{
 		"conversationId": convID,
@@ -989,7 +997,6 @@ func (h *Hub) setupAgent(params platform.AgentConnectionParams) *appConn {
 	conn.sttStream = params.STTStream
 	conn.liveCall = params.LiveCall
 	conn.tts = params.TTS
-	conn.toolCallConfig = liveToolCallConfig(params.ResolvedLive)
 	conn.displayOverride = params.DisplayOverrideFn
 	conn.redact = func(s string) string {
 		if ag.Redact != nil {
@@ -3854,8 +3861,8 @@ func (b *convBinding) sendThen(frame fap.ServerFrame, onRecorded func()) {
 	// stream. Per-client app dedups by envelope id and tracks its own resume point.
 	for _, t := range targets {
 		w := wire
-		if frame.Type() == fap.TypeToolCall {
-			w = toolCallPlaceholder(wire, t.c)
+		if isDeviceContent(frame) {
+			w = deviceFrameView(wire, clientView(t.c))
 		}
 		t.c.enqueue(stampAck(w, t.ack))
 	}
@@ -4069,40 +4076,6 @@ func substituteResolvedAsk(wire string, orphaned map[string]struct{}) string {
 	return out
 }
 
-// toolCallPlaceholder returns wire unchanged unless it is a tool.call frame
-// and client did not advertise featureToolCalls. Then it returns a
-// conversation.ack for the same conversation at the same seq/id/ts: the frame
-// type every client build knows and drops silently, which still closes the
-// seq so the client's contiguous resume mark advances past it (#999). The
-// canonical tool.call wire stays in the buffer and the durable store, so a
-// capable device that replays later still gets the card.
-func toolCallPlaceholder(wire string, client *wsClient) string {
-	if !strings.HasPrefix(wire, `{"t":"`+fap.TypeToolCall+`"`) {
-		return wire
-	}
-	client.mu.Lock()
-	_, capable := client.features[featureToolCalls]
-	client.mu.Unlock()
-	if capable {
-		return wire
-	}
-	var env fap.Envelope
-	if json.Unmarshal([]byte(wire), &env) != nil || env.T != fap.TypeToolCall {
-		return wire
-	}
-	var p struct {
-		ConversationID string `json:"conversationId"`
-	}
-	if json.Unmarshal(env.D, &p) != nil {
-		return wire
-	}
-	out, err := fap.Encode(fap.ConversationAck{ConversationID: p.ConversationID}, env.Seq, env.Ack, env.ID, env.TS)
-	if err != nil {
-		return wire
-	}
-	return out
-}
-
 // replayTo re-sends buffered frames with seq > fromSeq to the socket, in seq
 // order — the reconnect resume path.
 // replayTo pushes this conversation's frames above fromSeq to client. It
@@ -4130,6 +4103,7 @@ func (b *convBinding) replayTo(client *wsClient, fromSeq int64) bool {
 	store := b.store
 	convID := b.convID
 	b.mu.Unlock()
+	view := clientView(client)
 
 	// Asks closed on another platform (or before durable resolve tracking) have no
 	// stored resolve frame, so their open `interactive` frame would resurrect as a
@@ -4170,7 +4144,7 @@ func (b *convBinding) replayTo(client *wsClient, fromSeq int64) bool {
 				pageShort = false
 				break
 			}
-			if !client.enqueueReplay(stampAck(toolCallPlaceholder(substituteResolvedAsk(sf.wire, orphaned), client), ack)) {
+			if !client.enqueueReplay(stampAck(deviceFrameView(substituteResolvedAsk(sf.wire, orphaned), view), ack)) {
 				truncated = true
 				break
 			}
@@ -4180,7 +4154,7 @@ func (b *convBinding) replayTo(client *wsClient, fromSeq int64) bool {
 	}
 	if !truncated {
 		for _, wire := range pending {
-			if !client.enqueueReplay(stampAck(toolCallPlaceholder(substituteResolvedAsk(wire, orphaned), client), ack)) {
+			if !client.enqueueReplay(stampAck(deviceFrameView(substituteResolvedAsk(wire, orphaned), view), ack)) {
 				truncated = true
 				break
 			}

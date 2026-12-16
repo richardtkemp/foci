@@ -47,6 +47,7 @@ const (
 	SourceTelegram = "telegram"
 	SourceDiscord  = "discord"
 	SourceHTTP     = "http"
+	SourceApp      = "app"
 )
 
 // Caller is one dispatch's trigger identity: the transport it arrived on and

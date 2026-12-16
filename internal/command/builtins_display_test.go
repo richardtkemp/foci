@@ -363,3 +363,46 @@ func TestDisplayCommand_KeyboardOptions(t *testing.T) {
 		}
 	}
 }
+
+// TestDisplayCommand_AppChatPerDevice (#3478 R7): in an app chat,
+// show_tool_calls and show_thinking are chosen per device, so with no
+// per-chat override /display reports that, not a config value; an override
+// is shown as before. Other chats keep the config value.
+func TestDisplayCommand_AppChatPerDevice(t *testing.T) {
+	cmd := DisplayCommand()
+	cc := displayCC()
+	full := config.ToolCallFull
+	cc.AgentConfig.Display.ShowToolCalls = &full
+	sk := "app-session"
+
+	res, err := cmd.Execute(context.Background(), Request{SessionKey: sk, Source: SourceApp}, cc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"show_tool_calls", "show_thinking"} {
+		if !strings.Contains(res.Text, key+": "+perDeviceValue) {
+			t.Errorf("app chat %s not reported per device:\n%s", key, res.Text)
+		}
+	}
+	if strings.Contains(res.Text, "show_tool_calls: full") {
+		t.Errorf("app chat reports the config value:\n%s", res.Text)
+	}
+	res, _ = cmd.Execute(context.Background(), Request{Args: "show_thinking", SessionKey: sk, Source: SourceApp}, cc)
+	if res.Text != "show_thinking: "+perDeviceValue {
+		t.Errorf("single key = %q", res.Text)
+	}
+
+	res, _ = cmd.Execute(context.Background(), Request{Args: "show_tool_calls", SessionKey: "tg-session", Source: SourceTelegram}, cc)
+	if res.Text != "show_tool_calls: full" {
+		t.Errorf("telegram chat = %q, want the config value", res.Text)
+	}
+
+	if _, err := cmd.Execute(context.Background(), Request{Args: "show_tool_calls preview", SessionKey: sk, Source: SourceApp}, cc); err != nil {
+		t.Fatal(err)
+	}
+	res, _ = cmd.Execute(context.Background(), Request{Args: "show_tool_calls", SessionKey: sk, Source: SourceApp}, cc)
+	if res.Text != "show_tool_calls: preview (override)" {
+		t.Errorf("override in app chat = %q", res.Text)
+	}
+
+}

@@ -113,7 +113,7 @@ func transientTypesJSON() string {
 //  3. A conversation whose HIGHEST row is transient keeps that row, rewritten
 //     in place into a conversation.ack with the same envelope id and seq: a
 //     frame every app version accepts and ignores (the server already sends
-//     the same placeholder for a tool.call, toolCallPlaceholder). Deleting it
+//     the same placeholder for a tool.call, deviceFrameView). Deleting it
 //     would leave a hole at the top of the seq range that no later delivery
 //     fills: the store's newest seq would be below the roster's lastSeq, so a
 //     device behind it stays "behind" (re-requesting /app/replay on every

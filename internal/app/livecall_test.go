@@ -243,11 +243,12 @@ func transcriptFrame(h *Hub, convID, role, text, callID string) bool {
 // with show_tool_calls off, a start and its paired completion with it on.
 func TestLiveCallToolEvents(t *testing.T) {
 	configured, override := "off", ""
-	_, b, c, conn := toolTurnConn(t, capableClient, &configured, &override)
+	h, b, c, conn := toolTurnConn(t, capableClient, &configured, &override)
 	if liveCallToolEvents(conn, b) != nil {
 		t.Fatal("tool events shown with show_tool_calls off")
 	}
 	configured = "preview"
+	reportDevice(h, testDevice, configured, "")
 	emit := liveCallToolEvents(conn, b)
 	if emit == nil {
 		t.Fatal("no tool events with show_tool_calls preview")

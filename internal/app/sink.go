@@ -29,8 +29,9 @@ import (
 //     fap.Activity frames (the renderer's SendTyping is a no-op for the app);
 //   - the structured fap.Meta frame on turn completion (model/cost/tokens —
 //     the typed replacement for the [meta] text blob the Telegram bridge injects);
-//   - tool.call transcript frames when show_tool_calls is preview/full (#999,
-//     toolcalls.go). The renderer's own tool display stays off: it renders
+//   - tool.call and thinking transcript frames for the devices that chose
+//     them (#999 toolcalls.go, #3478 thinking.go, devicedisplay.go). The
+//     renderer's own tool and thinking display stay off: it renders
 //     Telegram-style text, and the app gets structured frames instead.
 //
 // One appSink per turn on one conversation.
@@ -110,10 +111,15 @@ type appSink struct {
 	describeCommand func(ctx context.Context, command string) (string, error)
 
 	// toolCalls sends this turn's tool calls as tool.call transcript frames
-	// (#999). nil = the session's resolved show_tool_calls is off (the app
-	// default): only the transient activity frame is sent, as before #999.
-	// Set by appConn.NewTurnSink, which resolves the gate once per turn.
+	// (#999). nil = no device gets them (#3478: none chose them and the chat
+	// has no override): only the transient activity frame is sent, as before
+	// #999. Set by appConn.NewTurnSink, which resolves the audience once per
+	// turn.
 	toolCalls *toolCallEmitter
+
+	// thinking sends this turn's thinking blocks as thinking transcript
+	// frames (#3478), on the same terms as toolCalls. nil = nobody.
+	thinking *thinkingEmitter
 
 	// afterTurn runs at the end of cleanup, once every frame of the turn is
 	// sent: appConn.NewTurnSink points it at Hub.finishTurnRead, which applies
@@ -145,6 +151,8 @@ func newAppSink(b *convBinding) *appSink {
 	// here is the backstop. Session-scoped states (subagents/waiting) are NOT
 	// cleared here — they outlive the turn by design.
 	s.cleanup = func() {
+		// A turn abandoned mid-thought still delivers the block it wrote.
+		s.thinking.flush()
 		b.setTurnActivity(fap.ActivityKindIdle)
 		renderer.Cleanup()
 		if s.afterTurn != nil {
@@ -178,9 +186,19 @@ func (s *appSink) Emit(ctx context.Context, ev turnevent.Event) {
 
 	case turnevent.ThinkingDelta, turnevent.ThinkingBlock:
 		s.b.setTurnActivity(fap.ActivityKindThinking)
+		if s.thinking != nil {
+			switch e := ev.(type) {
+			case turnevent.ThinkingDelta:
+				s.thinking.delta(e)
+			case turnevent.ThinkingBlock:
+				s.thinking.block(e)
+			}
+		}
 		s.inner.Emit(ctx, ev)
 
 	case turnevent.ToolCall:
+		// The thinking before a call comes before its card.
+		s.thinking.flush()
 		seq := s.b.setTurnTool(fap.ActivityKindTool, toolformat.ActivityLabel(e.Name, e.Args), toolformat.FullCommand(e.Name, e.Args), toolformat.IsShellTool(e.Name))
 		if cmd := toolformat.UndescribedShellCommand(e.Name, e.Args); cmd != "" && s.describeCommand != nil {
 			go describeRunningCommand(s.b, seq, cmd, commandSummaryDelay, s.describeCommand) //nolint:gosec // G118: the description must outlive the tool-call event; describe bounds the model call with its own timeout
@@ -204,6 +222,7 @@ func (s *appSink) Emit(ctx context.Context, ev turnevent.Event) {
 		// yet — back to the "warming" (working) state until the next event. A
 		// backend whose reasoning is never streamed (codex) is thinking there,
 		// and says so (#3118, Q47); turn start stays "warming".
+		s.thinking.flush()
 		if s.thinksAfterTool {
 			s.b.setTurnActivity(fap.ActivityKindThinking)
 		} else {
@@ -215,6 +234,7 @@ func (s *appSink) Emit(ctx context.Context, ev turnevent.Event) {
 		s.inner.Emit(ctx, ev)
 
 	case turnevent.TextDelta, turnevent.TextBlock:
+		s.thinking.flush()
 		s.b.setTurnActivity(fap.ActivityKindTyping)
 		var audio []byte
 		if tb, ok := ev.(turnevent.TextBlock); ok && tb.Phase == turnevent.PhaseIntermediate {
@@ -267,6 +287,8 @@ func (s *appSink) Emit(ctx context.Context, ev turnevent.Event) {
 		// waits on synthesis — text and its voice-mode attachment land together,
 		// not text now / audio as a separate follow-up once TTS finishes.
 		audio := s.synthesizeVoiceMode(ctx, e)
+		// The turn's last thinking comes before its final reply.
+		s.thinking.flush()
 		// Forward first so the final text is delivered (TextEnd / ServerMessage),
 		// then close out the turn-scoped activity (→ idle) and emit the meta frame.
 		s.backend.lastMsgID = ""
