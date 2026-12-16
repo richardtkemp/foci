@@ -11,7 +11,7 @@ const (
 	DefaultVoiceCallEndpoint        = "wss://api.fish.audio/v1/realtime"
 	DefaultVoiceCallModel           = "realtime-1-mini"
 	DefaultVoiceCallSilenceTimeout  = 5 * time.Minute // Dick 2026-12-16 Q8: "5 mins silence"
-	DefaultVoiceCallShellWait       = 8 * time.Second
+	DefaultVoiceCallShellWait       = 5 * time.Second
 	DefaultVoiceCallShellTimeout    = 10 * time.Minute
 	DefaultVoiceCallMaxToolCalls    = 3
 	DefaultVoiceCallContextMessages = 20

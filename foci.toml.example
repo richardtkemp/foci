@@ -831,7 +831,7 @@ bind = "127.0.0.1"
 # voice = ""                             # Fish voice id (32 hex); default the service's voice
 # instructions = ""                      # voice instructions file; default voice-call.md, else built in; "none" = none
 # silence_timeout = "5m"                 # hang up after this long with no caller speech
-# shell_wait = "8s"                      # a longer shell command moves to the background; its result is spoken later
+# shell_wait = "5s"                      # a longer shell command moves to the background; its result is spoken later
 # shell_timeout = "10m"                  # the longest a call's shell command may run
 # max_tool_calls = 3                     # tool calls per caller request (handoffs not counted)
 # context_messages = 20                  # the chat's latest messages given to the voice model at the start

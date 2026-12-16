@@ -1399,7 +1399,7 @@ the seconds its realtime session was open (`session_second`, $1.20 an hour).
 | `voice` | string | `""` | A Fish Audio voice id (32 hex characters). Empty: the service's default voice. |
 | `instructions` | string | `""` | A file with the voice instructions, added after the character files. Empty: `voice-call.md` from the prompts folders, else the built-in instructions; `none`: no voice instructions. |
 | `silence_timeout` | duration | `5m` | Hang up after this long with no caller speech. |
-| `shell_wait` | duration | `8s` | A shell command that runs longer moves to the background; its result is spoken when it ends. |
+| `shell_wait` | duration | `5s` | A shell command that runs longer moves to the background; its result is spoken when it ends. |
 | `shell_timeout` | duration | `10m` | The longest a call's shell command may run. |
 | `max_tool_calls` | int | `3` | The most tool calls the voice model may make for one thing the caller says (handoffs not counted); past it a call is refused and the model must answer or hand off. |
 | `context_messages` | int | `20` | How many of the chat's latest messages (earlier calls included) the voice model is given when a call starts. `0`: none. |
