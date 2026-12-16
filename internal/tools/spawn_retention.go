@@ -36,6 +36,8 @@ type droppedSpawn struct {
 	Ended, Dropped      time.Time
 	// Why names the limit that dropped it: its age, or the count backstop.
 	Why string
+	// HandedTo: see trackedSpawn.handedTo (#3401).
+	HandedTo string
 }
 
 // pruneFinished forgets parent's finished spawns that ended more than
@@ -71,7 +73,7 @@ func (t *SpawnTracker) pruneFinished(parent string) {
 		delete(t.spawns[parent], s.info.ID)
 		t.recordDroppedLocked(parent, droppedSpawn{
 			ID: s.info.ID, Name: s.info.Name, BranchKey: s.info.BranchKey,
-			Ended: s.ended, Dropped: now, Why: why,
+			Ended: s.ended, Dropped: now, Why: why, HandedTo: s.handedTo,
 		})
 		spawnLog.Infof("spawn=%s (%q) of %s dropped by the retention limit: %s", s.info.ID, s.info.Name, parent, why)
 	}
@@ -103,11 +105,11 @@ func (t *SpawnTracker) droppedFor(session, ref string) (droppedSpawn, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	for p, list := range t.dropped {
-		if t.ownerLocked(p) != session {
-			continue
-		}
 		for i := range list {
 			d := &list[i]
+			if t.ownerLocked(routeKey(p, d.HandedTo)) != session {
+				continue
+			}
 			switch {
 			case d.ID == ref || d.BranchKey == ref:
 				if byKey == nil || d.Dropped.After(byKey.Dropped) {
@@ -139,8 +141,10 @@ func (t *SpawnTracker) droppedList(session string) []droppedSpawn {
 	defer t.mu.Unlock()
 	var out []droppedSpawn
 	for p, list := range t.dropped {
-		if t.ownerLocked(p) == session {
-			out = append(out, list...)
+		for _, d := range list {
+			if t.ownerLocked(routeKey(p, d.HandedTo)) == session {
+				out = append(out, d)
+			}
 		}
 	}
 	slices.SortFunc(out, func(a, b droppedSpawn) int {

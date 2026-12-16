@@ -254,6 +254,13 @@ type trackedSpawn struct {
 	// waits for that work to end (spawnAwait). In memory only: a restart
 	// resumes the running record.
 	awaiting *spawnAwait
+	// handedTo, on a shell job, is the session whose spawns' owner owns
+	// the job now (#3401, shell_job_handover.go): the spawner of the
+	// background spawn that started it (or owned it), set when that
+	// spawn's run ended or it was stopped. "" while the session that
+	// started it owns it. handedFrom names that spawn, for the new
+	// owner's list. Persisted.
+	handedTo, handedFrom string
 }
 
 // SpawnLogEntry is one step of a spawn's activity, kept for spawn_status
@@ -347,11 +354,10 @@ func (t *SpawnTracker) addWithPrompt(parent string, s RunningSpawn, cancel conte
 // started each. Caller holds t.mu.
 func (t *SpawnTracker) ownedLocked(owner string, fn func(parent string, s *trackedSpawn)) {
 	for p, m := range t.spawns {
-		if len(m) == 0 || t.ownerLocked(p) != owner {
-			continue
-		}
 		for _, s := range m {
-			fn(p, s)
+			if t.spawnOwnerLocked(p, s) == owner {
+				fn(p, s)
+			}
 		}
 	}
 }
@@ -361,7 +367,10 @@ func (t *SpawnTracker) ownedLocked(owner string, fn func(parent string, s *track
 func (t *SpawnTracker) ownedSnapshot(owner, parent string, s *trackedSpawn, n int) SpawnSnapshot {
 	snap := s.snapshot(n)
 	snap.Parent = parent
-	if parent != owner {
+	switch {
+	case s.handedTo != "" && s.handedFrom != "":
+		snap.Via = s.handedFrom
+	case parent != owner:
 		snap.Via = t.routes[parent].Via
 	}
 	return snap
@@ -404,10 +413,9 @@ func (t *SpawnTracker) RunningAll() []OwnedRunningSpawn {
 	defer t.mu.Unlock()
 	var out []OwnedRunningSpawn
 	for p, m := range t.spawns {
-		owner := t.ownerLocked(p)
 		for _, s := range m {
 			if s.running {
-				out = append(out, OwnedRunningSpawn{Owner: owner, RunningSpawn: s.info})
+				out = append(out, OwnedRunningSpawn{Owner: t.spawnOwnerLocked(p, s), RunningSpawn: s.info})
 			}
 		}
 	}

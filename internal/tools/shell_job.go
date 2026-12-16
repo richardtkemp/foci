@@ -162,6 +162,7 @@ const shellJobDescription = "Inside a background spawn or a depth leaf only: run
 	"Its result (exit status and the end of its output) comes as a [SPAWN RESULT]: to you while you run; if your run has ended, " +
 	"it resumes you with it; if you were stopped, it goes to your spawner; in a depth leaf that has reported, to the node you report to " +
 	"(you may call foci_depth_report while it runs). spawn_status lists it; spawn_stop stops it. " +
+	"Once your run ends or you are stopped, a job still running passes to your spawner: its spawn_status lists it and its spawn_stop stops it. " +
 	"It takes no spawn slot. At most 4h. A foci restart while it runs ends it, and it is reported lost, never run again."
 
 // shellJobRefusal says why caller may not start a shell job, nil when it

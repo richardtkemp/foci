@@ -157,7 +157,11 @@ func (s *Spawner) showMoved(m movedSpawn) {
 	if obs == nil {
 		return
 	}
-	obs.SpawnText(m.from.Owner, m.info.ID, spawnHandedOverNote)
+	note := m.note
+	if note == "" {
+		note = spawnHandedOverNote
+	}
+	obs.SpawnText(m.from.Owner, m.info.ID, note)
 	obs.SpawnEnded(m.from.Owner, m.info.ID)
 	prompt := m.prompt
 	if m.to.Via != "" {
@@ -195,42 +199,42 @@ var (
 	_ SpawnQueueObserver = ownedObserver{}
 )
 
-// owned runs fn with the owner of parent's spawns, under obsMu.
-func (o ownedObserver) owned(parent string, fn func(owner string)) {
+// owned runs fn with the owner of parent's spawn id, under obsMu.
+func (o ownedObserver) owned(parent, id string, fn func(owner string)) {
 	o.t.obsMu.Lock()
 	defer o.t.obsMu.Unlock()
-	fn(o.t.ownerOf(parent))
+	fn(o.t.spawnOwner(parent, id))
 }
 
 func (o ownedObserver) SpawnStarted(parent string, s RunningSpawn, prompt string) {
-	o.owned(parent, func(owner string) { o.inner.SpawnStarted(owner, s, prompt) })
+	o.owned(parent, s.ID, func(owner string) { o.inner.SpawnStarted(owner, s, prompt) })
 }
 
 func (o ownedObserver) SpawnText(parent, id, text string) {
-	o.owned(parent, func(owner string) { o.inner.SpawnText(owner, id, text) })
+	o.owned(parent, id, func(owner string) { o.inner.SpawnText(owner, id, text) })
 }
 
 func (o ownedObserver) SpawnTool(parent, id, line string) {
-	o.owned(parent, func(owner string) { o.inner.SpawnTool(owner, id, line) })
+	o.owned(parent, id, func(owner string) { o.inner.SpawnTool(owner, id, line) })
 }
 
 func (o ownedObserver) SpawnPrompt(parent, id, message string) {
-	o.owned(parent, func(owner string) { o.inner.SpawnPrompt(owner, id, message) })
+	o.owned(parent, id, func(owner string) { o.inner.SpawnPrompt(owner, id, message) })
 }
 
 func (o ownedObserver) SpawnModel(parent, id, model string) {
-	o.owned(parent, func(owner string) { o.inner.SpawnModel(owner, id, model) })
+	o.owned(parent, id, func(owner string) { o.inner.SpawnModel(owner, id, model) })
 }
 
 func (o ownedObserver) SpawnRetry(parent, id string, untilMs int64, status int) {
-	o.owned(parent, func(owner string) { o.inner.SpawnRetry(owner, id, untilMs, status) })
+	o.owned(parent, id, func(owner string) { o.inner.SpawnRetry(owner, id, untilMs, status) })
 }
 
 // SpawnHeld forwards a usage-hold pause to the owner, when the inner
 // observer shows one (#3256).
 func (o ownedObserver) SpawnHeld(parent, id string, held bool, untilMs int64) {
 	if ho, ok := o.inner.(SpawnHoldObserver); ok {
-		o.owned(parent, func(owner string) { ho.SpawnHeld(owner, id, held, untilMs) })
+		o.owned(parent, id, func(owner string) { ho.SpawnHeld(owner, id, held, untilMs) })
 	}
 }
 
@@ -238,12 +242,12 @@ func (o ownedObserver) SpawnHeld(parent, id string, held bool, untilMs int64) {
 // the inner observer shows one (#3250).
 func (o ownedObserver) SpawnQueued(parent, id string, queued bool) {
 	if qo, ok := o.inner.(SpawnQueueObserver); ok {
-		o.owned(parent, func(owner string) { qo.SpawnQueued(owner, id, queued) })
+		o.owned(parent, id, func(owner string) { qo.SpawnQueued(owner, id, queued) })
 	}
 }
 
 func (o ownedObserver) SpawnEnded(parent, id string) {
-	o.owned(parent, func(owner string) { o.inner.SpawnEnded(owner, id) })
+	o.owned(parent, id, func(owner string) { o.inner.SpawnEnded(owner, id) })
 }
 
 // releaseHeld delivers every held spawn result of this agent whose owner may
@@ -530,14 +534,18 @@ func (t *SpawnTracker) routeOf(parent string) SpawnRoute {
 	return r
 }
 
-// ownerOf is the session that owns parent's spawns now, as the tracker holds
-// it.
-func (t *SpawnTracker) ownerOf(parent string) string {
+// spawnOwner is the session that owns parent's spawn id now, as the tracker
+// holds it: the owner of parent's spawns, or, for a shell job handed over
+// (#3401), the owner of the spawns of the session it was handed to.
+func (t *SpawnTracker) spawnOwner(parent, id string) string {
 	if t == nil {
 		return parent
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	if s := t.spawns[parent][id]; s != nil {
+		return t.spawnOwnerLocked(parent, s)
+	}
 	return t.ownerLocked(parent)
 }
 
@@ -556,26 +564,24 @@ type movedSpawn struct {
 	info     RunningSpawn
 	prompt   string
 	queued   bool // its run still waits for a spawn slot (#3250)
+	// note ends its entry in the chat it leaves; "" is
+	// spawnHandedOverNote (a depth handover).
+	note string
 }
 
 // reroute asks agentID's resolver again for the route of every session whose
-// spawns the tracker holds, keeps the answers, forgets the routes of
-// sessions with no spawn left, and returns the running spawns whose owner
-// changed, oldest first.
+// spawns the tracker holds (or that a shell job was handed to, #3401), keeps
+// the answers, forgets the routes of sessions no spawn reads any more, and
+// returns the running spawns whose owner changed, oldest first.
 func (t *SpawnTracker) reroute(agentID string) []movedSpawn {
 	if t == nil {
 		return nil
 	}
 	t.mu.Lock()
 	fn := t.resolvers[agentID]
-	var parents []string
-	for p, m := range t.spawns {
-		if len(m) > 0 && session.AgentIDFromKey(p) == agentID {
-			parents = append(parents, p)
-		}
-	}
+	keys := t.routeKeysLocked(agentID)
 	for p := range t.routes {
-		if len(t.spawns[p]) == 0 && session.AgentIDFromKey(p) == agentID {
+		if !keys[p] && session.AgentIDFromKey(p) == agentID {
 			delete(t.routes, p)
 		}
 	}
@@ -583,8 +589,8 @@ func (t *SpawnTracker) reroute(agentID string) []movedSpawn {
 	if fn == nil {
 		return nil
 	}
-	fresh := make(map[string]SpawnRoute, len(parents))
-	for _, p := range parents {
+	fresh := make(map[string]SpawnRoute, len(keys))
+	for p := range keys {
 		fresh[p] = normRoute(p, fn(p))
 	}
 	t.mu.Lock()
@@ -592,22 +598,41 @@ func (t *SpawnTracker) reroute(agentID string) []movedSpawn {
 	if t.routes == nil {
 		t.routes = map[string]SpawnRoute{}
 	}
-	var moved []movedSpawn
+	old := make(map[string]SpawnRoute, len(fresh))
 	for p, r := range fresh {
-		old, ok := t.routes[p]
+		o, ok := t.routes[p]
 		if !ok {
-			old = SpawnRoute{Owner: p}
+			o = SpawnRoute{Owner: p}
 		}
+		old[p] = o
 		t.routes[p] = r
-		if old.Owner == r.Owner {
-			continue
-		}
-		for _, s := range t.spawns[p] {
-			if s.running {
-				moved = append(moved, movedSpawn{parent: p, from: old, to: r, info: s.info, prompt: s.prompt, queued: s.queued})
+	}
+	var moved []movedSpawn
+	for p, m := range t.spawns {
+		for _, s := range m {
+			key := routeKey(p, s.handedTo)
+			r, ok := fresh[key]
+			if !ok || !s.running || old[key].Owner == r.Owner {
+				continue
 			}
+			moved = append(moved, movedSpawn{parent: p, from: old[key], to: r, info: s.info, prompt: s.prompt, queued: s.queued})
 		}
 	}
 	sortSpawns(moved, func(m movedSpawn) RunningSpawn { return m.info })
 	return moved
+}
+
+// routeKeysLocked is the set of agentID's sessions whose route a spawn reads:
+// each that started a spawn the tracker holds, and each a shell job was
+// handed to (#3401). Caller holds t.mu.
+func (t *SpawnTracker) routeKeysLocked(agentID string) map[string]bool {
+	keys := map[string]bool{}
+	for p, m := range t.spawns {
+		for _, s := range m {
+			if k := routeKey(p, s.handedTo); session.AgentIDFromKey(k) == agentID {
+				keys[k] = true
+			}
+		}
+	}
+	return keys
 }

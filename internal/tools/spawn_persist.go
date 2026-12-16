@@ -88,6 +88,10 @@ type spawnRecord struct {
 	Queued      bool      `json:"queued,omitempty"`
 	QueuedFirst bool      `json:"queued_first,omitempty"`
 	QueuedAt    time.Time `json:"queued_at,omitzero"`
+	// HandedTo and HandedFrom: a shell job handed to its spawn's spawner
+	// (#3401): see trackedSpawn.handedTo.
+	HandedTo   string `json:"handed_to,omitempty"`
+	HandedFrom string `json:"handed_from,omitempty"`
 }
 
 // keptRecord is the persisted form of one kept message to the spawner.
@@ -205,6 +209,7 @@ func (s *trackedSpawn) record(parent string, live bool) *spawnRecord {
 		Wake: slices.Clone(s.wake), Stopped: s.stopped, StoppedBy: stoppedBy,
 		Shell:  s.info.Mode == spawnModeShell,
 		Queued: s.running && s.queued, QueuedFirst: s.running && s.queued && s.queuedFirst, QueuedAt: queuedAt,
+		HandedTo: s.handedTo, HandedFrom: s.handedFrom,
 	}
 }
 
@@ -366,6 +371,7 @@ func (t *SpawnTracker) adopt(rec spawnRecord, running bool, outcome string, canc
 		prompt: rec.Prompt, resumes: rec.Resumes, result: rec.Result,
 		kept: keptEntries(rec.Kept), oneShot: rec.OneShot,
 		wake: slices.Clone(rec.Wake), stopped: rec.Stopped && !running,
+		handedTo: rec.HandedTo, handedFrom: rec.HandedFrom,
 	}
 	if s.stopped {
 		s.stoppedBy = rec.StoppedBy
@@ -386,6 +392,9 @@ func (t *SpawnTracker) adopt(rec spawnRecord, running bool, outcome string, canc
 		s.ended, s.outcome = time.Now(), outcome
 	}
 	t.routeOf(rec.Parent) // its owner is known before anything reads it (#3206)
+	if rec.HandedTo != "" {
+		t.routeOf(rec.HandedTo)
+	}
 	t.mu.Lock()
 	if t.spawns[rec.Parent] == nil {
 		t.spawns[rec.Parent] = map[string]*trackedSpawn{}

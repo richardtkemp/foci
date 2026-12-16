@@ -27,6 +27,9 @@ func spawnRestartNotice(prompt string) string {
 func (s *Spawner) deliver(parent, id, msg string) {
 	r := s.deliveryRoute(parent)
 	msg = s.deps.Tracker.pushResult(parent, id, msg, r.Hold)
+	// Its run has ended: the shell jobs it still runs pass to its owner
+	// before the result reaches it (#3401).
+	s.handOverJobs(parent, id)
 	if r.Hold {
 		spawnLog.Infof("spawn=%s result held: its parent %s has reported and its report has not reached the fan-in yet", id, parent)
 		return
