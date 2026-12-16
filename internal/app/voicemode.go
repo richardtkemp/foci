@@ -43,6 +43,11 @@ func (h *Hub) voiceModeOn(convID string) bool {
 	if convID == "" {
 		return false
 	}
+	if h.liveCalls.active(convID) {
+		// A live call speaks for itself (#3465): a voice-mode clip of a
+		// handoff's reply would play over the call.
+		return false
+	}
 	for _, c := range h.snapshotClients() {
 		c.mu.Lock()
 		_, on := c.voiceMode[convID]

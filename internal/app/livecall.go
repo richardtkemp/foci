@@ -71,6 +71,13 @@ func (s *liveCallSet) claim(convID string) bool {
 	return true
 }
 
+// active reports whether convID has a live call.
+func (s *liveCallSet) active(convID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.convs[convID]
+}
+
 func (s *liveCallSet) release(convID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

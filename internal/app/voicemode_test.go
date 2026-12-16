@@ -33,6 +33,13 @@ func TestVoiceModePut_PerSocketState(t *testing.T) {
 	if h.voiceModeOn("c1") {
 		t.Error("c1 still in voice mode after a put without it (full replace)")
 	}
+	// A live call in the chat speaks for itself (#3465): no voice-mode clip
+	// may play over it.
+	h.liveCalls.claim("c2")
+	if h.voiceModeOn("c2") {
+		t.Error("c2 in voice mode during a live call")
+	}
+	h.liveCalls.release("c2")
 	h.handleVoiceModePut(mac, fap.VoiceModePut{ConversationIDs: []string{"c2"}})
 	h.removeClient(phone)
 	if !h.voiceModeOn("c2") {

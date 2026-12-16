@@ -57,7 +57,7 @@ Refusals come **before** the upgrade, as plain HTTP statuses:
 | - | - |
 | binary | The agent's voice: 16-bit little-endian PCM, mono, at `outputRate` (24000). Play each frame as it arrives through a small jitter buffer (40 to 100 ms). Frames are up to 320 ms long and arrive about 100 ms ahead of their play time. |
 | `{"type":"ready","callId":"<id>","inputRate":16000,"outputRate":24000}` | The realtime conversation is up: start streaming the microphone. `callId` names the call in the transcript (below). |
-| `{"type":"interrupt"}` | The caller started talking (barge-in). **Drop all buffered and queued agent audio at once.** foci has already dropped what it still had queued. Sent on every start of caller speech, whether the agent was talking or not. |
+| `{"type":"interrupt"}` | The caller started talking (barge-in). **Drop all buffered and queued agent audio at once.** foci has already dropped what it still had queued, and drops any audio of the interrupted answer that arrives later: the next audio is a new answer. Sent on every start of caller speech, whether the agent was talking or not. |
 | `{"type":"state","state":"listening"}` / `"speaking"` | The agent is listening (idle, or the caller is talking) or speaking. |
 | `{"type":"handoffs","pending":N}` | N tasks the voice agent handed to the chat's agent are still running (0 = none): drive the "agent working" indicator from it. |
 | `{"type":"caption","role":"user"\|"assistant","text":"..."}` | One finished utterance, as it is written into the chat. Optional live caption; the durable transcript is the chat itself. |
@@ -110,5 +110,7 @@ chat has the context; that turn normally answers nothing.
 - Echo cancellation: the agent must not hear itself on a phone speaker. Use
   the platform's acoustic echo cancellation for capture during a call.
 - Stop playback promptly on `interrupt`.
+- Voice mode: while a call is live in a chat, foci sends no voice-mode clips
+  in that chat (a handoff's reply would otherwise play over the call).
 - Treat the call like a phone call for audio focus, Bluetooth routing and
   screen-off behaviour.

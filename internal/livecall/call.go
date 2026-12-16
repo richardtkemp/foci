@@ -195,6 +195,7 @@ type Call struct {
 	// Loop-goroutine state.
 	responding       bool // between response.created and response.done
 	speaking         bool // the agent's audio of this response has started
+	bargedIn         bool // the caller interrupted: drop audio until the next response
 	callerSpeaking   bool
 	toolsOutstanding int       // function calls not yet answered
 	toolCalls        int       // tool calls since the caller last spoke
@@ -373,6 +374,9 @@ func (c *Call) handle(ctx context.Context, ev Event) {
 		c.callerSpeaking = true
 		c.toolCalls = 0
 		c.caller.SendControl(Control{Type: CtlInterrupt})
+		// Audio of the interrupted response can still be in flight: after the
+		// app has flushed its playback it must not play (docs/LIVE-CALL.md).
+		c.bargedIn = true
 		if c.speaking {
 			c.speaking = false
 			c.caller.SendControl(Control{Type: CtlState, State: StateListening})
@@ -385,10 +389,14 @@ func (c *Call) handle(ctx context.Context, ev Event) {
 		}
 	case EvResponseCreated:
 		c.responding = true
+		c.bargedIn = false
 		if c.announceSent {
 			c.announce, c.announceSent = false, false
 		}
 	case EvAudioDelta:
+		if c.bargedIn {
+			return
+		}
 		if !c.speaking {
 			c.speaking = true
 			c.caller.SendControl(Control{Type: CtlState, State: StateSpeaking})

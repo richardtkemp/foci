@@ -227,11 +227,17 @@ func TestAudioBothWaysAndBargeIn(t *testing.T) {
 	h.send(t, realtimefake.Event("input_audio_buffer.speech_started"))
 	h.caller.expect(t, CtlInterrupt)
 	h.caller.expectState(t, StateListening)
+	// Late audio of the interrupted response is dropped; the next response's
+	// audio plays.
+	h.send(t, realtimefake.Audio([]byte{8, 8}))
+	h.send(t, realtimefake.Event("response.created"))
+	h.send(t, realtimefake.Audio([]byte{5, 5, 5}))
+	h.caller.expectState(t, StateSpeaking)
 	h.caller.mu.Lock()
-	got := len(h.caller.audio)
+	got := h.caller.audio
 	h.caller.mu.Unlock()
-	if got != 1 {
-		t.Errorf("app got %d audio frames, want 1", got)
+	if len(got) != 2 || len(got[0]) != 2 || len(got[1]) != 3 {
+		t.Errorf("app got audio %v, want the first response's frame and the next response's, not the interrupted one's late frame", got)
 	}
 	h.call.Hangup()
 	<-h.ended
