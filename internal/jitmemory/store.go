@@ -201,6 +201,7 @@ const (
 	DeliveryInjected     = "injected"      // sent to the agent (an agent message, or a late user-message result)
 	DeliveryLateDropped  = "late_dropped"  // late, on a backend that cannot take it mid-turn
 	DeliveryLateInjected = "late_injected" // late user-message result, sent to the agent
+	DeliveryVoiceCall    = "voice_call"    // a live voice call's line: given to the call's voice model (#3465)
 )
 
 // SetDelivery records how run id's injection reached the agent.

@@ -424,6 +424,7 @@ func setupPlatformConnections(
 		AgentConfig:    acfg,
 		STT:            sttParam,
 		STTStream:      sttStreamParam,
+		LiveCall:       newLiveCallHost(ag, p, promptSearchDirs),
 		TTS:            ttsParam,
 		ReclaimHook: func(sessionKey string) {
 			ag.FireSessionEndMemory(p.ctx, sessionKey, reclaimOrientTemplate, false)

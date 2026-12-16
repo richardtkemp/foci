@@ -106,6 +106,18 @@ func FirstRunImport(askTool string) string {
 // WeeklyCharacterReview returns the default weekly character review prompt.
 func WeeklyCharacterReview() string { return read("weekly-character-review.md") }
 
+// VoiceCall returns the default voice instructions of a live voice call
+// (#3465): the phase-0 instructions that routed 17 of 20 spoken requests
+// right. A call's prompt is the agent's character files, then these.
+func VoiceCall() string { return read("voice-call.md") }
+
+// ResolveVoiceCall resolves the live voice call instructions: promptPath when
+// set ("none" = no voice instructions), else voice-call.md from searchDirs,
+// else the embedded default.
+func ResolveVoiceCall(promptPath string, searchDirs ...string) string {
+	return ResolvePrompt(promptPath, "voice-call.md", VoiceCall(), searchDirs...)
+}
+
 // NudgePreamble returns the default background-nudge preamble that frames an
 // injected nudge as a private note to the agent rather than user input.
 func NudgePreamble() string { return read("nudge-preamble.md") }

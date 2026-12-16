@@ -70,6 +70,7 @@ const (
 // adapter can expose it as a platform.ConnectionManager.
 type Hub struct {
 	shellRuns shellRunRegistry // running "!cmd" commands, for cancel (#2812)
+	liveCalls liveCallSet      // conversations with a live voice call (#3465)
 
 	// paletteDefs maps a palette id (paletteID) to its commands (#3403): every
 	// palette a conversation or agent has been computed to have, so a socket
@@ -568,6 +569,9 @@ func (h *Hub) caps() fap.Caps {
 			break
 		}
 	}
+	if h.liveCallAvailable() {
+		c.Features = append(c.Features, featureLiveCall)
+	}
 	if h.deps.SessionIndex != nil {
 		c.Features = append(c.Features, featureSettingsSync)
 	}
@@ -983,6 +987,7 @@ func (h *Hub) setupAgent(params platform.AgentConnectionParams) *appConn {
 	}
 	conn.stt = params.STT
 	conn.sttStream = params.STTStream
+	conn.liveCall = params.LiveCall
 	conn.tts = params.TTS
 	conn.toolCallConfig = liveToolCallConfig(params.ResolvedLive)
 	conn.displayOverride = params.DisplayOverrideFn

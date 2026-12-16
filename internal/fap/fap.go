@@ -734,6 +734,13 @@ type ServerMessage struct {
 	// block gets a button (an older server, a message with no code block, a
 	// role or agent with no "!" support).
 	RunnableWords []string `json:"runnableWords,omitempty"`
+	// CallID marks a line of a live voice call's transcript (#3465,
+	// docs/LIVE-CALL.md): Role "user" is the caller's words, "assistant" the
+	// voice agent's, and the id is the call's (the call socket's ready
+	// message carries the same one), so the app can show the lines as one
+	// call. Omitted on every other message; an app that predates it shows
+	// the lines as plain messages.
+	CallID string `json:"callId,omitempty"`
 }
 
 func (ServerMessage) Type() string { return TypeMessage }

@@ -146,6 +146,7 @@ var globalSections = map[string]reflect.Type{
 	"browser":          reflect.TypeOf(BrowserConfig{}),
 	"depth":            reflect.TypeOf(DepthConfig{}),
 	"jit_memory":       reflect.TypeOf(JITMemoryConfig{}),
+	"voice_call":       reflect.TypeOf(VoiceCallConfig{}),
 	"keepalive":        reflect.TypeOf(KeepaliveConfig{}),
 	"background":       reflect.TypeOf(BackgroundConfig{}),
 	"reflection":       reflect.TypeOf(ReflectionConfig{}),

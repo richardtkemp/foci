@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"foci/internal/config"
+	"foci/internal/livecall"
 	"foci/internal/question"
 	"foci/internal/secrets"
 	"foci/internal/session"
@@ -897,7 +898,10 @@ type AgentConnectionParams struct {
 	// STTStream resolves the agent's streaming STT for one hands-free voice
 	// stream (#3018), read when each stream opens. nil = never streams; a
 	// result with a nil STT = no streaming provider now. Only the app reads it.
-	STTStream   func() voice.StreamSetup
+	STTStream func() voice.StreamSetup
+	// LiveCall prepares the agent's live voice calls (#3465); nil = the
+	// agent never takes calls. Only the app reads it.
+	LiveCall    *livecall.Host
 	ReclaimHook func(sessionKey string)
 
 	// DisplayOverrideFn returns per-session display overrides.

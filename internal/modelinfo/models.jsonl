@@ -865,3 +865,4 @@
 {"id":"weaver","provider":"openrouter","dev":"mancer","context_window":8000,"input_per_1m":0.4,"output_per_1m":0.75,"fetched":"2026-10-27"}
 {"id":"wizardlm-2-8x22b","provider":"openrouter","dev":"microsoft","context_window":65536,"input_per_1m":0.62,"output_per_1m":0.62,"fetched":"2026-07-19"}
 {"id":"wizardlm-2-8x22b","provider":"openrouter","dev":"microsoft","context_window":65535,"input_per_1m":0.62,"output_per_1m":0.62,"fetched":"2026-07-22"}
+{"id":"realtime-1-mini","provider":"fish","dev":"fish-audio","session_second_price":0.000333333333333,"fetched":"2026-12-16","comment":"Hand-added (#3465), not on OpenRouter. Fish Realtime: \"Realtime1-Mini costs $1.20 per session hour ($0.00033333 per second)\", billed from session.created to close, rounded up to the next whole second once per session; token usage is for information only (docs.fish.audio/api-reference/endpoint/websocket/realtime.md, read 2026-12-16)."}

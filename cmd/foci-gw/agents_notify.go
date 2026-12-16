@@ -678,6 +678,52 @@ func deliverToSessionChatThen(
 	after func(err error),
 	opts ...injectOption,
 ) {
+	deliverToSessionChatTee(ag, ctx, trigger, connMgr, agentID, sessionKey, message, chit, askReqID, nil, after, opts...)
+}
+
+// deliverToSessionChatCapture runs message as an injected turn on sessionKey,
+// rendered to that session's chat like deliverToSessionChat, and ALSO hands
+// the turn's final text to after once it has run (a live voice call's handoff,
+// #3465: the reply shows in the chat and goes back into the call). The turn
+// never steers into a running one (a steered message has no turn of its own
+// to capture) and skips only the ask hold, as a reply_to=caller target turn
+// does (skipsHoldsTarget). after gets an error, and no text, when the inbox
+// refuses or drops the injection.
+func deliverToSessionChatCapture(
+	ag *agent.Agent,
+	ctx context.Context,
+	trigger string,
+	connMgr platform.ConnectionManager,
+	agentID, sessionKey, message string,
+	after func(reply string, err error),
+) {
+	capture := turnevent.NewBufferSink()
+	var once sync.Once
+	finish := func(reply string, err error) { once.Do(func() { after(reply, err) }) }
+	deliverToSessionChatTee(ag, ctx, trigger, connMgr, agentID, sessionKey, message, nil, "", capture,
+		func(err error) { finish(capture.FinalText(), err) },
+		skipsHoldsTarget,
+		onInjectRefused(func() { finish("", errInjectionRefused) }))
+}
+
+// errInjectionRefused is a captured injection's error when the inbox never
+// ran it (full, or the agent shutting down).
+var errInjectionRefused = errors.New("the agent's inbox did not take the turn")
+
+// deliverToSessionChatTee is deliverToSessionChatThen with an optional tee:
+// tee, when non-nil, sees every event of the turn besides the chat's sink.
+func deliverToSessionChatTee(
+	ag *agent.Agent,
+	ctx context.Context,
+	trigger string,
+	connMgr platform.ConnectionManager,
+	agentID, sessionKey, message string,
+	chit *agentChit,
+	askReqID string,
+	tee turnevent.Sink,
+	after func(err error),
+	opts ...injectOption,
+) {
 	if agent.UserInputFromContext(ctx) {
 		opts = append([]injectOption{asUserInput(message)}, opts...)
 		// An ask answer is stored until it runs, so a restart while it
@@ -715,6 +761,9 @@ func deliverToSessionChatThen(
 		if conn == nil {
 			// No deliverable connection anywhere. Still run the turn (it lands
 			// in the session JSONL); just don't render to a chat.
+			if tee != nil {
+				notifyCtx = turnevent.WithSink(notifyCtx, tee)
+			}
 			if err = ag.HandleMessage(notifyCtx, sessionKey, []string{message}, nil); err != nil {
 				logInjectionError(trigger, err, "error for session %s", sessionKey)
 				return
@@ -728,11 +777,16 @@ func deliverToSessionChatThen(
 
 		// turnSinkForConn selects appSink for app connections (activity frames)
 		// or SessionSink for TG/Discord (SetTyping).
-		sink, cleanup := turnSinkForConn(ag, conn, sessionKey, trigger)
+		sink, cleanup := rawTurnSinkForConn(conn, sessionKey, trigger)
 		if cleanup != nil {
 			defer cleanup()
 		}
-		notifyCtx = turnevent.WithSink(notifyCtx, sink)
+		if tee != nil {
+			// Inside the conversation logging, so the chain still reads as
+			// logged (sinkLogsConversation) and nothing is logged twice.
+			sink = turnevent.NewFanout(sink, tee)
+		}
+		notifyCtx = turnevent.WithSink(notifyCtx, ag.WrapConversationLogging(sink, sessionKey, trigger))
 
 		if err = ag.HandleMessage(notifyCtx, sessionKey, []string{message}, nil); err != nil {
 			logInjectionError(trigger, err, "error for session %s", sessionKey)

@@ -504,6 +504,7 @@ type AgentConfig struct {
 	Browser     BrowserConfig         `toml:"browser"`     // overrides from [browser]
 	Depth       DepthConfig           `toml:"depth"`       // overrides from [depth]
 	JITMemory   JITMemoryConfig       `toml:"jit_memory"`  // overrides from [jit_memory]
+	VoiceCall   VoiceCallConfig       `toml:"voice_call"`  // overrides from [voice_call]
 	Keepalive   KeepaliveConfig       `toml:"keepalive"`   // overrides from [keepalive]
 	Background  BackgroundConfig      `toml:"background"`  // overrides from [background]
 	Reflection  ReflectionConfig      `toml:"reflection"`  // overrides from [reflection]
@@ -1533,6 +1534,26 @@ type JITMemoryConfig struct {
 	RecentDatedDays *int    `toml:"recent_dated_days" default:"2" hot:"turn" min:"1" desc:"For an agent with a wiki memory source (kind = \"wiki\"): how many days of dated memory files (YYYY-MM-DD*.md, today counted) JIT memory searches besides the wiki and conversation history; its older dated files and other memory files are left out of JIT (memory_search still searches them). Default 2: today and yesterday"`
 }
 
+// VoiceCallConfig is live voice calls (#3465): the app streams the caller's
+// microphone to foci, and a realtime speech-to-speech model (Fish Audio's
+// Realtime1-Mini) is the agent in the call; it runs a few quick tools itself
+// and hands slower work to the chat's normal agent. Calls are available when
+// the realtime service's key is in secrets.toml. Global: [voice_call]; per
+// agent: [agents.voice_call]. Every key applies from the next call.
+type VoiceCallConfig struct {
+	Endpoint        *string `toml:"endpoint"         default:"wss://api.fish.audio/v1/realtime" hot:"event" desc:"Live voice calls: the realtime service's WebSocket address (Fish Audio Realtime). Applies from the next call"`
+	Model           *string `toml:"model"            default:"realtime-1-mini" hot:"event" desc:"Live voice calls: the realtime model that is the agent in the call. Applies from the next call"`
+	Secret          *string `toml:"secret"           hot:"event" desc:"Live voice calls: the name of the realtime service's API key in secrets.toml. Unset: the key named after the endpoint's host (fish.api_key for api.fish.audio). Calls are offered only when the key is present. Applies from the next call"`
+	Voice           *string `toml:"voice"            hot:"event" desc:"Live voice calls: the voice the agent speaks with, a Fish Audio voice id (32 hex characters). Unset: the service's default voice. Applies from the next call"`
+	Instructions    *string `toml:"instructions"     hot:"event" desc:"Live voice calls: a file with the voice instructions, added after the agent's character files. Unset: voice-call.md from the prompts folders, else the built-in instructions; none for no voice instructions. Applies from the next call"`
+	SilenceTimeout  *string `toml:"silence_timeout"  default:"5m" hot:"event" type:"duration" desc:"Live voice calls: hang up after this long with no speech from you. Applies from the next call"`
+	ShellWait       *string `toml:"shell_wait"       default:"8s" hot:"event" type:"duration" desc:"Live voice calls: how long a shell command the voice agent runs may take before it moves to the background; its result is then spoken when it ends. Applies from the next call"`
+	ShellTimeout    *string `toml:"shell_timeout"    default:"10m" hot:"event" type:"duration" desc:"Live voice calls: the longest a shell command the voice agent runs may take before it is stopped. Applies from the next call"`
+	MaxToolCalls    *int    `toml:"max_tool_calls"   default:"3" hot:"event" min:"1" desc:"Live voice calls: the most tool calls the voice agent may make for one thing you say (handing a task off is not counted); past it, it must answer or hand off. Applies from the next call"`
+	ContextMessages *int    `toml:"context_messages" default:"20" hot:"event" min:"0" desc:"Live voice calls: how many of the chat's latest messages the voice agent is given when a call starts, earlier calls included. Applies from the next call"`
+	MaxResultChars  *int    `toml:"max_result_chars" default:"6000" hot:"event" min:"200" desc:"Live voice calls: the most characters of a tool result, a handed-off task's reply or the start-of-call chat messages given to the voice agent. Applies from the next call"`
+}
+
 type ToolsConfig struct {
 	SummaryConfig // global summary/tool-result defaults (resolved via Merge with per-agent)
 	ToolConfig    // global tool behavioral defaults (resolved via Merge with per-agent)
@@ -1823,6 +1844,7 @@ type Config struct {
 	Browser            BrowserConfig             `toml:"browser"`
 	Depth              DepthConfig               `toml:"depth"`
 	JITMemory          JITMemoryConfig           `toml:"jit_memory"`
+	VoiceCall          VoiceCallConfig           `toml:"voice_call"`
 	Keepalive          KeepaliveConfig           `toml:"keepalive"`
 	Background         BackgroundConfig          `toml:"background"`
 	Reflection         ReflectionConfig          `toml:"reflection"`

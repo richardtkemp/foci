@@ -376,6 +376,10 @@ system_files = [
 # enabled = true
 # recent_dated_days = 2
 
+# Per-agent live voice call override (#3465):
+# [agents.voice_call]
+# voice = "2321552f1b0d4120b89e59a108bfa9d7"
+
 # Per-agent reflection pass (memory + skill formation):
 # [agents.reflection]
 # interval_enabled = true
@@ -812,6 +816,26 @@ bind = "127.0.0.1"
 # judge_mode = "fork"                    # fork | external
 # cheap_judge_first = "auto"             # true | false | auto: in fork mode, judge_model first, the fork only on its picks; auto = on iff judge_model or platforms.app.pin_summary_model is set
 # fork_scope = "all"                     # all | new_turn: new_turn forks only for an agent-message result found while no turn runs
+
+# ─── Live voice calls (#3465) ─────────────────────────────────────────
+# Talk with an agent in real time from the app's call button. A realtime
+# speech-to-speech model (Fish Audio Realtime1-Mini) is the agent in the call:
+# its prompt is the agent's character files plus the voice instructions; it
+# runs a few quick tools itself and hands slower work to the chat's agent.
+# Offered when the realtime key is in secrets.toml (fish.api_key for the
+# default endpoint). Every key applies from the next call. docs/LIVE-CALL.md.
+# [voice_call]
+# endpoint = "wss://api.fish.audio/v1/realtime"
+# model = "realtime-1-mini"
+# secret = ""                            # key name in secrets.toml; default named after the endpoint host
+# voice = ""                             # Fish voice id (32 hex); default the service's voice
+# instructions = ""                      # voice instructions file; default voice-call.md, else built in; "none" = none
+# silence_timeout = "5m"                 # hang up after this long with no caller speech
+# shell_wait = "8s"                      # a longer shell command moves to the background; its result is spoken later
+# shell_timeout = "10m"                  # the longest a call's shell command may run
+# max_tool_calls = 3                     # tool calls per caller request (handoffs not counted)
+# context_messages = 20                  # the chat's latest messages given to the voice model at the start
+# max_result_chars = 6000                # cap on a tool result, handoff reply or note given to the voice model
 
 # ─── Resources ────────────────────────────────────────────────────────
 # [resources]

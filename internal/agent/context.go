@@ -565,6 +565,7 @@ func nudgesAllowed(ts *TurnState) bool {
 //   - background: a periodic self-maintenance tick (keepalive/reflection/consolidation)
 //   - memory: a memory-maintenance write (post-compaction, session-end)
 //   - jit-memory: memory notes foci found for a chat message (#3175)
+//   - voice-call: a live voice call's handoff, or the record of a call that ended (#3465)
 //   - system: a system-initiated notification (restart changelog, proactive warning,
 //     background commands a restart killed)
 //   - tmux: tmux watch inactivity detection
@@ -606,6 +607,8 @@ func triggerToPlatform(trigger string) string {
 		return "system"
 	case TriggerJITMemory:
 		return "jit-memory"
+	case TriggerVoiceCall:
+		return "voice-call"
 	default:
 		return "cron"
 	}

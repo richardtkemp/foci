@@ -25,6 +25,7 @@ type ResolvedAgentConfig struct {
 	Browser      ResolvedBrowser
 	Depth        ResolvedDepth
 	JITMemory    ResolvedJITMemory
+	VoiceCall    ResolvedVoiceCall
 	BatchModel   ResolvedBatchModels // the batch_model keys of foci's own background jobs (#3440)
 	Display      ResolvedDisplay
 	Notify       ResolvedNotify
@@ -165,6 +166,7 @@ func Resolve(cfg *Config, acfg AgentConfig) *ResolvedAgentConfig {
 		Browser:                 resolveBrowser(Merge(acfg.Browser, cfg.Browser)),
 		Depth:                   resolveDepth(Merge(acfg.Depth, cfg.Depth)),
 		JITMemory:               resolveJITMemoryFor(cfg, acfg),
+		VoiceCall:               resolveVoiceCall(Merge(acfg.VoiceCall, cfg.VoiceCall)),
 		BatchModel:              resolveBatchModels(cfg, acfg),
 		Display:                 resolveDisplay(Merge(displayLayers...)),
 		Notify:                  resolveNotify(Merge(acfg.Notify, cfg.Notify)),

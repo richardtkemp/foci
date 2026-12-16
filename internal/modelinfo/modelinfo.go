@@ -251,13 +251,16 @@ type jsonlEntry struct {
 	// cache_write_1h_per_1m, internal_reasoning_per_1m and web_search_per_call
 	// (#1913) are priced (see Prices.Rates); the rest are parsed so the parser
 	// documents the full schema.
-	CacheWrite1hPer1M      float64          `json:"cache_write_1h_per_1m,omitempty"`
-	InternalReasoningPer1M float64          `json:"internal_reasoning_per_1m,omitempty"`
-	WebSearchPerCall       float64          `json:"web_search_per_call,omitempty"`
-	ImagePrice             float64          `json:"image_price,omitempty"`
-	AudioPrice             float64          `json:"audio_price,omitempty"`
-	PriceTiers             []jsonlPriceTier `json:"price_tiers,omitempty"`
-	IntelligenceIndex      float64          `json:"intelligence_index,omitempty"`
+	CacheWrite1hPer1M      float64 `json:"cache_write_1h_per_1m,omitempty"`
+	InternalReasoningPer1M float64 `json:"internal_reasoning_per_1m,omitempty"`
+	WebSearchPerCall       float64 `json:"web_search_per_call,omitempty"`
+	// SessionSecondPrice is USD per second a realtime voice session is open
+	// (#3465, a hand-added row: Fish's realtime-1-mini at $1.20 per hour).
+	SessionSecondPrice float64          `json:"session_second_price,omitempty"`
+	ImagePrice         float64          `json:"image_price,omitempty"`
+	AudioPrice         float64          `json:"audio_price,omitempty"`
+	PriceTiers         []jsonlPriceTier `json:"price_tiers,omitempty"`
+	IntelligenceIndex  float64          `json:"intelligence_index,omitempty"`
 	// Fetched (UTC date the pricing was last confirmed against OpenRouter) and
 	// Comment are informational provenance only — not stored in the registry.
 	Fetched string `json:"fetched,omitempty"`
@@ -414,6 +417,7 @@ func parseModelsJSONL(data []byte) (registry map[string]map[string]Model, histor
 				CacheWrite1h:      e.CacheWrite1hPer1M,
 				InternalReasoning: e.InternalReasoningPer1M,
 				WebSearch:         e.WebSearchPerCall,
+				SessionSecond:     e.SessionSecondPrice,
 			}.Rates(),
 		}
 		for _, pt := range e.PriceTiers {

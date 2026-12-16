@@ -89,6 +89,7 @@ type jsonlEntry struct {
 	CacheWrite1hPer1M      float64     `json:"cache_write_1h_per_1m,omitempty"`
 	InternalReasoningPer1M float64     `json:"internal_reasoning_per_1m,omitempty"`
 	WebSearchPerCall       float64     `json:"web_search_per_call,omitempty"`
+	SessionSecondPrice     float64     `json:"session_second_price,omitempty"` // hand-added realtime rows (#3465); never synced
 	ImagePrice             float64     `json:"image_price,omitempty"`
 	AudioPrice             float64     `json:"audio_price,omitempty"`
 	PriceTiers             []PriceTier `json:"price_tiers,omitempty"`

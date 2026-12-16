@@ -434,6 +434,18 @@ var (
 		"jit_memory.judge_mode", "agent.jit_memory.judge_mode", // #3402
 		"jit_memory.cheap_judge_first", "agent.jit_memory.cheap_judge_first", // #3402
 		"jit_memory.fork_scope", "agent.jit_memory.fork_scope", // #3402
+		// #3465: a live voice call reads LiveConfig().VoiceCall when it starts.
+		"voice_call.endpoint", "agent.voice_call.endpoint",
+		"voice_call.model", "agent.voice_call.model",
+		"voice_call.secret", "agent.voice_call.secret",
+		"voice_call.voice", "agent.voice_call.voice",
+		"voice_call.instructions", "agent.voice_call.instructions",
+		"voice_call.silence_timeout", "agent.voice_call.silence_timeout",
+		"voice_call.shell_wait", "agent.voice_call.shell_wait",
+		"voice_call.shell_timeout", "agent.voice_call.shell_timeout",
+		"voice_call.max_tool_calls", "agent.voice_call.max_tool_calls",
+		"voice_call.context_messages", "agent.voice_call.context_messages",
+		"voice_call.max_result_chars", "agent.voice_call.max_result_chars",
 	}
 
 	liveApplyWarningAddrs = []string{

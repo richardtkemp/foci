@@ -739,6 +739,8 @@ lint-unlocked: find-disconnected-tests find-static-config-reads find-backend-cap
 	# command and tools tests put their test agents' sessions on.
 	# internal/voice/fluxfake too (#3018): the fake Deepgram Flux server
 	# shared by the voice and app tests.
+	# internal/livecall/realtimefake too (#3465): the fake Fish Realtime
+	# server shared by the livecall and app tests.
 	# config's UnsetInFile/SetTableArray are the same shape since #1476: the
 	# app editor (their last production caller) now goes plan -> whole-file
 	# check -> WriteConfigFile through the Plan* cores, so the wrappers'
@@ -750,7 +752,7 @@ lint-unlocked: find-disconnected-tests find-static-config-reads find-backend-cap
 	# usagelog/reports.go too (#3103): Store.Reports reads back the whole
 	# usage history for the tests that prove what each writer stored.
 	@raw=$$($(LINT_ENV) $(GOBIN)/deadcode ./...) || { echo "deadcode failed or was killed (exit $$?) — reachability gate did NOT run"; exit 1; }; \
-	output=$$(printf '%s' "$$raw" | grep -v -e '/testharness/' -e '/testtemp/' -e '/clock/fake.go:' -e '/testmarker/' -e '/mermaidtest/' -e '/fluxfake/' -e '/accounttest/' -e '/execguardtest/' -e 'config/settablearray.go:.*SetTableArray' -e 'config/configedit.go:.*UnsetInFile' -e 'app/framestore.go:.*InitReplayStore' -e 'usagelog/reports.go:' || true); \
+	output=$$(printf '%s' "$$raw" | grep -v -e '/testharness/' -e '/testtemp/' -e '/clock/fake.go:' -e '/testmarker/' -e '/mermaidtest/' -e '/fluxfake/' -e '/realtimefake/' -e '/accounttest/' -e '/execguardtest/' -e 'config/settablearray.go:.*SetTableArray' -e 'config/configedit.go:.*UnsetInFile' -e 'app/framestore.go:.*InitReplayStore' -e 'usagelog/reports.go:' || true); \
 	if [ -n "$$output" ]; then echo "$$output"; exit 1; fi
 	@echo "=== find-disconnected-tests (Test* functions that don't touch prod) ==="
 	@$(LINT_ENV) ./bin/find-disconnected-tests ./...

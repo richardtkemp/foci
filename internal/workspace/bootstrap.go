@@ -138,6 +138,19 @@ func (b *Bootstrap) FilePaths() []string {
 	return out
 }
 
+// CharacterText is the workspace files' text, in order and joined by blank
+// lines: the system prompt's character files without the secrets block. A
+// live voice call's model gets it (#3465 Q3: "All character files").
+func (b *Bootstrap) CharacterText() string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	parts := make([]string, 0, len(b.cached))
+	for _, block := range b.cached {
+		parts = append(parts, strings.TrimSpace(block.Text))
+	}
+	return strings.Join(parts, "\n\n")
+}
+
 // Reload re-reads workspace files from disk. Call after compaction or session reset.
 func (b *Bootstrap) Reload() {
 	blocks, names := b.loadFromDisk()

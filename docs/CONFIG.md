@@ -1374,6 +1374,37 @@ All platform fields from `[[platforms]]` can be overridden per-agent via `[[agen
 | `http_timeout` | duration | `60s` | `[voice]` | Timeout for outbound STT/TTS HTTP calls (replaces the previously-unbounded `http.DefaultClient`). |
 | `http_max_response_bytes` | int | `67108864` | `[voice]` | Max STT/TTS HTTP response body read (via `io.LimitReader`), guarding against an unbounded upstream. |
 
+### Live voice calls (`[voice_call]` / `[agents.voice_call]`)
+
+Live speech-only calls with an agent from the app (#3465; wire contract in
+[LIVE-CALL.md](LIVE-CALL.md)). A realtime speech-to-speech model (Fish Audio
+Realtime1-Mini) is the agent in the call: its prompt is the agent's character
+files followed by the voice instructions; it runs `memory_search`, `todo`
+(list, search, add), `remind` (a wake of the call's chat), `web_search`,
+`send_to_chat` and `shell` itself, and hands anything slower to the chat's
+agent as a turn in the chat. Calls are offered (hello feature `liveCall`) when
+the realtime key is in `secrets.toml`: `fish.api_key` (a Classic key) for the
+default endpoint. Every agent can take a call; every key applies from the next
+call. The shell runs only commands one of the agent's auto-approve rules
+allows (as a depth leaf's shell jobs; delegated agents only): a call cannot
+answer an approval. JIT memory runs on the call's lines when `[jit_memory]` is
+on for the agent (external judge). Each call is booked in the cost ledger as
+the seconds its realtime session was open (`session_second`, $1.20 an hour).
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `endpoint` | string | `wss://api.fish.audio/v1/realtime` | The realtime service's WebSocket address. |
+| `model` | string | `realtime-1-mini` | The realtime model that is the agent in the call. |
+| `secret` | string | `""` | The key's name in `secrets.toml`. Empty: named after the endpoint's host (`fish.api_key`). |
+| `voice` | string | `""` | A Fish Audio voice id (32 hex characters). Empty: the service's default voice. |
+| `instructions` | string | `""` | A file with the voice instructions, added after the character files. Empty: `voice-call.md` from the prompts folders, else the built-in instructions; `none`: no voice instructions. |
+| `silence_timeout` | duration | `5m` | Hang up after this long with no caller speech. |
+| `shell_wait` | duration | `8s` | A shell command that runs longer moves to the background; its result is spoken when it ends. |
+| `shell_timeout` | duration | `10m` | The longest a call's shell command may run. |
+| `max_tool_calls` | int | `3` | The most tool calls the voice model may make for one thing the caller says (handoffs not counted); past it a call is refused and the model must answer or hand off. |
+| `context_messages` | int | `20` | How many of the chat's latest messages (earlier calls included) the voice model is given when a call starts. `0`: none. |
+| `max_result_chars` | int | `6000` | The most characters of a tool result, a handoff reply, a JIT note or the start-of-call messages given to the voice model. |
+
 ### Usage hold (`[usage_hold]`, global only)
 
 When a Claude Code or Codex usage window (Claude Code: the 5-hour and 7-day windows; Codex: its primary and secondary windows) reaches the threshold, every agent on that account holds (a Claude Code account is a login: the agents with no `CLAUDE_CONFIG_DIR` of their own share the host's, and agents that share a `CLAUDE_CONFIG_DIR` share theirs; all Codex agents are one account): only keepalives and reminders (foci_remind fires) run. Your messages, cron sends, webhooks, agent-to-agent messages and periodic work wait; each held message is answered with a "held until" note, and at the end the waiting messages of a conversation run as one turn. New spawns and spawn_send are refused. When the backend reports the limit as reached, keepalives and reminders stop too. Each window clears on its own, at its reset time or when a report for that window is clearly under the threshold: more than 5 points under it (at a threshold of 95, under 90). A report just under the threshold leaves a held window held, so readings near the threshold that arrive out of order do not flip the hold on and off (#3382). Each start and end of a hold is logged with the reading, reset time or forced lift that caused it. On Claude Code and Codex agents, `/limit_reset` lifts the hold of the agent's own account (and the agent's rate-limit gate) at once, and `/usage` does the same when its read of that account shows every window under the threshold (#3043; Codex #3379: a fresh read with no bucket at a reached limit). Each agent posts a notice in its default chat when the hold starts and when it ends; on Claude Code the notice, and the "held" reply, name the account (its email, else its folder). The state survives a restart. There is no per-agent setting: `[agents.usage_hold]` fails config load.

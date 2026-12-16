@@ -682,6 +682,10 @@ func STTHandler() http.HandlerFunc { return withHub((*Hub).ServeSTT) }
 // relay, #3018).
 func STTStreamHandler() http.HandlerFunc { return withHub((*Hub).ServeSTTStream) }
 
+// LiveCallHandler returns the GET /app/call handler (live voice calls,
+// WebSocket, #3465).
+func LiveCallHandler() http.HandlerFunc { return withHub((*Hub).ServeLiveCall) }
+
 // SpeechHandler returns the POST /app/speech handler (read a message aloud, #2858).
 func SpeechHandler() http.HandlerFunc { return withHub((*Hub).ServeSpeech) }
 

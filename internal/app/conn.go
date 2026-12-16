@@ -14,6 +14,7 @@ import (
 	"foci/internal/command"
 	"foci/internal/delegator"
 	"foci/internal/fap"
+	"foci/internal/livecall"
 	"foci/internal/platform"
 	"foci/internal/question"
 	"foci/internal/session"
@@ -93,7 +94,10 @@ type appConn struct {
 	// sttStream resolves the streaming STT for a hands-free voice stream
 	// (/app/stt/stream, #3018); nil = unsupported.
 	sttStream func() voice.StreamSetup
-	tts       voice.TTS // outbound voice-mode synthesis (#1439); nil = unconfigured, text-only
+	// liveCall prepares the agent's live voice calls (/app/call, #3465);
+	// nil = none.
+	liveCall *livecall.Host
+	tts      voice.TTS // outbound voice-mode synthesis (#1439); nil = unconfigured, text-only
 
 	// Pending interactive headers, set by SetInteractiveHeader and consumed
 	// by SendTextWithButtons. Keyed by prompt ID. Pointer-based so the

@@ -459,7 +459,7 @@ main
  ├── secretsapprove → log (agent-requested secrets.toml changes, #3090: parse → app dialog via its Present dep → typed value for a set → root-store write; in-memory requests, outcome to a callback)
  ├── provider      → clock, log, modelinfo (provider-neutral types and Client interface)
  ├── turnevent     → provider (leaf — the agent's per-turn event stream: event types, Sink interface, context helpers, and pure-utility sinks (BufferSink, NopSink); no platform or turn deps; moved out of agent/ per #1983 since tools and telemetry both import it too)
- ├── platform      → clock, config, log, question, secrets, session, voice, warnings
+ ├── platform      → clock, config, livecall, log, question, secrets, session, voice, warnings
  │                  (messaging types, interfaces, provider registry, Messaging facade,
  │                   MessageQueue thin filter+throttle helper + GroupThrottle for group chat batching)
  ├── anthropic     → config, delegator/accounting, fociroot, log, modelcaps, modelinfo, provider, secrets, github.com/anthropics/anthropic-sdk-go
@@ -470,6 +470,7 @@ main
  ├── memsearch     → log, memory, session, sqlite (the shared memory search, #3185: memory_search and JIT memory both call Searcher.Search; the own-material rules and the own-material index own_memory.db; markdown section reading)
  ├── jitmemory     → log, memory, memsearch, sqlite (JIT memory search, #3175: queries, the fast-model judge, the run log and dedupe store jit_memory.db)
  ├── voice         → config, log, procx, ratelimit, session, tempdir, gorilla/websocket
+ ├── livecall      → log, gorilla/websocket (live voice calls, #3465: the realtime connection to Fish Realtime, one call's loop, the voice model's tool table; livecall/realtimefake is its test server)
  ├── skills        → log, procx
  ├── toolformat    → skills (shared pure tool-call display helpers — compact summaries, result hints, activity captions, the SKILL.md loaded-skill chip #1299)
  ├── startup       → log, procinfo, session (leaf package for crash detection)
@@ -535,7 +536,7 @@ main
  │                  (registers via init() → platform.RegisterMessagingProvider; blank-imported in main.go)
  ├── slack         → agent, chatmeta, config, log, netretry, platform, session, turn, turnevent, usercmd
  │                  (Slack Socket Mode provider — see Slack Bot section; registers via init() like telegram/discord; blank-imported in main.go)
- ├── app           → agent, chatmeta, clock, turnevent, command, config, delegator, delegator/accounting, dispatch, epdispatch, fap, fastload, log, memory, mermaid, modelinfo, platform, provider, question, ratelimit, secrets, session, skills, sqlite, telemetry, tempdir, toolformat, tools, turn, voice, usercmd (FAP WebSocket native-app provider — see App Provider section; registers via init() like telegram/discord)
+ ├── app           → agent, chatmeta, clock, turnevent, command, config, delegator, delegator/accounting, dispatch, epdispatch, fap, fastload, log, memory, mermaid, modelinfo, platform, provider, question, ratelimit, secrets, session, skills, sqlite, telemetry, tempdir, toolformat, tools, turn, voice, usercmd, livecall (FAP WebSocket native-app provider — see App Provider section; registers via init() like telegram/discord)
  ├── netretry      → clock, log (startup-connect retry shared by telegram + discord + slack: Backoff schedule, Do loop, PermanentMarkers auth/transient split; a retried attempt logs INFO, one WARN only on give-up or after Policy.WarnAfter, #3189)
  ├── askgw         → clock, log, peercred, question (opt-in ask-gateway for external Apps — see Ask Gateway section)
  ├── telemetry     → turnevent, delegator/accounting, log, modelinfo, provider, session, go.opentelemetry.io/otel (+ sdk, otlptracehttp) — OpenTelemetry export of every turn to an OTLP/HTTP collector (Langfuse) plus scores/score configs over its REST API; wired from cmd/foci-gw (init), agent (turn spans), tools + cmd/foci-gw (cross-agent links). See "Tracing".
@@ -2034,7 +2035,8 @@ migration on a COPY of an api.db.
 
 **Token classes are data (R1)** — `modelinfo/classes.go`. A `Class` is a string from one
 vocabulary (`input`, `output`, `cache_read`, `cache_write_5m`, `cache_write_1h`,
-`cache_write` = TTL not reported, `reasoning`, `web_search`, `web_fetch`), each with a unit
+`cache_write` = TTL not reported, `reasoning`, `web_search`, `web_fetch`, `session_second` = a
+live voice call's realtime session open for a second, #3465), each with a unit
 (`mtok` or `each`) and a flag for whether it fills context. Classes are disjoint: an adapter
 normalises overlapping provider fields before booking. `Model.Rates map[Class]float64`
 replaced the named rate fields; `Prices.Rates` is the ONE place the sources' named figures
@@ -3569,6 +3571,55 @@ the `!cmd`, command and transform interception a voice note's transcript
 never meets either. Flux protocol and its fake for tests:
 `internal/voice/flux.go`, `internal/voice/fluxfake` (both cite Deepgram's
 listen-flux reference).
+
+**Live voice calls (`GET /app/call?agentId=<id>&conversationId=<conv>&rate=<hz>`, WebSocket, #3465;
+wire contract: [LIVE-CALL.md](LIVE-CALL.md)).** A realtime speech-to-speech model (Fish Audio's
+Realtime1-Mini) is the agent in a live call from a chat; foci holds the one realtime connection. Three
+layers:
+- `internal/livecall` runs one call and knows nothing of foci: `Dialer.Dial` opens the realtime
+  conversation (`Authorization: Bearer`, `?model=`, waits for `session.created`, sends the
+  `session.update`: instructions, the declared tools, PCM rates, caller transcription on, voice) and
+  `Conn` decodes the server events. `Call.Run` is the call's single loop: it relays the agent's audio
+  to the `Caller` (the app side) with `state` speaking/listening, turns `speech_started` into
+  `interrupt`, writes each finished line through `Setup.Transcript` in speaking order (an agent line
+  waits up to `TranscriptHold` for the caller's transcription before it), runs function calls (host
+  tools on goroutines, bounded at 110 s against the service's 120 s tool deadline; `MaxToolCalls` per
+  caller request, handoff exempt; `shell` answered at once within `ShellWait`, else "still running"
+  and the result later), and hangs up on `hangup`, `SilenceTimeout`, the service ending, or shutdown.
+  A **handoff** is acknowledged at once and runs `Setup.Handoff` with a prompt of the task and the
+  transcript no earlier handoff carried; its reply, a backgrounded shell result, arrives as a system
+  message, and the loop sends `response.create` only while the agent is idle (not answering, no tool
+  results owed, caller not talking), retrying every `AnnounceRetry` until `response.created` (phase 0:
+  a system message alone is never spoken; the service ignores `response.create` while busy). JIT
+  notes go in as system messages with no `response.create`. `Setup.Finished` gets the `Summary`
+  (connect and end times, reason, the unsent lines, summed usage).
+- `internal/app/livecall.go` serves the socket: `Hub.ServeLiveCall` authenticates like
+  `/app/stt/stream`, refuses before the upgrade (404 no `appConn.liveCall` or `Host.CanCall` false, 409
+  a call already live in the conversation via `Hub.liveCalls`, 400 bad params), `ensureBinding`s the
+  conversation, asks the agent's `livecall.Host.Prepare` for the `Setup` (giving it the session key, a
+  minted call id, the rate, `recentCallContext` = `frames.LastMessagesAfter`, and a `Transcript` that
+  `b.send`s a `fap.ServerMessage` with `CallID`), and runs the call. `callSocket` is the `Caller`: one
+  writer goroutine fed by a queue; an `interrupt` also drops the agent audio still queued. The hello
+  feature `liveCall` is set when any agent's host `CanCall`.
+- `cmd/foci-gw/livecall.go` builds each agent's `livecall.Host` (`newLiveCallHost`, passed as
+  `AgentConnectionParams.LiveCall` from `setupPlatformConnections`; every agent, no switch).
+  `Available` = the key resolves (`resolveVoiceAPIKey`: `[voice_call] secret`, else the endpoint
+  host's name, `fish.api_key`). `Prepare` reads the live `[voice_call]` snapshot
+  (`ResolvedAgentConfig.VoiceCall`, `liveApplyResolvedAddrs`): instructions =
+  `Bootstrap.CharacterText()` + `prompts.ResolveVoiceCall` (shared/prompts/voice-call.md); host tools
+  = the agent's foci tools of the same names (`liveCallRegistry`: the delegated exec registry, else
+  `ag.Tools`), called with the chat's session key, arguments through `livecall.HostArgs` (todo
+  list/search/add only; remind always `wake=true`); shell = the agent's `ShellJobs` (`Check` must
+  say Allow: a command that would ask is refused, as voice cannot approve; `Run` under `shell_timeout`);
+  handoff = `deliverToSessionChatCapture` (an injection, trigger `voice_call` / via `voice-call`,
+  rendered to the chat through `deliverToSessionChatTee` with a `BufferSink` teed inside the
+  conversation logging, `skipsHoldsTarget` so it never steers, refusal reported as
+  `errInjectionRefused`); JIT = `Agent.CallJIT` (external judge, delivery `voice_call`). Everything
+  added to the realtime conversation passes `redactingRealtime` (the agent's `Redact`). `Finished`
+  books the call (`bookLiveCall`: an `api` call, provider `fish`, on a turn of its own, with
+  `modelinfo.ClassSessionSecond` = the open seconds rounded up, priced by the `realtime-1-mini` row's
+  `session_second_price`) and, when lines went unsent, injects the call's record into the chat
+  (`recordLiveCall`, answered `[[NO_RESPONSE]]` unless something was left to do).
 
 **Direct STT credential (`GET /app/stt?agentId=<id>`, #2315 — server half of
 #1151):** hands a paired device the agent's speech-to-text provider credential

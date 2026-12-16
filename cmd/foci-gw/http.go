@@ -235,6 +235,7 @@ func registerHTTPHandlers(mux *http.ServeMux, d httpHandlerDeps) {
 		mux.HandleFunc("/app/replay", app.ReplayHandler())                // GET: durable content backfill
 		mux.HandleFunc("/app/stt", app.STTHandler())                      // GET: direct-call STT credential (#2315)
 		mux.HandleFunc("/app/stt/stream", app.STTStreamHandler())         // GET (ws): hands-free voice relay to streaming STT (#3018)
+		mux.HandleFunc("/app/call", app.LiveCallHandler())                // GET (ws): live voice call (#3465)
 		mux.HandleFunc("/app/speech", app.SpeechHandler())                // POST: text -> audio, read a message aloud (#2858)
 		mux.HandleFunc("/app/avatar/", app.AvatarHandler())               // GET /app/avatar/<agentId>: agent avatar image
 		mux.HandleFunc("/app/skill/", app.SkillFileHandler())             // GET /app/skill/<agentId>?path=: current skill file text (#2392)

@@ -39,6 +39,10 @@ const (
 	// (#1913).
 	ClassWebSearch Class = "web_search"
 	ClassWebFetch  Class = "web_fetch"
+	// ClassSessionSecond is a realtime voice session billed per SECOND it is
+	// open, not per token (#3465: Fish Realtime bills from session.created to
+	// close, rounded up to the next whole second once per session).
+	ClassSessionSecond Class = "session_second"
 )
 
 // Unit is how a class's count is priced.
@@ -68,15 +72,16 @@ type classInfo struct {
 }
 
 var vocabulary = map[Class]classInfo{
-	ClassInput:        {unit: UnitMTok, context: true},
-	ClassOutput:       {unit: UnitMTok},
-	ClassCacheRead:    {unit: UnitMTok, context: true},
-	ClassCacheWrite5m: {unit: UnitMTok, context: true},
-	ClassCacheWrite1h: {unit: UnitMTok, context: true},
-	ClassCacheWrite:   {unit: UnitMTok, context: true},
-	ClassReasoning:    {unit: UnitMTok},
-	ClassWebSearch:    {unit: UnitEach},
-	ClassWebFetch:     {unit: UnitEach},
+	ClassInput:         {unit: UnitMTok, context: true},
+	ClassOutput:        {unit: UnitMTok},
+	ClassCacheRead:     {unit: UnitMTok, context: true},
+	ClassCacheWrite5m:  {unit: UnitMTok, context: true},
+	ClassCacheWrite1h:  {unit: UnitMTok, context: true},
+	ClassCacheWrite:    {unit: UnitMTok, context: true},
+	ClassReasoning:     {unit: UnitMTok},
+	ClassWebSearch:     {unit: UnitEach},
+	ClassWebFetch:      {unit: UnitEach},
+	ClassSessionSecond: {unit: UnitEach},
 }
 
 // Classes returns the vocabulary, sorted.
@@ -121,6 +126,7 @@ type Prices struct {
 	CacheWrite1h      float64 // per 1M cache-write tokens, 1-hour TTL
 	InternalReasoning float64 // per 1M reasoning tokens, when published separately
 	WebSearch         float64 // per search request
+	SessionSecond     float64 // per second a realtime session is open (#3465)
 	// CacheReadSet / CacheWriteSet mark CacheRead / CacheWrite5m as a real
 	// price even at zero: a [[modelinfo]] override that writes 0.0 (a
 	// flat-rate plan, #2172) means $0, unlike a source that left it out.
@@ -167,6 +173,9 @@ func (p Prices) Rates() map[Class]float64 {
 	if p.WebSearch > 0 {
 		r[ClassWebSearch] = p.WebSearch
 	}
+	if p.SessionSecond > 0 {
+		r[ClassSessionSecond] = p.SessionSecond
+	}
 	return r
 }
 
@@ -183,6 +192,7 @@ func (m Model) Prices() Prices {
 		CacheRead:     m.Rates[ClassCacheRead],
 		CacheWrite5m:  m.Rates[ClassCacheWrite5m],
 		WebSearch:     m.Rates[ClassWebSearch],
+		SessionSecond: m.Rates[ClassSessionSecond],
 		CacheReadSet:  readSet,
 		CacheWriteSet: writeSet,
 	}
