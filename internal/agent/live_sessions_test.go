@@ -24,6 +24,7 @@ type capMock struct {
 	subagents atomic.Bool
 	awaiting  atomic.Bool
 	killed    atomic.Bool
+	endedAll  atomic.Bool
 }
 
 func (c *capMock) IsTurnInFlight() bool { return c.inFlight.Load() }
@@ -698,6 +699,58 @@ func (m *capMock) Kill() error {
 	return m.Close()
 }
 
+// capMockProcs is what capMock's process tree holds (delegator.ProcessEnder).
+var capMockProcs = []string{"pid 101: bash ./night.sh", "pid 102: python bench.py"}
+
+// Processes, EndAll and Ended make capMock a delegator.ProcessEnder (#3401).
+func (m *capMock) Processes() []string { return capMockProcs }
+
+func (m *capMock) EndAll() []string {
+	m.endedAll.Store(true)
+	_ = m.Close()
+	return capMockProcs
+}
+
+func (m *capMock) Ended() []string {
+	if m.killed.Load() || m.endedAll.Load() {
+		return capMockProcs
+	}
+	return nil
+}
+
+// #3401: a stopped spawn's backend ends once its gentle stop has run, busy
+// or not, with every process it started (EndAll), and keeps its resume ID.
+// Fail-arm: ending it through CloseFinishedSession leaves a busy backend
+// (a background shell) mapped and its processes running.
+func TestEndStoppedSession_EndsBusyBackendAndItsProcesses(t *testing.T) {
+	idx := newTestSessionIndex(t)
+	r := newCapRig(t, idx, 0, nil)
+	const k = "test-agent/stopped-idle"
+	mustGet(t, r.m.Get, k)
+	mb := r.mock(t, k)
+	mb.subagents.Store(true) // a background shell still runs
+	mb.mu.Lock()
+	mb.sessionID = "thread-stopped-idle"
+	mb.mu.Unlock()
+
+	if got := r.m.SessionProcesses(k); len(got) != 2 {
+		t.Fatalf("SessionProcesses = %q, want the backend's two", got)
+	}
+	ended := r.m.EndStoppedSession(k, "test")
+	if len(ended) != 2 || !mb.endedAll.Load() {
+		t.Fatalf("EndStoppedSession = %q (EndAll called: %v), want the two processes ended", ended, mb.endedAll.Load())
+	}
+	if _, ok := r.m.getManaged(k); ok {
+		t.Fatal("the ended backend is still mapped")
+	}
+	if v, _ := idx.GetSessionMetadata(k, session.MetaKeyCCResumeID); v != "thread-stopped-idle" {
+		t.Fatalf("resume ID after end = %q, want thread-stopped-idle (kept)", v)
+	}
+	if got := r.m.EndStoppedSession(k, "test"); got != nil {
+		t.Fatalf("second EndStoppedSession = %q, want nothing", got)
+	}
+}
+
 // TestKillSession_KillsAndKeepsResume is #3303: a stopped spawn's backend is
 // ended through delegator.Killer (no grace for queued input), although it
 // still runs a turn, and its resume ID is kept for a later spawn_send.
@@ -713,8 +766,12 @@ func TestKillSession_KillsAndKeepsResume(t *testing.T) {
 	mb.sessionID = "thread-stopped"
 	mb.mu.Unlock()
 
-	if !r.m.KillSession(k, "test") {
+	ok, ended := r.m.KillSession(k, "test")
+	if !ok {
 		t.Fatal("KillSession = false for a mapped backend")
+	}
+	if len(ended) != 2 {
+		t.Fatalf("KillSession ended %q, want the backend's processes named (#3401)", ended)
 	}
 	if !mb.killed.Load() {
 		t.Fatal("the backend was not killed")
@@ -725,7 +782,7 @@ func TestKillSession_KillsAndKeepsResume(t *testing.T) {
 	if v, _ := idx.GetSessionMetadata(k, session.MetaKeyCCResumeID); v != "thread-stopped" {
 		t.Fatalf("resume ID after kill = %q, want thread-stopped (kept)", v)
 	}
-	if r.m.KillSession(k, "test") {
+	if ok, _ := r.m.KillSession(k, "test"); ok {
 		t.Fatal("second KillSession reported a kill")
 	}
 }

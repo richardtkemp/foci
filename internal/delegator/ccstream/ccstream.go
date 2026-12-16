@@ -90,7 +90,11 @@ type Backend struct {
 	closing bool // set by Close() before shutdown; tells OnReaderStopped this is expected
 	// killing is set by Kill (#3303): Close skips its grace wait, and the
 	// input CC never consumed is dropped, not handed back for redelivery.
-	killing   bool
+	killing bool
+	// endTree is set by Kill and EndAll (#3401): Close ends every process CC
+	// started, descendants included, once CC has exited; ended names them.
+	endTree   bool
+	ended     []string
 	sessionID string        // from init message
 	initMsg   *InitMessage  // from init message
 	permMode  string        // permission mode (from init, updated on /mode)

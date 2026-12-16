@@ -64,6 +64,7 @@ const (
 	CapStopTask
 	CapKill
 	CapQuiet
+	CapEndProcesses
 	CapSubagentStatus
 
 	// Prompts the user answers.
@@ -166,6 +167,7 @@ var capabilityTable = [numCapabilities]CapabilityInfo{
 	CapStopTask:       {Name: "stop_task", Kind: KindInterface, Iface: ifaceOf[TaskStopper](), Doc: "stops one running subagent or command, or only the foreground commands (TaskStopper)"},
 	CapKill:           {Name: "kill", Kind: KindInterface, Iface: ifaceOf[Killer](), Doc: "ends its process at once, dropping the input it had not consumed, for spawn_kill (Killer, #3303, #3372); without it spawn_kill closes it gracefully"},
 	CapQuiet:          {Name: "quiet", Kind: KindInterface, Iface: ifaceOf[Quieter](), Doc: "interrupts its turn and every turn it starts after it until idle, keeping its process, for a spawn's gentle stop (Quieter, #3372); without it a gentle stop interrupts once"},
+	CapEndProcesses:   {Name: "end_processes", Kind: KindInterface, Iface: ifaceOf[ProcessEnder](), Doc: "ends a stopped spawn with every process its own process started, descendants included, and names them (ProcessEnder, #3401); without it a stopped spawn's backend is closed and its processes are left to it"},
 	CapSubagentStatus: {Name: "subagent_status", Kind: KindInterface, Iface: ifaceOf[SubagentReporter](), Doc: "reports subagent status and the running background work (SubagentReporter)"},
 
 	CapPermissionResponse: {Name: "permission_response", Kind: KindInterface, Iface: ifaceOf[PermissionResponder](), Doc: "delivers the user's answer to a permission prompt (PermissionResponder)"},

@@ -199,8 +199,12 @@ func (s *Spawner) awaitBackground(parent string, running RunningSpawn, w *spawnA
 		case <-w.done:
 			return
 		case <-w.stopCh:
-			// Stopping a waiting spawn stops its work (Dick 2026-11-01).
-			s.closeBranchNow(running)
+			// Stopping a waiting spawn stops its work (Dick 2026-11-01): the
+			// stop ends its branch and every process it started (#3401), or,
+			// on a host that cannot, its branch is closed here.
+			if !s.stopEndsBranch(running) {
+				s.closeBranchNow(running)
+			}
 			s.finishAwait(parent, running, w)
 			return
 		case <-t.C:

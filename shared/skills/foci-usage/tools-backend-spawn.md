@@ -36,6 +36,7 @@ Per-tool reference for the Claude Code (shell) backend. How `foci_*` shell funct
 - A raw or explore spawn on Claude Code has no shell, so it cannot call this.
 
 ### `foci_spawn_stop` and `foci_spawn_kill` `<name|spawn-id|all>`
-- `foci_spawn_stop` is gentle: it drops the messages waiting for the spawn and interrupts it until idle. Its background shells and subagents live on; a message it already queued can still run a tool call. A background spawn reports `[SPAWN RESULT]` stopped, a direct one's call ends stopped; `foci_spawn_send` refuses it meanwhile.
-- `foci_spawn_kill` ends its process at once, with its background work, and drops unread messages: for a spawn that must make no further tool call, or still runs after a stop. A second stop (or `/stop`) of a spawn still being stopped kills it too.
+- `foci_spawn_stop` is gentle: it drops the messages waiting for the spawn and interrupts it until idle, then ends it. A message it already queued can still run a tool call first. A background spawn reports `[SPAWN RESULT]` stopped, a direct one's call ends stopped; `foci_spawn_send` refuses it meanwhile.
+- `foci_spawn_kill` ends its process at once and drops unread messages: for a spawn that must make no further tool call, or still runs after a stop. A second stop (or `/stop`) of a spawn still being stopped kills it too.
+- Both end every process the spawn started: its background shells, what they run, and their children (Claude Code spawns; #3401). The output names them, and `foci_spawn_status <name>` lists what was ended. Gentle and kill differ only in whether the spawn may finish its current step. So a spawn cannot leave a command running after it ends (a depth leaf's `foci_shell_job` runs in foci, not in the spawn, and is not ended this way). A process that left the spawn's process tree first (`nohup x &` in a shell that then exits, a daemon) is not found.
 - A direct spawn also stops if its call ends without its result.

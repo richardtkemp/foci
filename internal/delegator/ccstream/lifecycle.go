@@ -15,6 +15,7 @@ import (
 	"foci/internal/delegator"
 	"foci/internal/delegator/autoapprove"
 	"foci/internal/modelinfo"
+	"foci/internal/proctree"
 	"foci/internal/procx"
 )
 
@@ -416,10 +417,12 @@ func (b *Backend) Close() error {
 // a user message it had queued (it made a Bash call 1.5 s later); SIGTERM
 // right away stops it, and --resume of the session works after it and does
 // not replay the queued message. Input CC never consumed is dropped
-// (handBackPending), so foci does not redeliver it either.
+// (handBackPending), so foci does not redeliver it either. Every process CC
+// started ends with it (endProcessTree, #3401).
 func (b *Backend) Kill() error {
 	b.mu.Lock()
 	b.killing = true
+	b.endTree = true
 	b.mu.Unlock()
 	return b.Close()
 }
@@ -453,6 +456,17 @@ func (b *Backend) closeInner() {
 		pid = b.cmd.Process.Pid
 	}
 	b.logger().Infof("closing CC subprocess (pid=%d)", pid)
+
+	// A stopped spawn's processes (#3401): walked while CC still runs, so a
+	// background shell CC kills on its way out is not reparented out of
+	// reach, and ended once CC has exited.
+	b.mu.Lock()
+	endTree := b.endTree
+	b.mu.Unlock()
+	var tree []proctree.Proc
+	if endTree {
+		tree = proctree.Descendants(pid)
+	}
 
 	// Try graceful shutdown: only send an interrupt if a turn is in flight.
 	// CC's interrupt handler aborts the per-turn AbortController; sent after
@@ -530,6 +544,10 @@ func (b *Backend) closeInner() {
 				b.logger().Warnf("waiter goroutine did not report after SIGKILL within %s — abandoning wait (possible zombie)", closeSigkillWait)
 			}
 		}
+	}
+
+	if endTree {
+		b.endProcessTree(pid, tree)
 	}
 
 	// Cancel reader + keep-alive goroutines.

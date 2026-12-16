@@ -64,6 +64,7 @@ var spec = delegator.Spec{
 		delegator.CapStopTask:       delegator.No("no API to stop one running task"),
 		delegator.CapKill:           delegator.No("spawn_kill closes its app-server thread gracefully (#3303 covers Claude Code)"),
 		delegator.CapQuiet:          delegator.No("a gentle stop interrupts its turn once (#3372 covers Claude Code; #3374 probes codex)"),
+		delegator.CapEndProcesses:   delegator.No("its app-server serves every session of the agent, so the processes it started are not one session's (#3401 covers Claude Code)"),
 		delegator.CapSubagentStatus: delegator.NotApplicable("foci turns codex's own subagents off (agents.enabled=false)"),
 
 		delegator.CapPermissionResponse: delegator.Yes(),

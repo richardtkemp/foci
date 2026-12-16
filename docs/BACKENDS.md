@@ -157,6 +157,7 @@ Every delegated backend declares every capability in its `delegator.Spec` (`inte
 | `stop_task` | stops one running subagent or command, or only the foreground commands (TaskStopper) | ✓ | ✗ | ✗ |
 | `kill` | ends its process at once, dropping the input it had not consumed, for spawn_kill (Killer, #3303, #3372); without it spawn_kill closes it gracefully | ✓ | ✗ | ✗ |
 | `quiet` | interrupts its turn and every turn it starts after it until idle, keeping its process, for a spawn's gentle stop (Quieter, #3372); without it a gentle stop interrupts once | ✓ | ✗ | ✗ |
+| `end_processes` | ends a stopped spawn with every process its own process started, descendants included, and names them (ProcessEnder, #3401); without it a stopped spawn's backend is closed and its processes are left to it | ✓ | ✗ | ✗ |
 | `subagent_status` | reports subagent status and the running background work (SubagentReporter) | ✓ | n/a | ✓ |
 | `permission_response` | delivers the user's answer to a permission prompt (PermissionResponder) | ✓ | ✓ | ✓ |
 | `permission_rules` | turns PermissionDecision.RulePrefix into a persistent "allow always" rule | ✓ | ✗ | ✗ |
@@ -206,6 +207,7 @@ Why not:
 - `stop_task`: codex: no API to stop one running task; opencode: no API to stop one running task.
 - `kill`: codex: spawn_kill closes its app-server thread gracefully (#3303 covers Claude Code); opencode: spawn_kill closes its server session gracefully (#3303 covers Claude Code).
 - `quiet`: codex: a gentle stop interrupts its turn once (#3372 covers Claude Code; #3374 probes codex); opencode: a gentle stop interrupts its turn once (#3372 covers Claude Code; #3374 probes opencode).
+- `end_processes`: codex: its app-server serves every session of the agent, so the processes it started are not one session's (#3401 covers Claude Code); opencode: its server serves every session of the agent, so the processes it started are not one session's (#3401 covers Claude Code).
 - `subagent_status`: codex (n/a): foci turns codex's own subagents off (agents.enabled=false).
 - `permission_rules`: codex: approvals are accept or decline only; opencode: "always" is sent as opencode's own remember flag, not a foci rule.
 - `questions`: codex: the app-server has no question tool.

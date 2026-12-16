@@ -76,12 +76,13 @@ type killRecorder struct {
 	agent *queuedInputSpawnAgent
 	endOn int
 	kills chan string
+	ended []string // what each kill names as ended (#3401)
 
 	mu sync.Mutex
 	n  int
 }
 
-func (k *killRecorder) kill(bk string) {
+func (k *killRecorder) kill(bk string) []string {
 	k.mu.Lock()
 	k.n++
 	n := k.n
@@ -90,6 +91,7 @@ func (k *killRecorder) kill(bk string) {
 	if k.endOn > 0 && n >= k.endOn {
 		k.agent.end()
 	}
+	return k.ended
 }
 
 func (k *killRecorder) waitKill(t *testing.T, what string) string {
@@ -369,5 +371,108 @@ func TestSpawnStop_NoQuietBranchEndsQuietingAtOnce(t *testing.T) {
 	out, err = h.spawner.StopTool().Execute(h.ctx, json.RawMessage(`{"id":"`+id+`"}`))
 	if err != nil || !strings.Contains(out.Text, "is not running") {
 		t.Errorf("second spawn_stop = %q, %v; want not running", out.Text, err)
+	}
+}
+
+// endRecorder is SpawnDeps.EndBranch and BranchProcesses: the branch's
+// backend runs procs until it is ended (#3401).
+type endRecorder struct {
+	procs []string
+	ends  chan string
+}
+
+func (e *endRecorder) end(bk string) []string {
+	e.ends <- bk
+	return e.procs
+}
+
+func (e *endRecorder) list(string) []string { return e.procs }
+
+// newEndHarness is newStopHarness with the end of a stopped spawn wired
+// (EndBranch, BranchProcesses), as a delegated agent's host has it.
+func newEndHarness(endOn int, quietEndsRun bool) (*followupHarness, *queuedInputSpawnAgent, *killRecorder, *quietRecorder, *endRecorder) {
+	h, agent, k, q := newStopHarness(endOn, quietEndsRun)
+	e := &endRecorder{procs: []string{"pid 101: bash ./night.sh", "pid 102: python bench.py"}, ends: make(chan string, 8)}
+	k.ended = e.procs
+	h.spawner.deps.EndBranch = e.end
+	h.spawner.deps.BranchProcesses = e.list
+	return h, agent, k, q, e
+}
+
+// spawnLogText is every entry of the spawn's activity log, one per line.
+func (h *followupHarness) spawnLogText(id string) string {
+	h.tracker.mu.Lock()
+	defer h.tracker.mu.Unlock()
+	var b strings.Builder
+	for _, e := range h.tracker.spawns["test/imain"][id].log {
+		b.WriteString(e.Text + "\n")
+	}
+	return b.String()
+}
+
+// #3401 (Dick 2026-12-16: "Shells die, whole tree, stop names them"): a
+// gentle stop ends the spawn once its backend is idle: EndBranch ends the
+// backend with every process it started. spawn_stop names those processes,
+// and the spawn's log names what was ended. Fail-arm: without the EndBranch
+// call in quietStoppedBranch the gentle stop ends with the backend and its
+// shells left running (NUC 7 Dec; work Mac 15 Dec).
+func TestSpawnStop_GentleStopEndsSpawnAndItsProcesses(t *testing.T) {
+	t.Parallel()
+	h, agent, k, q, e := newEndHarness(0, true)
+	defer agent.end()
+	id := h.start(t, "a long clone")
+	branchKey := <-agent.started
+	out, err := h.spawner.StopTool().Execute(h.ctx, json.RawMessage(`{"id":"`+id+`"}`))
+	if err != nil || !strings.Contains(out.Text, "bash ./night.sh") || !strings.Contains(out.Text, "python bench.py") {
+		t.Fatalf("spawn_stop = %q, %v; want it to name the spawn's processes", out.Text, err)
+	}
+	q.waitQuiet(t, "spawn_stop")
+	h.result(t)
+	select {
+	case bk := <-e.ends:
+		t.Fatalf("ended %q before its gentle stop returned", bk)
+	default:
+	}
+	q.done()
+	select {
+	case bk := <-e.ends:
+		if bk != branchKey {
+			t.Errorf("ended %q, want the spawn's branch %q", bk, branchKey)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the gentle stop never ended the spawn (EndBranch not called)")
+	}
+	k.noKill(t, "spawn_stop")
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(h.spawnLogText(id), "its stop ended 2 process(es)") {
+		if time.Now().After(deadline) {
+			t.Fatalf("spawn log = %q, want the ended processes named", h.spawnLogText(id))
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// spawn_kill names the processes it ends, and the spawn's log names what
+// was ended. Fail-arm: drop noteEnded from killStoppedBranch and the log
+// names nothing.
+func TestSpawnKill_NamesProcesses(t *testing.T) {
+	t.Parallel()
+	h, agent, k, q, _ := newEndHarness(1, false)
+	defer agent.end()
+	defer q.done()
+	id := h.start(t, "a long clone")
+	<-agent.started
+	out, err := h.spawner.KillTool().Execute(h.ctx, json.RawMessage(`{"id":"`+id+`"}`))
+	if err != nil || !strings.Contains(out.Text, "pid 101: bash ./night.sh") {
+		t.Fatalf("spawn_kill = %q, %v; want it to name the spawn's processes", out.Text, err)
+	}
+	k.waitKill(t, "spawn_kill")
+	h.result(t)
+	deadline := time.Now().Add(10 * time.Second)
+	for !strings.Contains(h.spawnLogText(id), "its stop ended 2 process(es)") {
+		if time.Now().After(deadline) {
+			t.Fatalf("spawn log = %q, want the ended processes named", h.spawnLogText(id))
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

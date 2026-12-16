@@ -1116,6 +1116,24 @@ func (t *SpawnTracker) stopAll(session, by string, mode stopMode) int {
 	return len(gentle) + len(killed)
 }
 
+// stoppable lists the spawns session owns now that a stop acts on (running,
+// or still being stopped), for naming their processes before a stop of them
+// all (#3401).
+func (t *SpawnTracker) stoppable(session string) []RunningSpawn {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var out []RunningSpawn
+	t.ownedLocked(session, func(_ string, s *trackedSpawn) {
+		if s.running || s.quieting {
+			out = append(out, s.info)
+		}
+	})
+	return out
+}
+
 // stopper says who stopped a spawn ("the user" when unknown).
 func (t *SpawnTracker) stopper(parent, id string) string {
 	if t == nil {

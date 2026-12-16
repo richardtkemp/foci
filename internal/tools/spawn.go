@@ -386,16 +386,26 @@ type SpawnDeps struct {
 	CloseBranchNow func(branchKey string)
 	// KillBranch ends the backend of a killed spawn's branch at once: its
 	// process gets no grace to run input it had queued, and that input is
-	// dropped (#3303). Called by spawn_kill and by a stop of a spawn being
-	// stopped already (#3372). Nil on an API agent: its spawn turns end with
-	// their ctx.
-	KillBranch func(branchKey string)
+	// dropped (#3303), and every process it started ends (#3401); it names
+	// those. Called by spawn_kill and by a stop of a spawn being stopped
+	// already (#3372). Nil on an API agent: its spawn turns end with their
+	// ctx.
+	KillBranch func(branchKey string) []string
 	// QuietBranch is a stopped spawn's gentle stop on its branch (#3372):
 	// it interrupts the backend's turn, and every turn the backend starts
-	// after it, until the backend is idle, and returns then. The process,
-	// its background shells and subagents keep running. Called by the
-	// first spawn_stop or /stop. Nil on an API agent.
+	// after it, until the backend is idle, and returns then. Called by the
+	// first spawn_stop or /stop, before EndBranch. Nil on an API agent.
 	QuietBranch func(branchKey string)
+	// EndBranch ends a stopped spawn's branch once QuietBranch has
+	// returned (#3401, Dick 2026-12-16: "Shells die, whole tree, stop names
+	// them"): its backend closes, idle or not, and every process it started
+	// ends, descendants included; it names those. It keeps the
+	// conversation to resume. Nil falls back to CloseBranch.
+	EndBranch func(branchKey string) []string
+	// BranchProcesses names the processes a branch's backend started that
+	// run now, descendants included: what a stop of its spawn ends (#3401).
+	// Nil = none to name.
+	BranchProcesses func(branchKey string) []string
 	// BackgroundWork describes the work a branch's backend runs in the
 	// background (subagents, background shell commands, or the run their
 	// end is about to start), or "" when none (Agent.BackgroundWork). A
@@ -2047,9 +2057,13 @@ func (s *Spawner) runBackground(ctx context.Context, agent SpawnAgent, parent st
 		// needed until a spawn_send resumes it. A paused spawn gone cold has
 		// nothing in flight: its process is closed even with background work
 		// in it (#3143 Q1, Dick 2026-11-16: "only in-flight work counts").
-		if holdCold {
+		// A stopped spawn's stop ends its branch itself, with the processes
+		// it started (#3401).
+		switch {
+		case stopped && s.stopEndsBranch(running):
+		case holdCold:
 			s.closeBranchNow(running)
-		} else {
+		default:
 			s.closeBranch(running)
 		}
 	}()

@@ -351,6 +351,23 @@ type Killer interface {
 	Kill() error
 }
 
+// ProcessEnder is optionally implemented by backends whose own process runs
+// the session's tools, so the processes it started are the session's alone
+// (#3401). A stopped spawn ends with every process it started, descendants
+// included (Dick, 2026-12-16): a background shell, the loop it runs, and that
+// loop's children. A backend whose process serves several sessions (a codex
+// app-server, an opencode server) must not implement it.
+type ProcessEnder interface {
+	// Processes names the processes the backend's process started that run
+	// now ("pid 123: bash ./night.sh"), descendants included.
+	Processes() []string
+	// EndAll closes the backend as Close does, then ends every process its
+	// process had started, and names those it ended. Kill ends them too.
+	EndAll() []string
+	// Ended names the processes the backend's EndAll or Kill ended.
+	Ended() []string
+}
+
 // Quieter is optionally implemented by backends that can end their activity
 // without ending their process, for a spawn's gentle stop (#3372): Quiet
 // interrupts the turn in flight and every turn the backend starts after it

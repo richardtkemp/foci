@@ -803,13 +803,32 @@ func (d *toolDeps) getSpawner() *tools.Spawner {
 				ag.CloseSpawnBranchNow(bk)
 			}
 		},
-		KillBranch: func(bk string) {
+		KillBranch: func(bk string) []string {
 			if d.agLazy == nil {
-				return
+				return nil
 			}
 			if ag := d.agLazy(); ag != nil {
-				ag.KillSpawnBranch(bk)
+				return ag.KillSpawnBranch(bk)
 			}
+			return nil
+		},
+		EndBranch: func(bk string) []string {
+			if d.agLazy == nil {
+				return nil
+			}
+			if ag := d.agLazy(); ag != nil {
+				return ag.EndStoppedSpawnBranch(bk)
+			}
+			return nil
+		},
+		BranchProcesses: func(bk string) []string {
+			if d.agLazy == nil {
+				return nil
+			}
+			if ag := d.agLazy(); ag != nil {
+				return ag.SpawnBranchProcesses(bk)
+			}
+			return nil
 		},
 		QuietBranch: func(bk string) {
 			if d.agLazy == nil {

@@ -574,14 +574,15 @@ func (m *DelegatedManager) CloseSessionNow(sessionKey, reason string) bool {
 // KillSession ends sessionKey's backend at once, for a stopped spawn
 // (#3303): like CloseSessionNow, but through delegator.Killer where the
 // backend has it, so the process gets no grace to run input it has queued,
-// and that input is dropped. It keeps the resume ID. Reports whether it
-// ended one.
-func (m *DelegatedManager) KillSession(sessionKey, reason string) bool {
+// and that input is dropped; where the backend is a delegator.ProcessEnder,
+// every process its process started ends too (#3401). It keeps the resume
+// ID. Reports whether it ended one, and names the processes it ended.
+func (m *DelegatedManager) KillSession(sessionKey, reason string) (bool, []string) {
 	m.mu.Lock()
 	mb, ok := m.backends[sessionKey]
 	if !ok || mb.creating.Load() {
 		m.mu.Unlock()
-		return false
+		return false, nil
 	}
 	delete(m.backends, sessionKey)
 	m.saveResumeID(sessionKey, mb.be.SessionID())
@@ -594,7 +595,53 @@ func (m *DelegatedManager) KillSession(sessionKey, reason string) bool {
 		m.logger().Infof("closing session %s now (%s; session %s; its backend cannot be killed at once)", sessionKey, reason, mb.be.SessionID())
 	}
 	m.closeRemoved(sessionKey, mb)
-	return true
+	var ended []string
+	if pe, ok := delegator.As[delegator.ProcessEnder](mb.be); ok {
+		ended = pe.Ended()
+	}
+	return true, ended
+}
+
+// EndStoppedSession ends a stopped spawn's backend once its gentle stop has
+// run (#3401, Dick 2026-12-16: "Shells die, whole tree, stop names them"):
+// like CloseSessionNow, whether or not it is idle, and through
+// delegator.ProcessEnder where the backend has it, so every process its
+// process started ends too, descendants included. It keeps the resume ID and
+// names the processes it ended.
+func (m *DelegatedManager) EndStoppedSession(sessionKey, reason string) []string {
+	m.mu.Lock()
+	mb, ok := m.backends[sessionKey]
+	if !ok || mb.creating.Load() {
+		m.mu.Unlock()
+		return nil
+	}
+	delete(m.backends, sessionKey)
+	m.saveResumeID(sessionKey, mb.be.SessionID())
+	m.mu.Unlock()
+
+	var ended []string
+	if pe, ok := delegator.As[delegator.ProcessEnder](mb.be); ok {
+		m.logger().Infof("ending session %s (%s; session %s) and every process it started", sessionKey, reason, mb.be.SessionID())
+		ended = pe.EndAll()
+	} else {
+		m.logger().Infof("closing session %s now (%s; session %s; its backend cannot end the processes it started)", sessionKey, reason, mb.be.SessionID())
+	}
+	m.closeRemoved(sessionKey, mb)
+	return ended
+}
+
+// SessionProcesses names the processes sessionKey's backend process started
+// that run now, descendants included (delegator.ProcessEnder): what a stop
+// of its spawn ends. Nil when it has none, or no backend that can tell.
+func (m *DelegatedManager) SessionProcesses(sessionKey string) []string {
+	mb, ok := m.getManaged(sessionKey)
+	if !ok || mb.creating.Load() {
+		return nil
+	}
+	if pe, ok := delegator.As[delegator.ProcessEnder](mb.be); ok {
+		return pe.Processes()
+	}
+	return nil
 }
 
 // closeRemoved tears down a backend that has already been removed from the

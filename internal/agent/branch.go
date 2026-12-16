@@ -335,12 +335,36 @@ func (a *Agent) CloseSpawnBranchNow(branchKey string) {
 
 // KillSpawnBranch ends the backend of a killed spawn's branch at once
 // (DelegatedManager.KillSession, #3303; spawn_kill or a second stop, #3372):
-// no tool call runs after it, and the input it had queued is dropped. A no-op for an API agent, whose
-// spawn turns end with their ctx.
-func (a *Agent) KillSpawnBranch(branchKey string) {
-	if a.DelegatedManager != nil {
-		a.DelegatedManager.KillSession(branchKey, "its spawn was stopped")
+// no tool call runs after it, the input it had queued is dropped, and every
+// process it started ends (#3401); it names those. A no-op for an API agent,
+// whose spawn turns end with their ctx.
+func (a *Agent) KillSpawnBranch(branchKey string) []string {
+	if a.DelegatedManager == nil {
+		return nil
 	}
+	_, ended := a.DelegatedManager.KillSession(branchKey, "its spawn was stopped")
+	return ended
+}
+
+// EndStoppedSpawnBranch ends the backend of a stopped spawn's branch once its
+// gentle stop has run (DelegatedManager.EndStoppedSession, #3401): its
+// process closes, and every process it started ends; it names those. A no-op
+// for an API agent.
+func (a *Agent) EndStoppedSpawnBranch(branchKey string) []string {
+	if a.DelegatedManager == nil {
+		return nil
+	}
+	return a.DelegatedManager.EndStoppedSession(branchKey, "its spawn was stopped and is idle")
+}
+
+// SpawnBranchProcesses names the processes a spawn's branch backend started
+// that run now (DelegatedManager.SessionProcesses): what stopping the spawn
+// ends. Nil for an API agent.
+func (a *Agent) SpawnBranchProcesses(branchKey string) []string {
+	if a.DelegatedManager == nil {
+		return nil
+	}
+	return a.DelegatedManager.SessionProcesses(branchKey)
 }
 
 // SessionLiveWork reports whether sessionKey has work in flight: a turn
