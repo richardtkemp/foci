@@ -88,7 +88,7 @@ func TestFormatLateAnswer_Compact(t *testing.T) {
 		Answers:   []string{"qa:1"},
 		AskedAt:   asked,
 	}
-	msg := formatLateAnswer("req1", la, asked.Add(time.Hour))
+	msg := formatLateAnswer("req1", la, asked.Add(time.Hour), "")
 	if !strings.Contains(msg, "\n• Pick: Color? → Blue") || strings.Contains(msg, "{") {
 		t.Errorf("late answer not compact:\n%s", msg)
 	}

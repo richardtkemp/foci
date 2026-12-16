@@ -289,6 +289,13 @@ type askState struct {
 	// nil falls back to deliver (the system route), which keeps every caller
 	// that wires only `deliver` working as before.
 	deliverUser AskDeliverFn
+	// ended records how each recently resolved ask ended, by request id
+	// (#3464), so an agent cancelling an ask that already ended is told how it
+	// ended, and only the asking session is told. Entries older than
+	// pendingAskTTL are pruned. Persisted under askEndedMetaKey when
+	// endedDirty is set, so the record survives a restart.
+	ended      map[string]endedAsk
+	endedDirty bool
 }
 
 // deliveryKind classifies a message produced by the ask layer by whose action
@@ -372,7 +379,7 @@ func (a *askState) deliverUnlessCold(kind deliveryKind, sessionKey, requestID, h
 // a.mu; like resolveLocked, it returns with a.mu released.
 func (a *askState) expireLocked(p *pendingAsk) {
 	answered, total, sk, reqID, age := p.acc.Index(), p.acc.Total(), p.sessionKey, p.requestID, time.Since(p.createdAt)
-	a.resolveLocked(p)
+	a.resolveLocked(p, endExpired)
 	askLog.Infof("session=%s req=%s ask expired unanswered (%s old, %d/%d answered)", sk, reqID, age.Round(time.Minute), answered, total)
 	a.deliverExpired(sk, reqID, age, answered, total)
 }
@@ -435,6 +442,7 @@ func newAskState(present AskPresentFn, restore AskRestoreFn, deliver AskDeliverF
 		closeMsg:  closeMsg,
 		store:     store,
 		agentID:   agentID,
+		ended:     make(map[string]endedAsk),
 	}
 }
 
@@ -517,7 +525,7 @@ func (a *askState) start(sessionKey string, qs []question.Question, originalInpu
 			if err := a.presentCurrent(p); err != nil {
 				askLog.Warnf("session=%s req=%s ask could not be shown, dropped: %v", sessionKey, reqID, err)
 				a.mu.Lock()
-				a.resolveLocked(p)
+				a.resolveLocked(p, endDropped)
 				return reqID, false, err
 			}
 			presented = true
@@ -577,7 +585,7 @@ func (a *askState) promoteQueued(sessionKey string) {
 			return
 		}
 		if waited := time.Since(p.createdAt); waited > pendingAskTTL {
-			a.removeLocked(p)
+			a.removeLocked(p, endExpired)
 			a.persistLocked()
 			a.mu.Unlock()
 			askLog.Warnf("session=%s req=%s queued ask expired (%s old) before it could be shown — dropped", sessionKey, p.requestID, waited.Round(time.Minute))
@@ -687,7 +695,7 @@ func (a *askState) failPresent(p *pendingAsk, cause error) {
 	idx, total := p.acc.Index(), p.acc.Total()
 	answeredQs := p.acc.Questions()[:idx]
 	answers, multi := p.acc.Answers(), p.acc.Multi()
-	a.removeLocked(p)
+	a.removeLocked(p, endDropped)
 	a.persistLocked()
 	a.mu.Unlock()
 
@@ -747,7 +755,7 @@ func (a *askState) handleResponse(requestID, data string) {
 	answer := res.Answer
 	if res.Cancelled {
 		answered, total, sk, reqID := p.acc.Index(), p.acc.Total(), p.sessionKey, p.requestID
-		a.resolveLocked(p)
+		a.resolveLocked(p, endUserCancelled)
 		a.deliverCancel(sk, reqID, answered, total)
 		return
 	}
@@ -785,7 +793,7 @@ func (a *askState) handleResponse(requestID, data string) {
 
 	// All answered — assemble and deliver the batch.
 	a.mu.Lock()
-	a.resolveLocked(p)
+	a.resolveLocked(p, endAnswered)
 
 	a.deliverBatch(p)
 }
@@ -854,7 +862,7 @@ func (a *askState) handleBatchResponse(requestID string, answers []string) {
 		}
 		if res.Cancelled {
 			answered, total, sk, reqID := p.acc.Index(), p.acc.Total(), p.sessionKey, p.requestID
-			a.resolveLocked(p)
+			a.resolveLocked(p, endUserCancelled)
 			a.deliverCancel(sk, reqID, answered, total)
 			return
 		}
@@ -870,7 +878,7 @@ func (a *askState) handleBatchResponse(requestID string, answers []string) {
 			p.sessionKey, requestID, p.acc.Index(), p.acc.Total())
 		return
 	}
-	a.resolveLocked(p)
+	a.resolveLocked(p, endAnswered)
 	a.deliverBatch(p)
 }
 
@@ -883,8 +891,12 @@ func (a *askState) handleBatchResponse(requestID string, answers []string) {
 // session's set empties (ruling 5). Firing with the resolved ask's requestID is
 // what lets the inbox release only the injections THAT ask was holding (#1712);
 // the old "session emptied" signal could not distinguish them.
-func (a *askState) removeLocked(p *pendingAsk) {
+//
+// how records the way the ask ended (#3464), so an agent that later tries to
+// cancel it is told it was already answered, cancelled or expired.
+func (a *askState) removeLocked(p *pendingAsk, how askEnd) {
 	delete(a.byReqID, p.requestID)
+	a.recordEndLocked(p.requestID, p.sessionKey, how, time.Now())
 	ids := a.bySession[p.sessionKey]
 	for i, id := range ids {
 		if id == p.requestID {
@@ -907,8 +919,8 @@ func (a *askState) removeLocked(p *pendingAsk) {
 // session's next queued ask if the slot is now free. Every resolution path
 // (answered, cancelled, batched, /complete) funnels through it so promotion can
 // never be forgotten at one of them. Caller holds a.mu and must not touch it after.
-func (a *askState) resolveLocked(p *pendingAsk) {
-	a.removeLocked(p)
+func (a *askState) resolveLocked(p *pendingAsk, how askEnd) {
+	a.removeLocked(p, how)
 	a.persistLocked()
 	a.mu.Unlock()
 	a.promoteQueued(p.sessionKey)
@@ -962,6 +974,7 @@ func (a *askState) persistLocked() {
 	if a.store == nil {
 		return
 	}
+	a.persistEndedLocked()
 	ordered := make([]*pendingAsk, 0, len(a.byReqID))
 	for _, p := range a.byReqID {
 		ordered = append(ordered, p)
@@ -1028,6 +1041,7 @@ func (a *askState) restorePending() {
 	if a.store == nil {
 		return
 	}
+	a.restoreEnded()
 	raw, err := a.store.GetAgentMetadata(a.agentID, askMetaKey)
 	if err != nil || raw == "" {
 		return
@@ -1070,6 +1084,7 @@ func (a *askState) restorePending() {
 				n.removeMsgID = questionMsgID(s.RequestID, s.Idx)
 			}
 			a.held = append(a.held, n)
+			a.recordEndLocked(s.RequestID, s.SessionKey, endExpired, now)
 			continue
 		}
 		p := &pendingAsk{
@@ -1230,7 +1245,10 @@ func (a *askState) deliverLateAnswer(la LateAnswer) bool {
 	}
 	askLog.Infof("session=%s req=%s late answer to a closed ask (%d answers, %d questions on record) — delivering to the agent",
 		la.SessionKey, reqID, len(la.Answers), len(la.Questions))
-	a.deliverMsg(deliverUserInput, la.SessionKey, reqID, formatLateAnswer(reqID, la, time.Now()))
+	a.mu.Lock()
+	how := a.ended[reqID].How
+	a.mu.Unlock()
+	a.deliverMsg(deliverUserInput, la.SessionKey, reqID, formatLateAnswer(reqID, la, time.Now(), how))
 	return true
 }
 
@@ -1240,14 +1258,22 @@ func (a *askState) deliverLateAnswer(la LateAnswer) bool {
 // (the question text aged out) is passed through verbatim so nothing the user
 // chose is lost. The lines come from answerLine, the same writer a live batch
 // uses (#3126), so a quiz verdict reads the same as on a punctual answer.
-func formatLateAnswer(reqID string, la LateAnswer, now time.Time) string {
+//
+// how is the ask's ending on record ("" = unknown). An ask the agent itself
+// cancelled says so (#3464): the agent withdrew the question, so it decides
+// whether the answer still matters.
+func formatLateAnswer(reqID string, la LateAnswer, now time.Time, how askEnd) string {
 	var b strings.Builder
 	asked := "at an unknown time"
 	if !la.AskedAt.IsZero() {
 		asked = fmt.Sprintf("at %s (%s ago)", la.AskedAt.UTC().Format("2006-01-02 15:04 MST"),
 			now.Sub(la.AskedAt).Round(time.Minute))
 	}
-	fmt.Fprintf(&b, "[SYSTEM: LATE ANSWER. The user has just answered a question from your `ask` request (req %s), asked %s. That ask had already closed (expired or dropped), so this answer was NOT delivered at the time. Treat it as the user's answer, but check it still applies before acting on it.]\n", reqID, asked)
+	if how == endAgentCancelled {
+		fmt.Fprintf(&b, "[SYSTEM: LATE ANSWER. The user has just answered a question from your `ask` request (req %s), asked %s. You cancelled that ask yourself, so this answer is NOT a live answer: the user's device had not yet removed the question. Use it only if it still matters.]\n", reqID, asked)
+	} else {
+		fmt.Fprintf(&b, "[SYSTEM: LATE ANSWER. The user has just answered a question from your `ask` request (req %s), asked %s. That ask had already closed (expired or dropped), so this answer was NOT delivered at the time. Treat it as the user's answer, but check it still applies before acting on it.]\n", reqID, asked)
+	}
 	multi := make(map[string]question.MultiAnswer)
 	for i, raw := range la.Answers {
 		if i >= len(la.Questions) {
@@ -1390,7 +1416,7 @@ func (a *askState) completeSession(sessionKey string) (answered, total int, ok b
 	answers := p.acc.Answers()
 	multi := p.acc.Multi()
 	curMsgID := questionMsgID(p.requestID, idx) // the still-displayed question
-	a.resolveLocked(p)
+	a.resolveLocked(p, endCompletedEarly)
 
 	// Close the still-live current question so its Cancel/option buttons can't be
 	// clicked now that the ask is gone (the button/typed paths self-close; a
@@ -1428,7 +1454,7 @@ func (a *askState) closeSession(sessionKey string, tell bool) int {
 			}
 			c.msgID = questionMsgID(p.requestID, idx)
 		}
-		a.removeLocked(p)
+		a.removeLocked(p, endClosed)
 		out = append(out, c)
 	}
 	if len(out) > 0 {
@@ -1719,6 +1745,9 @@ type askInput struct {
 	GraderArgs           []string `json:"grader_args,omitempty"`
 	GraderTimeoutSeconds int      `json:"grader_timeout_seconds,omitempty"`
 	GraderOnError        string   `json:"grader_on_error,omitempty"`
+	// Cancel, if set, withdraws the ask with this request id instead of
+	// posting a new one (#3464). It excludes every other field.
+	Cancel string `json:"cancel,omitempty"`
 }
 
 // AskRouter exposes the typed-answer routing hooks so the inbound-message path
@@ -1789,7 +1818,7 @@ func NewAskTool(present AskPresentFn, restore AskRestoreFn, deliver AskDeliverFn
 		Name:        "ask",
 		ExecExport:  true,
 		Positional:  []string{"questions"},
-		Description: "Ask the user one or more questions with selectable options, and receive their answers. Mirrors the built-in AskUserQuestion but with NO limit on the number of questions or options. Options are OPTIONAL per question: omit them for an open-ended, typed-answer-only prompt (presented with just a Cancel button; the user types their reply). ASYNC: this call returns immediately after posting the first question — it does NOT block waiting for an answer. End your turn after calling it; the user's answers arrive later as a new message: one line per question, \"• [id] header: question text (cut to 50 chars) → chosen option label\" (or the user's typed text in full); [id] appears only when you set one. MULTI-SELECT: set \"multiSelect\": true on a question to let the user tick several options; its answer line then lists every ticked label (see the field). QUIZ MODE: mark any question with \"quiz\" (\"correct\": 0-based option indexes, or \"answer\": a model answer for a question with no options; optional \"explanation\") and the user's client HIDES the answer until they reveal it — do NOT put the answer in the question text. The delivered answer line of a quiz OPTION question then ends with ✅ (correct) or ❌ (wrong), so plain multiple choice needs no grader; free-recall answers carry no verdict and are yours to judge. Input is JSON only: pass {\"questions\":[...]} as a positional arg, via --json, or piped on stdin. Example: {\"questions\":[{\"question\":\"Which?\",\"header\":\"Pick\",\"options\":[{\"label\":\"A\",\"description\":\"first\"},{\"label\":\"B\"}]}]}. Each option is an object with a \"label\" (and optional \"description\"); a plain string is also accepted and taken as the label.",
+		Description: "Ask the user one or more questions with selectable options, and receive their answers. Mirrors the built-in AskUserQuestion but with NO limit on the number of questions or options. Options are OPTIONAL per question: omit them for an open-ended, typed-answer-only prompt (presented with just a Cancel button; the user types their reply). ASYNC: this call returns immediately after posting the first question — it does NOT block waiting for an answer. End your turn after calling it; the user's answers arrive later as a new message: one line per question, \"• [id] header: question text (cut to 50 chars) → chosen option label\" (or the user's typed text in full); [id] appears only when you set one. MULTI-SELECT: set \"multiSelect\": true on a question to let the user tick several options; its answer line then lists every ticked label (see the field). QUIZ MODE: mark any question with \"quiz\" (\"correct\": 0-based option indexes, or \"answer\": a model answer for a question with no options; optional \"explanation\") and the user's client HIDES the answer until they reveal it — do NOT put the answer in the question text. The delivered answer line of a quiz OPTION question then ends with ✅ (correct) or ❌ (wrong), so plain multiple choice needs no grader; free-recall answers carry no verdict and are yours to judge. Input is JSON only: pass {\"questions\":[...]} as a positional arg, via --json, or piped on stdin. Example: {\"questions\":[{\"question\":\"Which?\",\"header\":\"Pick\",\"options\":[{\"label\":\"A\",\"description\":\"first\"},{\"label\":\"B\"}]}]}. Each option is an object with a \"label\" (and optional \"description\"); a plain string is also accepted and taken as the label. CANCEL: to withdraw an ask this session posted (the question became moot), pass {\"cancel\":\"<request_id>\"} (shell: --cancel <request_id>) instead of questions.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
@@ -1831,9 +1860,9 @@ func NewAskTool(present AskPresentFn, restore AskRestoreFn, deliver AskDeliverFn
 				"grader": {"type": "string", "description": "Optional absolute path to an executable in a skill directory, your workspace, /tmp or an operator-listed directory (tools.file_allowed_paths); any other path is refused. When the user finishes answering, foci runs it with {request_id, questions, answers} as JSON on stdin; its stdout is delivered to you INSTEAD of the raw answers. Use for deterministic post-processing (quiz grading, answer normalization, lookups)."},
 				"grader_args": {"type": "array", "items": {"type": "string"}, "description": "Optional extra argv for the grader, appended AFTER request_id: the grader is run as [path, request_id, ...grader_args]. Pure vector (no shell), so safe for arbitrary strings — use it to pass context the grader needs, e.g. the source quiz filename. Ignored if 'grader' is unset."},
 				"grader_timeout_seconds": {"type": "integer", "description": "Hard timeout for the grader in seconds (default 15). Past it the grader is killed and the user's raw answers are delivered instead."},
-				"grader_on_error": {"type": "string", "enum": ["fallback", "report"], "description": "What to deliver if the grader fails (non-zero exit / timeout / launch error). 'fallback' (default): the raw answers plus a brief note. 'report': a failure report plus the raw answers. The user's answers are never lost either way."}
-			},
-			"required": ["questions"]
+				"grader_on_error": {"type": "string", "enum": ["fallback", "report"], "description": "What to deliver if the grader fails (non-zero exit / timeout / launch error). 'fallback' (default): the raw answers plus a brief note. 'report': a failure report plus the raw answers. The user's answers are never lost either way."},
+				"cancel": {"type": "string", "description": "Withdraw an ask this session posted, by the request_id the ask call returned, INSTEAD of posting questions (give no other field). Use it when the question became moot (answered in chat, premise changed, superseded). The ask is removed from the user's screen, answers already given to it are discarded, and you get a cancel notice. Returns {\"status\": \"cancelled\"}, or {\"status\": \"already_ended\", \"ended\": how} when it had already been answered, cancelled or expired."}
+			}
 		}`),
 		Execute: func(ctx context.Context, params json.RawMessage) (ToolResult, error) {
 			if IsSpawnCharacter(ctx) {
@@ -1847,8 +1876,19 @@ func NewAskTool(present AskPresentFn, restore AskRestoreFn, deliver AskDeliverFn
 			if err := json.Unmarshal(params, &in); err != nil {
 				return ToolResult{}, fmt.Errorf("ask: parse input: %w", err)
 			}
+			if in.Cancel != "" {
+				if len(in.Questions) > 0 || in.Grader != "" || len(in.GraderArgs) > 0 || in.GraderTimeoutSeconds != 0 || in.GraderOnError != "" {
+					return ToolResult{}, fmt.Errorf("ask: cancel takes only the request id; it cannot be combined with questions or grader fields")
+				}
+				res, err := state.cancelByAgent(sessionKey, in.Cancel)
+				if err != nil {
+					return ToolResult{}, fmt.Errorf("ask: %w", err)
+				}
+				out, _ := json.Marshal(res)
+				return TextResult(string(out)), nil
+			}
 			if len(in.Questions) == 0 {
-				return ToolResult{}, fmt.Errorf("ask: at least one question is required")
+				return ToolResult{}, fmt.Errorf("ask: at least one question is required (or cancel: <request_id> to withdraw an ask)")
 			}
 			for i, q := range in.Questions {
 				if q.Question == "" {

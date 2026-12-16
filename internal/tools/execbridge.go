@@ -1720,10 +1720,13 @@ func generateShellFunc(t *Tool) string {
 		return fmt.Sprintf(`%s() {
 %s
 %s
-  local json="" grader="" grader_args="" grader_timeout="" grader_on_error=""
+  local json="" grader="" grader_args="" grader_timeout="" grader_on_error="" cancel=""
   local __foci_json_via=""
   while [ $# -gt 0 ]; do
     case "$1" in
+      --cancel)
+        if [ -z "$2" ]; then echo "error: --cancel needs the request_id the ask returned" >&2; return 1; fi
+        cancel="$2"; shift 2 ;;
       --json)
         if [ "$__foci_json_via" = pos ]; then echo "error: the questions JSON was already given positionally; use --json OR the positional form, not both" >&2; return 1; fi
         if [ "$__foci_json_via" = flag ]; then echo "error: the questions JSON was already given as --json; pass the questions JSON exactly once" >&2; return 1; fi
@@ -1736,7 +1739,7 @@ func generateShellFunc(t *Tool) string {
       --grader-on-error) grader_on_error="$2"; shift 2 ;;
       --*)
         echo "error: unrecognized flag: $1" >&2
-        echo "valid: --json --grader --grader-args --grader-timeout-seconds --grader-on-error (or pass JSON positionally, or pipe it on stdin)" >&2
+        echo "valid: --json --grader --grader-args --grader-timeout-seconds --grader-on-error --cancel (or pass JSON positionally, or pipe it on stdin)" >&2
         return 1 ;;
       *)
         if [ "$__foci_json_via" = flag ]; then echo "error: the questions JSON was already given as --json; use --json OR the positional form, not both" >&2; return 1; fi
@@ -1744,6 +1747,14 @@ func generateShellFunc(t *Tool) string {
         __foci_json_via=pos; json="$1"; shift ;;
     esac
   done
+  if [ -n "$cancel" ]; then
+    if [ -n "$json" ] || [ -n "$grader$grader_args$grader_timeout$grader_on_error" ]; then
+      echo "error: --cancel takes only the request_id; do not pass questions or grader flags with it" >&2
+      return 1
+    fi
+    foci-call "$(jq -nc --arg c "$cancel" '{"tool":"ask","params":{"cancel":$c}}')"
+    return
+  fi
 %s
   if [ -z "$json" ] || [ "$(foci__json_type "$json")" != object ]; then
     if [ -n "$json" ]; then
@@ -1751,6 +1762,7 @@ func generateShellFunc(t *Tool) string {
     fi
     echo "usage: %s '{\"questions\":[{\"question\":\"...\",\"options\":[{\"label\":\"...\"}]}]}'" >&2
     echo "  or: %s --json '<json>'   or:  echo '<json>' | %s" >&2
+    echo "  withdraw a posted ask: %s --cancel <request_id>" >&2
     return 1
   fi
   if [ -n "$grader" ]; then json="$(echo "$json" | jq --arg g "$grader" '. + {grader:$g}')"; fi
@@ -1759,7 +1771,7 @@ func generateShellFunc(t *Tool) string {
   if [ -n "$grader_on_error" ]; then json="$(echo "$json" | jq --arg e "$grader_on_error" '. + {grader_on_error:$e}')"; fi
   foci-call "$(jq -nc --argjson p "$json" '{"tool":"ask","params":$p}')"
 }
-`, name, helpCheck, guard, stdinReadSnippet("json", "", "json"), name, name, name, name)
+`, name, helpCheck, guard, stdinReadSnippet("json", "", "json"), name, name, name, name, name)
 
 	default:
 		// Schema-driven generic: emits a flag-parsing function whose

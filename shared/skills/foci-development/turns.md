@@ -20,6 +20,7 @@ Asynchronous: the tool posts the question(s) and returns at once. The agent shou
 - **Nothing is dropped, nothing lingers (#2080/#1868):** an answer to an ask foci no longer holds (expired, cancelled, lost in a restart) arrives as `[SYSTEM: LATE ANSWER …]` with the question, ask time and choice; the app deletes the dead prompt (`interactive.remove`). WIRING "Late answers and dead prompts".
 - **An ask nobody can see is refused (#2764):** the presenter returns an error (a spawn's owner's chat is closed, or no chat could show it). The tool call fails with the reason; a queued ask or a later question tells the agent by message instead.
 - **Expiry is not a cancel (#2091):** TTL sweeps send `question.ExpiredData`, never `CancelData`, so the agent hears "your ask expired" (`expiredAskNotice`), not "the user CANCELLED". A new expiry path must do the same.
+- **Agent cancel (#3464):** `{"cancel": id}` → `askState.cancelByAgent` (`internal/tools/ask_cancel.go`): remove the prompt (`WithRemove`), then close it (`closeMsg`, chat buttons), promote the queue. No notice is delivered: the tool result is the agent's notice (Dick 2026-12-16: "Tool reply only"). Partial answers are discarded (Dick 2026-12-16). Every resolution path passes an `askEnd` to `removeLocked`, recorded in `askState.ended` (persisted under `ask_ended`, 24h) so a cancel of an ended ask reports how it ended, to its own session only.
 - `/pause` marks the ask paused (buttons still resolve; text no longer answers). `/resume` un-pauses.
 
 ## App vs typed ask-capture
