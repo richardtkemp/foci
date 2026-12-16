@@ -72,7 +72,7 @@ func TestLiveFishRealtime(t *testing.T) {
 		MaxToolCalls:   3,
 		MaxResultChars: 6000,
 		AnnounceRetry:  AnnounceRetry,
-		TranscriptHold: TranscriptHold,
+		TranscriptHold: 4 * time.Second,
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()

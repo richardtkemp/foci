@@ -62,21 +62,26 @@ func newLiveCallHost(ag *agent.Agent, p setupParams, promptSearchDirs []string) 
 					}
 					return redactingRealtime{Realtime: rt, redact: redact}, nil
 				},
-				Instructions:   redact(liveCallInstructions(ag, vc, promptSearchDirs)),
-				Voice:          vc.Voice,
+				Instructions: redact(liveCallInstructions(ag, vc, promptSearchDirs)),
+				Voice:        vc.Voice,
+				Tuning: livecall.Tuning{
+					Eagerness: vc.Eagerness, Thinking: vc.Thinking,
+					Language: vc.Language, TranscriptionLanguage: vc.TranscriptionLanguage,
+					AudioLeadMs: vc.AudioLeadMs, NoBackchannel: vc.NoBackchannel,
+				},
 				InputRate:      req.InputRate,
 				OutputRate:     livecall.OutputRate,
 				Tools:          liveCallTools(ag, req.SessionKey),
 				Shell:          liveCallShell(ag, req.SessionKey, vc),
 				ShellWait:      vc.ShellWait,
 				Handoff:        liveCallHandoff(ag, p, agentID, req.SessionKey),
-				JIT:            liveCallJIT(ag, req.SessionKey),
+				JIT:            liveCallJIT(ag, req.SessionKey, vc),
 				Transcript:     req.Transcript,
 				SilenceTimeout: vc.SilenceTimeout,
 				MaxToolCalls:   vc.MaxToolCalls,
 				MaxResultChars: vc.MaxResultChars,
 				AnnounceRetry:  livecall.AnnounceRetry,
-				TranscriptHold: livecall.TranscriptHold,
+				TranscriptHold: vc.TranscriptHold,
 				Finished: func(sum livecall.Summary) {
 					bookLiveCall(agentID, req.SessionKey, req.CallID, vc.Model, sum)
 					recordLiveCall(ag, p, agentID, req.SessionKey, sum)
@@ -178,9 +183,10 @@ func liveCallHandoff(ag *agent.Agent, p setupParams, agentID, sessionKey string)
 }
 
 // liveCallJIT runs JIT memory on the call's lines in its chat session (nil
-// when the agent has no JIT engine; CallJIT itself checks the live switch).
-func liveCallJIT(ag *agent.Agent, sessionKey string) livecall.JITFunc {
-	if ag.JIT == nil {
+// when the agent has no JIT engine or [voice_call] jit is false; CallJIT
+// itself checks the live [jit_memory] switch).
+func liveCallJIT(ag *agent.Agent, sessionKey string, vc config.ResolvedVoiceCall) livecall.JITFunc {
+	if ag.JIT == nil || !vc.JIT {
 		return nil
 	}
 	return func(_ context.Context, l livecall.Line) string {

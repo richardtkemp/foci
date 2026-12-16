@@ -446,6 +446,14 @@ var (
 		"voice_call.max_tool_calls", "agent.voice_call.max_tool_calls",
 		"voice_call.context_messages", "agent.voice_call.context_messages",
 		"voice_call.max_result_chars", "agent.voice_call.max_result_chars",
+		"voice_call.transcript_hold", "agent.voice_call.transcript_hold",
+		"voice_call.jit", "agent.voice_call.jit",
+		"voice_call.eagerness", "agent.voice_call.eagerness",
+		"voice_call.thinking", "agent.voice_call.thinking",
+		"voice_call.language", "agent.voice_call.language",
+		"voice_call.transcription_language", "agent.voice_call.transcription_language",
+		"voice_call.audio_lead_ms", "agent.voice_call.audio_lead_ms",
+		"voice_call.no_backchannel", "agent.voice_call.no_backchannel",
 	}
 
 	liveApplyWarningAddrs = []string{

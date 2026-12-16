@@ -167,13 +167,45 @@ type SessionConfig struct {
 	// TranscribeCaller turns on the caller transcripts, which the call
 	// writes into the chat.
 	TranscribeCaller bool
+	// Tuning are the service's optional session settings.
+	Tuning Tuning
+}
+
+// Tuning are Fish Realtime's optional session settings ("Session
+// configuration" in its docs). A zero field is not sent: the service keeps
+// its default.
+type Tuning struct {
+	// Eagerness is turn detection's eagerness: auto, low, medium or high.
+	Eagerness string
+	// Thinking is fish.thinking: whether the model thinks before answering.
+	// (Fish has no session-level effort level: reasoning.effort in a
+	// session.update only turns thinking on or off, #3473.)
+	Thinking *bool
+	// Language is fish.language, the language the agent speaks (BCP-47).
+	Language string
+	// TranscriptionLanguage is the caller transcripts' language (ISO 639-1).
+	TranscriptionLanguage string
+	// AudioLeadMs is fish.audio_lead_ms (0 to 500).
+	AudioLeadMs *int
+	// NoBackchannel is fish.no_backchannel.
+	NoBackchannel *bool
 }
 
 // wire renders c as the session.update event.
 func (c SessionConfig) wire() map[string]any {
 	in := map[string]any{"format": map[string]any{"type": "audio/pcm", "rate": c.InputRate}}
+	t := c.Tuning
 	if c.TranscribeCaller {
-		in["transcription"] = map[string]any{}
+		tr := map[string]any{}
+		if t.TranscriptionLanguage != "" {
+			tr["language"] = t.TranscriptionLanguage
+		}
+		in["transcription"] = tr
+	}
+	if t.Eagerness != "" {
+		// An object without create_response or interrupt_response resets
+		// them to their defaults (true), which is what a call needs.
+		in["turn_detection"] = map[string]any{"type": "semantic_vad", "eagerness": t.Eagerness}
 	}
 	out := map[string]any{"format": map[string]any{"type": "audio/pcm", "rate": c.OutputRate}}
 	if c.Voice != "" {
@@ -183,15 +215,29 @@ func (c SessionConfig) wire() map[string]any {
 	if tools == nil {
 		tools = []Tool{}
 	}
-	return map[string]any{
-		"type": "session.update",
-		"session": map[string]any{
-			"type":         "realtime",
-			"instructions": c.Instructions,
-			"tools":        tools,
-			"audio":        map[string]any{"input": in, "output": out},
-		},
+	session := map[string]any{
+		"type":         "realtime",
+		"instructions": c.Instructions,
+		"tools":        tools,
+		"audio":        map[string]any{"input": in, "output": out},
 	}
+	fish := map[string]any{}
+	if t.Thinking != nil {
+		fish["thinking"] = *t.Thinking
+	}
+	if t.Language != "" {
+		fish["language"] = t.Language
+	}
+	if t.AudioLeadMs != nil {
+		fish["audio_lead_ms"] = *t.AudioLeadMs
+	}
+	if t.NoBackchannel != nil {
+		fish["no_backchannel"] = *t.NoBackchannel
+	}
+	if len(fish) > 0 {
+		session["fish"] = fish
+	}
+	return map[string]any{"type": "session.update", "session": session}
 }
 
 // Realtime is one open realtime conversation. Conn implements it; tests use

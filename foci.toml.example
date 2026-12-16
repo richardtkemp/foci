@@ -836,6 +836,15 @@ bind = "127.0.0.1"
 # max_tool_calls = 3                     # tool calls per caller request (handoffs not counted)
 # context_messages = 20                  # the chat's latest messages given to the voice model at the start
 # max_result_chars = 6000                # cap on a tool result, handoff reply or note given to the voice model
+# transcript_hold = "4s"                 # how long the agent's line waits for your line before it in the chat
+# jit = true                             # JIT memory in calls (also needs [jit_memory] on); false = not in calls
+# Fish session settings; unset = the service's default:
+# eagerness = "low"                      # auto | low | medium | high: low waits longer before answering
+# thinking = true                        # the model thinks before answering (Fish advises on)
+# language = "en-GB"                     # the language the agent speaks (BCP-47); default auto
+# transcription_language = "en"          # your words' language for the transcript (ISO 639-1); default detected
+# audio_lead_ms = 100                    # 0-500: how far ahead of play time agent audio is sent
+# no_backchannel = false                 # true: standard synthesis, no conversational backchannel style
 
 # ─── Resources ────────────────────────────────────────────────────────
 # [resources]

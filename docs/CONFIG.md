@@ -1389,7 +1389,7 @@ default endpoint. Every agent can take a call; every key applies from the next
 call. The shell runs only commands one of the agent's auto-approve rules
 allows (as a depth leaf's shell jobs; delegated agents only): a call cannot
 answer an approval. JIT memory runs on the call's lines when `[jit_memory]` is
-on for the agent (external judge). Each call is booked in the cost ledger as
+on for the agent (external judge) and `jit` is not false. Each call is booked in the cost ledger as
 the seconds its realtime session was open (`session_second`, $1.20 an hour).
 
 | Key | Type | Default | Description |
@@ -1405,6 +1405,19 @@ the seconds its realtime session was open (`session_second`, $1.20 an hour).
 | `max_tool_calls` | int | `3` | The most tool calls the voice model may make for one thing the caller says (handoffs not counted); past it a call is refused and the model must answer or hand off. |
 | `context_messages` | int | `20` | How many of the chat's latest messages (earlier calls included) the voice model is given when a call starts. `0`: none. |
 | `max_result_chars` | int | `6000` | The most characters of a tool result, a handoff reply, a JIT note or the start-of-call messages given to the voice model. |
+| `transcript_hold` | duration | `4s` | The longest the voice agent's line waits for the transcript of the caller's line before it, so the chat shows them in speaking order. Past it, the agent's line is written first. |
+| `jit` | bool | `true` | Run JIT memory on the call's lines (it also needs `[jit_memory]` on for the agent). `false` keeps JIT notes out of calls only, for example when they distract the small voice model, while chats keep them. |
+
+The Fish session settings below are sent in the call's `session.update` only when set; unset, the service keeps its own default (in brackets). See Fish's [session configuration](https://docs.fish.audio/api-reference/endpoint/websocket/realtime.md).
+
+| Key | Type | Description |
+|-----|------|-------------|
+| `eagerness` | string | Turn detection: `low` waits longer before answering, so a pause mid-thought does not end the caller's turn; `auto`, `medium` and `high` answer as soon as the model decides the caller has finished. [`auto`] |
+| `thinking` | bool | Whether the model thinks before answering (`fish.thinking`). Fish strongly advises keeping it on: thinking starts before the caller finishes, so it adds little delay. Fish has no session-level effort level. [`true`] |
+| `language` | string | The language the agent speaks, a BCP-47 tag such as `en`, `en-GB` or `el` (`fish.language`). Fish has evaluated the model on English calls only. [`auto`: detected per sentence] |
+| `transcription_language` | string | The language of the caller's words for their chat transcript, a two-letter ISO 639-1 code. [detected] |
+| `audio_lead_ms` | int | 0 to 500: how many milliseconds ahead of its play time each piece of the agent's audio is sent (`fish.audio_lead_ms`). More absorbs network jitter; it does not delay the answer. [`100`] |
+| `no_backchannel` | bool | `true`: standard speech synthesis, without the conversational backchannel style of English speech (`fish.no_backchannel`). [`false`] |
 
 ### Usage hold (`[usage_hold]`, global only)
 

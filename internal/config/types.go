@@ -1552,6 +1552,17 @@ type VoiceCallConfig struct {
 	MaxToolCalls    *int    `toml:"max_tool_calls"   default:"3" hot:"event" min:"1" desc:"Live voice calls: the most tool calls the voice agent may make for one thing you say (handing a task off is not counted); past it, it must answer or hand off. Applies from the next call"`
 	ContextMessages *int    `toml:"context_messages" default:"20" hot:"event" min:"0" desc:"Live voice calls: how many of the chat's latest messages the voice agent is given when a call starts, earlier calls included. Applies from the next call"`
 	MaxResultChars  *int    `toml:"max_result_chars" default:"6000" hot:"event" min:"200" desc:"Live voice calls: the most characters of a tool result, a handed-off task's reply or the start-of-call chat messages given to the voice agent. Applies from the next call"`
+	TranscriptHold  *string `toml:"transcript_hold"  default:"4s" hot:"event" type:"duration" desc:"Live voice calls: the longest the voice agent's line waits for the transcript of what you said before it, so the chat shows the two in speaking order; past it the agent's line is written first. Applies from the next call"`
+	JIT             *bool   `toml:"jit"              default:"true" hot:"event" desc:"Live voice calls: run JIT memory on the call's lines when [jit_memory] is on for the agent; false keeps JIT memory out of calls only. Applies from the next call"`
+
+	// Fish Realtime session settings (https://docs.fish.audio/api-reference/endpoint/websocket/realtime.md,
+	// "Session configuration"). Unset: not sent, the service's default.
+	Eagerness             *string `toml:"eagerness"              hot:"event" choices:"auto,low,medium,high" desc:"Live voice calls: how soon the agent answers when you stop talking. low waits longer, so a pause mid-thought does not end your turn; auto, medium and high answer as soon as the model decides you have finished. Unset: the service's default (auto). Applies from the next call"`
+	Thinking              *bool   `toml:"thinking"               hot:"event" desc:"Live voice calls: whether the voice model thinks before it answers (Fish fish.thinking). Fish strongly advises keeping it on: the model starts thinking before you finish, so it adds little delay. Unset: the service's default (on). Applies from the next call"`
+	Language              *string `toml:"language"               hot:"event" desc:"Live voice calls: the language the agent speaks, a BCP-47 tag such as en, en-GB or el (Fish fish.language). Unset: the service's default, auto (detected per sentence). Applies from the next call"`
+	TranscriptionLanguage *string `toml:"transcription_language" hot:"event" desc:"Live voice calls: the language of your words for their transcript in the chat, a two-letter ISO 639-1 code such as en or el. Unset: detected. Applies from the next call"`
+	AudioLeadMs           *int    `toml:"audio_lead_ms"          hot:"event" min:"0" max:"500" desc:"Live voice calls: how many milliseconds ahead of its play time the service sends each piece of the agent's audio, 0 to 500 (Fish fish.audio_lead_ms). More absorbs network jitter; it does not delay the answer. Unset: the service's default (100). Applies from the next call"`
+	NoBackchannel         *bool   `toml:"no_backchannel"         hot:"event" desc:"Live voice calls: true turns off the conversational backchannel style of the agent's English speech and uses standard speech synthesis (Fish fish.no_backchannel). Unset: the service's default (false). Applies from the next call"`
 }
 
 type ToolsConfig struct {

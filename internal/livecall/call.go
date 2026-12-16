@@ -20,15 +20,12 @@ const (
 	MaxRate          = 48000
 )
 
-// Call pacing that is protocol, not deployment: how often a result waiting to
-// be spoken retries its response.create (the service ignores one while the
-// agent talks or waits for tools), and how long an agent line waits for the
-// caller line before it (the caller's transcript often arrives after the
-// agent has started answering).
-const (
-	AnnounceRetry  = time.Second
-	TranscriptHold = 4 * time.Second
-)
+// AnnounceRetry is how often a result waiting to be spoken retries its
+// response.create (the service ignores one while the agent talks or waits for
+// tools): protocol pacing, not a setting. How long an agent line waits for the
+// caller line before it is Setup.TranscriptHold ([voice_call]
+// transcript_hold).
+const AnnounceRetry = time.Second
 
 // Roles of a transcript line.
 const (
@@ -102,8 +99,10 @@ type Setup struct {
 	// Instructions are the voice model's whole system prompt.
 	Instructions string
 	Voice        string
-	InputRate    int
-	OutputRate   int
+	// Tuning are the service's optional session settings.
+	Tuning     Tuning
+	InputRate  int
+	OutputRate int
 	// Context are the chat's recent messages, oldest first, given to the
 	// model as one system message at the start.
 	Context []ContextMessage
@@ -265,6 +264,7 @@ func (c *Call) Run(ctx context.Context, callID string) string {
 		OutputRate:       s.OutputRate,
 		Voice:            s.Voice,
 		TranscribeCaller: true,
+		Tuning:           s.Tuning,
 	}
 	rt, err := s.Dial(callCtx, sess)
 	if err != nil {

@@ -16,6 +16,7 @@ const (
 	DefaultVoiceCallMaxToolCalls    = 3
 	DefaultVoiceCallContextMessages = 20
 	DefaultVoiceCallMaxResultChars  = 6000
+	DefaultVoiceCallTranscriptHold  = 4 * time.Second
 )
 
 // ResolvedVoiceCall is the resolved [voice_call] section (#3465). Durations
@@ -32,6 +33,16 @@ type ResolvedVoiceCall struct {
 	MaxToolCalls    int
 	ContextMessages int
 	MaxResultChars  int
+	TranscriptHold  time.Duration
+	JIT             bool // JIT memory in calls (still needs [jit_memory] on)
+
+	// Fish Realtime session settings: "" or nil = not sent.
+	Eagerness             string
+	Thinking              *bool
+	Language              string
+	TranscriptionLanguage string
+	AudioLeadMs           *int
+	NoBackchannel         *bool
 }
 
 func resolveVoiceCall(m VoiceCallConfig) ResolvedVoiceCall {
@@ -59,5 +70,14 @@ func resolveVoiceCall(m VoiceCallConfig) ResolvedVoiceCall {
 		MaxToolCalls:    positiveOr(m.MaxToolCalls, DefaultVoiceCallMaxToolCalls),
 		ContextMessages: intOr(m.ContextMessages, DefaultVoiceCallContextMessages),
 		MaxResultChars:  positiveOr(m.MaxResultChars, DefaultVoiceCallMaxResultChars),
+		TranscriptHold:  dur(m.TranscriptHold, DefaultVoiceCallTranscriptHold),
+		JIT:             DerefBoolDefault(m.JIT, true),
+
+		Eagerness:             str(m.Eagerness, ""),
+		Thinking:              m.Thinking,
+		Language:              str(m.Language, ""),
+		TranscriptionLanguage: str(m.TranscriptionLanguage, ""),
+		AudioLeadMs:           m.AudioLeadMs,
+		NoBackchannel:         m.NoBackchannel,
 	}
 }

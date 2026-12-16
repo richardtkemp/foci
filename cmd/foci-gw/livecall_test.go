@@ -13,6 +13,7 @@ import (
 	"foci/internal/agent"
 	"foci/internal/config"
 	"foci/internal/delegator/accounting"
+	"foci/internal/jitmemory"
 	"foci/internal/livecall"
 	"foci/internal/secrets"
 	"foci/internal/tools"
@@ -168,9 +169,12 @@ func TestLiveCallHostNeedsKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	lead := 200
 	resolved := &config.ResolvedAgentConfig{VoiceCall: config.ResolvedVoiceCall{
 		Endpoint: config.DefaultVoiceCallEndpoint, Model: config.DefaultVoiceCallModel,
 		SilenceTimeout: time.Minute, MaxToolCalls: 2, ContextMessages: 5, MaxResultChars: 900,
+		TranscriptHold: 3 * time.Second, Eagerness: "low", Language: "en-GB",
+		TranscriptionLanguage: "en", AudioLeadMs: &lead,
 	}}
 	ag := &agent.Agent{}
 	p := setupParams{acfg: config.AgentConfig{ID: "clutch"}, resolvedLive: config.NewLiveValue(resolved), store: empty, ctx: context.Background()}
@@ -199,6 +203,28 @@ func TestLiveCallHostNeedsKey(t *testing.T) {
 	}
 	if setup.Handoff == nil {
 		t.Error("no handoff")
+	}
+	// #3473: the call's tunables come from the live [voice_call] too.
+	tn := setup.Tuning
+	if setup.TranscriptHold != 3*time.Second || tn.Eagerness != "low" || tn.Language != "en-GB" ||
+		tn.TranscriptionLanguage != "en" || tn.AudioLeadMs == nil || *tn.AudioLeadMs != 200 || tn.Thinking != nil || tn.NoBackchannel != nil {
+		t.Errorf("tuning = %+v, hold %v", tn, setup.TranscriptHold)
+	}
+}
+
+// TestLiveCallJITSwitch proves [voice_call] jit = false keeps JIT memory out
+// of calls for an agent whose JIT engine is wired (#3473), and true lets it
+// run (CallJIT still checks [jit_memory]).
+func TestLiveCallJITSwitch(t *testing.T) {
+	ag := &agent.Agent{JIT: jitmemory.New(jitmemory.Deps{AgentID: "clutch"})}
+	if liveCallJIT(ag, "clutch/c1", config.ResolvedVoiceCall{JIT: false}) != nil {
+		t.Error("jit = false still runs JIT memory in calls")
+	}
+	if liveCallJIT(ag, "clutch/c1", config.ResolvedVoiceCall{JIT: true}) == nil {
+		t.Error("jit = true does not run JIT memory in calls")
+	}
+	if liveCallJIT(&agent.Agent{}, "clutch/c1", config.ResolvedVoiceCall{JIT: true}) != nil {
+		t.Error("an agent with no JIT engine got JIT in calls")
 	}
 }
 
