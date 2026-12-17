@@ -268,3 +268,39 @@ func TestOnInjectTaken(t *testing.T) {
 		t.Fatalf("calls after a steer = %v, want %v", calls, want)
 	}
 }
+
+// TestSkipHolds_Broadcast: a broadcast (#3486, Dick 2026-12-17: "arrives
+// instantly") skips the injection holds and steers with its fold text to
+// ANOTHER agent's session too, where a plain send_to_session keeps them.
+func TestSkipHolds_Broadcast(t *testing.T) {
+	clutchRec, scoutRec := &envRecorder{}, &envRecorder{}
+	clutch, scout := idleAgent(t, clutchRec), idleAgent(t, scoutRec)
+	resolver := func(id string) *agentInstance {
+		switch id {
+		case "clutch":
+			return &agentInstance{id: "clutch", ag: clutch}
+		case "scout":
+			return &agentInstance{id: "scout", ag: scout}
+		}
+		return nil
+	}
+	sn := newSessionNotifyFn(resolver, context.Background(), chitConnMgr{}, "session_notify", nil)
+
+	plain := tools.NewAgentOrigin("clutch/c1", "hi")
+	plain.SteerText = "fold variant"
+	sn("scout/c42", "standalone", &plain)
+	if env := scoutRec.last(t); env.Inject == nil || env.Inject.SkipHolds {
+		t.Fatalf("plain cross-agent message: SkipHolds = %v, want false (control)", env.Inject != nil && env.Inject.SkipHolds)
+	}
+
+	bc := plain
+	bc.Broadcast = true
+	sn("scout/c42", "standalone", &bc)
+	env := scoutRec.last(t)
+	if env.Inject == nil || !env.Inject.SkipHolds {
+		t.Fatalf("broadcast to another agent: SkipHolds not set")
+	}
+	if env.Text != "fold variant" {
+		t.Errorf("broadcast to another agent: Text = %q, want the fold variant", env.Text)
+	}
+}

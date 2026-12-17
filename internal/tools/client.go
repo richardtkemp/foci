@@ -17,6 +17,7 @@ import (
 
 var (
 	askLog             = log.NewComponentLogger("ask")
+	broadcastLog       = log.NewComponentLogger("broadcast")
 	execbridgeLog      = log.NewComponentLogger("execbridge")
 	http_requestLog    = log.NewComponentLogger("http_request")
 	remindLog          = log.NewComponentLogger("remind")

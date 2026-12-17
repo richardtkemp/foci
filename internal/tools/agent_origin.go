@@ -41,6 +41,11 @@ type AgentOrigin struct {
 	// turn could silence that turn's answer to the human. Empty: the folded
 	// message is the delivered one unchanged.
 	SteerText string
+	// Broadcast is set by the broadcast tool (#3486): the message goes to
+	// every open session and arrives at once, steered into a running turn
+	// across agents too (Dick 2026-12-17: "arrives instantly"), so it skips
+	// the injection holds wherever it goes (cmd/foci-gw skipHoldsWithin).
+	Broadcast bool
 }
 
 // NewAgentOrigin builds an AgentOrigin, deriving the agent id from sessionKey.

@@ -390,6 +390,33 @@ var toolTable = []toolEntry{
 		}, tools.WithChatFollowUp(chatFollowUpParent(d.p.sessions, d.p.sessionIndex)))
 	}},
 
+	// broadcast (#3486): one message to every other open session (the app's
+	// shared open set, every agent's), skipping the injection holds. Gated on
+	// the app platform, as close_session is: only the app has open chats.
+	{name: "broadcast", paths: pathBoth,
+		enabled: func(d *toolDeps) bool { return d.p.cfg.Platform("app") != nil },
+		build: func(d *toolDeps) *tools.Tool {
+			idx := d.p.sessionIndex
+			if idx == nil {
+				return nil
+			}
+			return tools.NewBroadcastTool(tools.BroadcastDeps{
+				OpenSessions: idx.OpenChatSessionKeys,
+				SessionType: func(sessionKey string) session.SessionType {
+					entry, err := idx.Get(sessionKey)
+					if err != nil {
+						return session.SessionTypeUnknown
+					}
+					return entry.SessionType
+				},
+				AgentLive: func(agentID string) bool {
+					return d.p.agentResolverFn != nil && d.p.agentResolverFn(agentID) != nil
+				},
+				Deliver:  d.sessionNotify,
+				Notifier: d.notifier,
+			})
+		}},
+
 	{name: "ask", paths: pathBoth, build: func(d *toolDeps) *tools.Tool {
 		chats := d.askChats()
 		t, router := tools.NewAskTool(

@@ -31,6 +31,7 @@ Same behaviour as the backend's `foci_*` functions. Below are only the behaviour
 
 - **`ask`** — async: posts and returns at once; answers arrive as a new message, so **end your turn**. No question cap. Request IDs must be **colon-free**. `quiz` questions hide the answer until revealed — see the `quiz` skill. A grader executable gets `{request_id, questions, answers}` on stdin; its output replaces the raw answers. Output of exactly `[[NO_RESPONSE]]` (whitespace ignored) delivers nothing and starts no turn; empty output is still delivered.
 - **`send_to_chat`** — always your **own** chat (destination comes from your session); use `send_to_session` for another. Your reply text is already delivered, so use it for attachments, not to repeat a reply.
+- **`broadcast`** — one message to every other open app chat, of every agent, at once (folded into running turns). Spawns do not get it; no reply comes back (a recipient answers with `send_to_session`).
 - **`send_to_session`** — If the target cannot process the message (usage hold, login wait, failed turn, or no activity for 30 minutes), the tool result or a later `[SESSION UNAVAILABLE]` message says so. A held message is still delivered.
 - **`todo`** — `tag` **replaces** the whole tag set (and tags parsed from the text); it never appends.
 - **`remind`** — passive by default (injected as context when due); `wake` actively wakes the session.

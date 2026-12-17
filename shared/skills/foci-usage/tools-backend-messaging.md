@@ -24,6 +24,11 @@ Per-tool reference for the Claude Code (shell) backend. How `foci_*` shell funct
 - `--message` (or stdin). `--reply-to caller|session` (default **caller** — the reply comes back to *you*, not the target's user chat; use `session` to surface it to their chat).
 - If the target cannot process the message (usage hold, login wait, failed turn, or no activity for 30 minutes), the tool result or a later `[SESSION UNAVAILABLE]` message says so. A held message is still delivered.
 
+### `foci_broadcast` — message every other open session at once
+- `foci_broadcast --message "..."` (or stdin). Goes to every chat open in the app, of every agent, except yours. For news every session should act on: "I need the host quiet for 10 min", "done, go ahead", "is anyone handling this CI error?".
+- **Arrives at once**, folded into a recipient's running turn. Spawns do not get it: if you receive one that concerns running work, relay it to your own spawns with `foci_spawn_send`.
+- **No reply comes back.** The message names your session key; a recipient that needs to answer calls `foci_send_to_session` to you. Receiving one with nothing to do: `[[NO_RESPONSE]]`.
+
 ### `foci_close_session` — close this chat
 - Closes the app chat you are running in, exactly as if the user closed it: the tab leaves every device, the history stays, and the user's next message in it reopens it.
 - Call it only when the conversation is finished with nothing outstanding, or when the user asks. It is fine in the same turn as your final reply (the reply still lands, unread).

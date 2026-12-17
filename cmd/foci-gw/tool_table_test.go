@@ -39,7 +39,7 @@ func TestToolTable_PerPathSets(t *testing.T) {
 		"shell", "tmux", "browser", "read", "write", "edit", "summary",
 		"http_request", "web_search", "web_fetch", "memory_search",
 		"scratchpad", "todo", "task_list", "bitwarden_search",
-		"bitwarden_unlock", "mcp", "send_to_chat", "send_to_session",
+		"bitwarden_unlock", "mcp", "send_to_chat", "send_to_session", "broadcast",
 		"ask", "spawn", "spawn_send", "spawn_status", "spawn_stop", "spawn_kill", "send_to_spawner",
 		"depth_fanout", "depth_report", "depth_claims", "depth_status",
 		"remind", "client",
@@ -47,7 +47,7 @@ func TestToolTable_PerPathSets(t *testing.T) {
 	}
 	wantExec := []string{
 		"browser", "summary", "http_request", "web_search", "web_fetch",
-		"memory_search", "todo", "send_to_chat", "send_to_session",
+		"memory_search", "todo", "send_to_chat", "send_to_session", "broadcast",
 		"ask", "spawn", "spawn_send", "spawn_status", "spawn_stop", "spawn_kill", "shell_job", "send_to_spawner",
 		"depth_fanout", "depth_report", "depth_claims", "depth_status",
 		"remind", "client",

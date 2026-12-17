@@ -201,6 +201,7 @@ var spawnRawBlacklist = map[string]bool{
 	"tmux":            true,
 	"send_to_chat":    true,
 	"send_to_session": true,
+	"broadcast":       true,
 	"scratchpad":      true,
 	"todo":            true,
 	"whoami":          true,

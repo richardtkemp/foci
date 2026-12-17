@@ -6,7 +6,7 @@ For agents on the **Claude Code (CC) backend** (most foci agents). You have two 
 
 | file | read it when you are about to… |
 |---|---|
-| **tools-backend-messaging.md** | talk to someone: ask the user (`foci_ask`), post to your chat (`foci_send_to_chat`), message another session (`foci_send_to_session`), name the chat (`foci_set_session_alias`), or close it (`foci_close_session`). |
+| **tools-backend-messaging.md** | talk to someone: ask the user (`foci_ask`), post to your chat (`foci_send_to_chat`), message another session (`foci_send_to_session`) or every open session (`foci_broadcast`), name the chat (`foci_set_session_alias`), or close it (`foci_close_session`). |
 | **tools-backend-state.md** | track work or recall: todos (`foci_todo`), reminders (`foci_remind`), searching memory and chat history (`foci_memory_search`). |
 | **tools-backend-spawn.md** | run work in a sub-call or as another agent (`foci_spawn`), and steer, check, stop or reply to spawns. |
 | **tools-backend-external.md** | reach outside: HTTP (`foci_http_request`), web pages and search (`foci_web_fetch`, `foci_web_search`), cheap-model extraction (`foci_summary`), a headless browser (`foci_browser`), the user's Android phone (`foci_client`). |
@@ -20,7 +20,7 @@ foci does **not** replace CC's own tools (`Read`, `Edit`, `Bash`, ...). Use them
 foci exposes its own tools as `foci_*` **shell functions** you call through Bash (`foci_todo list --status open`). foci writes a functions file and points `BASH_ENV` at it; each function sends its arguments as JSON over the Unix socket `FOCI_SOCK`. A startup parity check gives every `--help` flag a working handler, so the help text is authoritative.
 
 **Always available:**
-`foci_ask`, `foci_send_to_chat`, `foci_send_to_session`, `foci_todo`, `foci_remind`, `foci_memory_search`, `foci_http_request`, `foci_web_fetch`, `foci_web_search`, `foci_summary`, `foci_whoami`, and the spawn tools `foci_spawn`, `foci_spawn_send`, `foci_spawn_status`, `foci_spawn_stop`, `foci_spawn_kill`, `foci_send_to_spawner` (see **tools-backend-spawn.md**).
+`foci_ask`, `foci_send_to_chat`, `foci_send_to_session`, `foci_broadcast` (when the app is configured), `foci_todo`, `foci_remind`, `foci_memory_search`, `foci_http_request`, `foci_web_fetch`, `foci_web_search`, `foci_summary`, `foci_whoami`, and the spawn tools `foci_spawn`, `foci_spawn_send`, `foci_spawn_status`, `foci_spawn_stop`, `foci_spawn_kill`, `foci_send_to_spawner` (see **tools-backend-spawn.md**).
 
 There is **no `foci_tmux`** on this backend — that stays API-loop-only. For persistent terminals use `Bash` with `tmux` (see the `coding-agent` skill). foci's file/shell tools are likewise absent — use CC's `Read`/`Write`/`Edit`/`Bash` instead.
 

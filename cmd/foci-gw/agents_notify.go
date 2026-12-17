@@ -550,9 +550,14 @@ func skipsHoldsTarget(env *agent.Envelope) { env.Inject.SkipHolds = true }
 // "steer within a session tree, not outside one"): the sending session
 // (origin) and the target are a spawn and its spawner, or spawns under one
 // root, of any agent or backend (tools.SameSessionTree). A nil origin (an
-// async tool result, a spawn result) is judged on the agent alone.
+// async tool result, a spawn result) is judged on the agent alone. A
+// broadcast (origin.Broadcast, #3486, Dick 2026-12-17: "arrives instantly")
+// skips them to any agent.
 func skipHoldsWithin(senderAgentID string, origin *tools.AgentOrigin, targetAgentID, target string) bool {
 	if senderAgentID != "" && senderAgentID == targetAgentID {
+		return true
+	}
+	if origin != nil && origin.Broadcast {
 		return true
 	}
 	return origin != nil && tools.SameSessionTree(origin.SessionKey, target)
