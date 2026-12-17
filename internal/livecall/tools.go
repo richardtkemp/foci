@@ -71,7 +71,7 @@ var toolDefs = map[string]Tool{
 	// complete, so a goodbye spoken in that response is heard whole.
 	ToolHangUp: {
 		Name:        ToolHangUp,
-		Description: "End the call. Only when the user has clearly finished: say goodbye in the same reply, then call this. The call ends after your goodbye has played.",
+		Description: "End the call. Only when the user clearly tells you in English to end it (\"bye\", \"goodbye\", \"hang up\", or a clear yes to \"Shall I hang up?\"). Never for a pause, a name, or words in another language. Say goodbye in the same reply, then call this. The call ends after your goodbye has played.",
 		Parameters:  json.RawMessage(`{"type":"object","properties":{}}`),
 	},
 }
