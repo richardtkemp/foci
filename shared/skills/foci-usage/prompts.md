@@ -22,7 +22,7 @@ The shipped defaults seed into `~/shared/prompts/` if missing (your edits there 
 1. **Per-agent override:** put a same-named file in `<workspace>/prompts/`. foci searches `<workspace>/prompts/`, then `~/shared/prompts/`, then the embedded default.
 2. **Config path:** *most* turn types have a config key (keepalive `prompt`; reflection `interval_prompt` / `session_end_prompt` / `compaction_prompt`; `consolidation_prompt`). Set it to a file path. Unset or `"default"` → the search above; `"none"` → that turn is **disabled**.
 
-`compaction-summary.md` (and the nudge framing prompts) are **file-only** — they have no config key, so they're customised by method 1 only. Disable the compaction summary prompt by dropping an *empty* `compaction-summary.md` in `<workspace>/prompts/` (the file-only equivalent of `"none"`).
+`compaction-summary.md` and the nudge framing prompts are **file-only** (method 1 only). An *empty* `compaction-summary.md` in `<workspace>/prompts/` disables it.
 
 The **character files** that make up your identity are separate from these turn templates — they load from your `character/` dir and are reloaded on compaction and restart, so editing them takes effect on the next rebuild.
 
@@ -36,9 +36,9 @@ Every inbound message carries a header built from a configurable **statusline te
 - `model` — the model for this turn (developer prefix stripped).
 - `via` — delivery channel: `telegram`, `android`, `voice`, `api`, or `cron` for system-initiated turns (keepalive, reflection, scheduled wake), `async` for async tool results, `tmux` for watch notifications.
 - `[state]` — a dashboard line (todos open/high, tasks, scratchpad entries), self-omits when every store is empty.
-- `[ask]` — appears only while a `foci_ask` is paused (`/pause`): names the paused request id as a reminder that plain-text replies are routing to you as normal turns rather than answering it (`/resume` to restore).
+- `[ask]` — only while a `foci_ask` is paused (`/pause`): names its request id; plain-text replies reach you as normal turns, not answers (`/resume` restores).
 
-**`prev_cost` / `prev_tokens` are deliberately NOT in the default**: a per-turn cost figure made agents ration their own budget. They still exist as `{cost}`/`{tokens}` fields (plus bare `{cost_raw}`/`{tokens_in}`/`{tokens_out}`/`{cache_read}`/`{cache_write}`) for anyone who opts in via a custom `statusline` config (`docs/CONFIG.md`). There is no `mana`/quota field in the statusline — check remaining quota via the `/mana` command (see the `mana` skill) instead; it exists only for agents on a Claude Code backend.
+**Cost and tokens are deliberately NOT in the default** (a per-turn cost made agents ration their budget). Opt in with a custom `statusline` config (`docs/CONFIG.md`): `{cost}`, `{tokens}`, `{cost_raw}`, `{tokens_in}`, `{tokens_out}`, `{cache_read}`, `{cache_write}`. No quota field: use `/mana` (Claude Code backends only).
 
 ## `[reminders]`
 
@@ -50,9 +50,9 @@ Host-initiated events arrive as a **user-role message** wrapped with `[SYSTEM IN
 
 ## Nudges
 
-Behavioural reminders extracted automatically from your character files and prepended to the user message. Trigger types: `every_n_tools`, `pre_answer`, `after_error`, `regex`, `tool_pattern`. They fire on patterns, not on whether the guidance applies: if a nudge does not fit, ignore it (respond `[[NO_RESPONSE]]` when it is the whole turn) rather than bend your reply to it. Nudges are suppressed on system-internal turns (reflection, consolidation, session-end memory).
+Behavioural reminders prepended to the user message. Triggers: `every_n_tools`, `pre_answer`, `after_error`, `regex`, `tool_pattern`. They fire on patterns, not on fit: ignore a nudge that does not apply (`[[NO_RESPONSE]]` if it is the whole turn). Suppressed on system-internal turns (reflection, consolidation, session-end memory).
 
-Auto-extraction is controlled by `nudge_auto_extract` (default off, in the `[nudge]` config). Off, foci does not derive rules from your character files; you manage them by hand in `nudge-rules.json` (character/workspace dir). After a hand edit, run `foci check nudge` to find any rule that would never fire (a bad regex, an unknown trigger type, a typo'd key). `nudge_enable` is the master on/off for the whole system.
+`[nudge] nudge_auto_extract` (default off) derives rules from your character files; off, you keep them by hand in `nudge-rules.json` (character/workspace dir). After a hand edit, `foci check nudge` finds rules that never fire (bad regex, unknown trigger, typo'd key). `nudge_enable` is the master switch.
 
 ## `[[NO_RESPONSE]]`
 
