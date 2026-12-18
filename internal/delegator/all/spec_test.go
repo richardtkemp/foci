@@ -72,6 +72,7 @@ var proofs = map[string]map[delegator.Capability]string{
 		delegator.CapMidTurnSteer:             "TestImmediateInject_InFlight_SteerAndUserFold",
 		delegator.CapToolIO:                   "TestToolIO_InputsAndOutputsReachSessionEvents",
 		delegator.CapLimitReset:               "TestQueryUsage_UsageAvailability",
+		delegator.CapPreToolRules:             "TestLaunch_PassesPreToolRulesToHookEnv",
 	},
 	"opencode": {
 		delegator.CapPreAnswerNudge:           "TestOnSessionIdle_PreAnswerReDispatches",

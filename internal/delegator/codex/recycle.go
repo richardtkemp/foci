@@ -36,6 +36,10 @@ import (
 //   - Every binaryCheckEvery on the owner (watchBinary), so an agent whose
 //     sessions all stay open still moves to the new binary once it is idle.
 //
+// The same restart applies when the agent's pretool rules change (#3491): they
+// reach the hook on the app-server's environment, fixed at launch. That check
+// runs only at Start (see recycleIfStaleLocked).
+//
 // "Nothing is using it" (busyReason) means: no facade has a turn running or a
 // compaction armed, no Start is between attaching and its thread being ready,
 // no fork is waiting to be adopted (an ephemeral fork lives only in this
@@ -128,7 +132,7 @@ func (b *Backend) watchBinary(done <-chan struct{}) {
 			return
 		case <-t.C:
 			unlock := acquireLocks.Lock(b.agentID)
-			retired := b.recycleIfStaleLocked()
+			retired := b.recycleIfStaleLocked(false)
 			unlock()
 			if retired {
 				return
@@ -138,31 +142,33 @@ func (b *Backend) watchBinary(done <-chan struct{}) {
 }
 
 // recycleIfStaleLocked retires the owner b when the codex binary it was
-// launched from has changed and nothing is using it, and reports whether it
-// did. On retiring it waits for the process to exit, so a Start that called it
-// launches the new app-server only once the old one is gone.
+// launched from has changed, or (with rules set) the agent's pretool rules
+// differ from those it was launched with, and nothing is using it. It reports
+// whether it retired b. On retiring it waits for the process to exit, so a
+// Start that called it launches the new app-server only once the old one is
+// gone.
+//
+// The rules check runs only from Start (rules=true): the rule source re-reads
+// the config file, which is the per-session-start cost Claude Code pays too,
+// not one to pay every binaryCheckEvery. So a rule edit reaches an agent's
+// codex sessions at its next session start, as on Claude Code (#3491).
 //
 // The caller holds acquireLocks for b.agentID, so no Start can attach to b
 // while this decides.
-func (b *Backend) recycleIfStaleLocked() bool {
+func (b *Backend) recycleIfStaleLocked(rules bool) bool {
 	if b.retired.Load() {
 		return false
 	}
 	b.mu.Lock()
-	launched := b.binStamp
 	alive := b.running && !b.closing
 	b.mu.Unlock()
-	if !alive || launched.info == nil {
+	if !alive {
 		return false
 	}
-	cur, err := stampBinary(b.codexBinary())
-	if err != nil {
-		// Mid-upgrade or uninstalled: there is nothing to relaunch with yet.
-		// The old process may still work; check again next time.
-		b.logDebugf("codex binary check: %v", err)
-		return false
+	what, why, changed := b.binaryChanged()
+	if !changed && rules {
+		what, why, changed = b.rulesChanged()
 	}
-	why, changed := launched.changedTo(cur)
 	if !changed {
 		return false
 	}
@@ -193,7 +199,7 @@ func (b *Backend) recycleIfStaleLocked() bool {
 		b.recycleWaitLogged = true
 		b.mu.Unlock()
 		if first {
-			b.logInfof("codex binary changed (%s); the app-server restarts once it is idle (now: %s)", why, busy)
+			b.logInfof("%s changed (%s); the app-server restarts once it is idle (now: %s)", what, why, busy)
 		}
 		return false
 	}
@@ -207,9 +213,47 @@ func (b *Backend) recycleIfStaleLocked() bool {
 		pid = b.cmd.Process.Pid
 	}
 	b.mu.Unlock()
-	b.logInfof("codex binary changed (%s): restarting the idle app-server (pid %d); each session resumes its thread on the new one at its next turn", why, pid)
+	b.logInfof("%s changed (%s): restarting the idle app-server (pid %d); each session resumes its thread on the new one at its next turn", what, why, pid)
 	b.stopProcess()
 	return true
+}
+
+// binaryChanged reports whether the codex binary differs from the one b was
+// launched from.
+func (b *Backend) binaryChanged() (what, why string, changed bool) {
+	b.mu.Lock()
+	launched := b.binStamp
+	b.mu.Unlock()
+	if launched.info == nil {
+		return "", "", false
+	}
+	cur, err := stampBinary(b.codexBinary())
+	if err != nil {
+		// Mid-upgrade or uninstalled: there is nothing to relaunch with yet.
+		// The old process may still work; check again next time.
+		b.logDebugf("codex binary check: %v", err)
+		return "", "", false
+	}
+	why, changed = launched.changedTo(cur)
+	return "codex binary", why, changed
+}
+
+// rulesChanged reports whether the agent's pretool rules now encode to
+// something other than what b was launched with. An app-server launched
+// without its hook (launchHooked false) enforces no rules, and a restart would
+// not change that, so it is never stale on rules.
+func (b *Backend) rulesChanged() (what, why string, changed bool) {
+	b.mu.Lock()
+	launched, hooked := b.launchRulesEnv, b.launchHooked
+	b.mu.Unlock()
+	if !hooked {
+		return "", "", false
+	}
+	cur, ok := b.currentRulesEnv()
+	if !ok || cur == launched {
+		return "", "", false
+	}
+	return "pretool rule set", "the agent's pretool_rules were edited", true
 }
 
 // busyReason says what is using the app-server owned by b, or "" when it is

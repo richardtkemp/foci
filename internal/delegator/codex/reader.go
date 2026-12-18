@@ -394,6 +394,8 @@ func (b *Backend) handleNotification(line []byte, method string) {
 			b.logInfof("model rerouted to %s", p.ToModel)
 		case "account/rateLimits/updated":
 			b.onRateLimitsUpdated(params)
+		case "hook/completed":
+			b.onHookCompleted(params)
 		case "thread/name/updated":
 			var p threadNameUpdatedParams
 			if err := json.Unmarshal(params, &p); err != nil {

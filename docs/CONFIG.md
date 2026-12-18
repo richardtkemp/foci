@@ -1907,7 +1907,7 @@ The factory default grants CC agents free read/write access to `/tmp` so they ca
 
 `background_task_max_age` only needs raising if you routinely background jobs (subagents or `run_in_background` Bash) that run longer than 2 hours; the default is well beyond any typical run.
 
-`[cc_backend]` also takes `[[cc_backend.pretool_rules]]` and `[[cc_backend.stop_rules]]` (below): rules for every `claude-code` agent, merged by name with each agent's own.
+`[cc_backend]` also takes `[[cc_backend.pretool_rules]]` and `[[cc_backend.stop_rules]]` (below): rules for every `claude-code` agent, merged by name with each agent's own. The pretool rules also apply to every `codex` agent, through codex's PreToolUse hook (#3491): there only rules for `Bash` (keyed on `command`), `apply_patch` (its `command` is the patch text) and any-tool rules can deny a call; foci logs at each codex app-server launch which rules can and cannot apply.
 
 #### PreToolUse rules — `[[cc_backend.pretool_rules]]`
 

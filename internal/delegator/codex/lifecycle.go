@@ -62,7 +62,7 @@ func (b *Backend) Start(ctx context.Context, opts delegator.StartOptions) error 
 	// upgraded can be broken (#3233): restart an idle one first, so this
 	// Start launches the new binary instead of attaching to the old one.
 	if o := pooledOwner(opts.AgentID); o != nil {
-		o.recycleIfStaleLocked()
+		o.recycleIfStaleLocked(true)
 	}
 	sharedPool.Lock()
 	owner := sharedPool.servers[opts.AgentID]
@@ -183,10 +183,19 @@ func (b *Backend) launchAppServer(ctx context.Context, opts delegator.StartOptio
 	}
 
 	args := b.appServerArgs(compactPrompt)
-	// The session-env hook must be configured at spawn: hook config and its
+	// The PreToolUse hook must be configured at spawn: hook config and its
 	// trust state are session flags on this argv, and there is no way to add
-	// either to a running app-server. See hooks.go.
-	args = append(args, b.prepareHookArgs(ctx)...)
+	// either to a running app-server. Its rules ride on the process env. See
+	// hooks.go.
+	rules, rulesValue := b.launchPreTool()
+	hookArgs := b.prepareHookArgs(ctx, rules)
+	args = append(args, hookArgs...)
+	b.mu.Lock()
+	b.launchRulesEnv = rulesValue
+	// No hook, no enforcement, and a restart would not change that: the
+	// staleness check ignores rule edits then (rulesChanged).
+	b.launchHooked = hookArgs != nil
+	b.mu.Unlock()
 
 	cmdCtx, cancel := context.WithCancel(context.Background())
 	// Operator: the codex agent backend.
@@ -195,6 +204,9 @@ func (b *Backend) launchAppServer(ctx context.Context, opts delegator.StartOptio
 
 	// Build env
 	cmd.Env = b.buildEnv()
+	if rulesValue != "" {
+		cmd.Env = append(cmd.Env, rulesEnv+"="+rulesValue)
+	}
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {

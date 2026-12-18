@@ -22,6 +22,7 @@ import (
 	"foci/internal/delegator"
 	"foci/internal/delegator/autoapprove"
 	"foci/internal/delegator/keyedmutex"
+	"foci/internal/delegator/pretool"
 	"foci/internal/log"
 	"foci/internal/modelcaps"
 	"foci/internal/ratelimit"
@@ -95,6 +96,10 @@ type Backend struct {
 	// reopens the gate onRateLimited closed when an update shows the limit
 	// cleared (#3239, ratelimits.go limitCleared).
 	onRateLimitReleased func()
+
+	// preToolRules is the gateway's HostHooks.PreToolRules: the agent's live
+	// pretool rule set, read at each app-server launch (#3491).
+	preToolRules func() []pretool.Rule
 
 	// JSON-RPC request/response correlation
 	rpcMu      sync.Mutex
@@ -232,7 +237,13 @@ type Backend struct {
 	// between obtaining this connection and returning (guarded by
 	// sharedPool). recycleWaitLogged keeps the "waiting for idle" line to one
 	// per process (guarded by mu).
-	binStamp          binaryStamp
+	binStamp binaryStamp
+	// launchRulesEnv is the encoded pretool rule set (rulesEnv) this
+	// app-server was launched with, "" for none (guarded by mu). A different
+	// current value makes the idle owner stale, like a changed binary (#3491).
+	// launchHooked: the hook (which enforces them) was installed.
+	launchRulesEnv    string
+	launchHooked      bool
 	retired           atomic.Bool
 	recycleMu         sync.Mutex
 	starting          int
@@ -530,10 +541,12 @@ func (b *Backend) StatusDetail() string {
 // SetHostHooks implements delegator.HostHooksAcceptor. codex honours
 // OnRateLimitNotice (usage warnings, at UsageWarningLevels) and
 // EngageRateLimit (pause background work at a reached limit) with
-// ReleaseRateLimit (resume when the limit clears), all in ratelimits.go; it
-// has no re-login, pretool or stop hooks.
+// ReleaseRateLimit (resume when the limit clears), all in ratelimits.go, and
+// PreToolRules, enforced through the PreToolUse hook (hooks.go, #3491). It has
+// no re-login or stop hooks.
 func (b *Backend) SetHostHooks(h delegator.HostHooks) {
 	b.mu.Lock()
+	b.preToolRules = h.PreToolRules
 	b.onRateLimitNotice = h.OnRateLimitNotice
 	b.onRateLimited = h.EngageRateLimit
 	b.onRateLimitReleased = h.ReleaseRateLimit

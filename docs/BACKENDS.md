@@ -75,7 +75,7 @@ All of this works unchanged when you delegate to CC (other delegated backends: s
 - **Memory formation** — injected into the live CC session as a prompt (not branched).
 - **Memory consolidation / nudge extraction / foci_summary** — batch runs via `DelegatedManager.RunBatch`: an ordinary stream-json turn on an ephemeral child session (caller's system prompt, model default `sonnet`, no permission prompts), closed as soon as the turn ends. Recorded in api.db and traced like any turn, labelled with `purpose` (#1962). On opencode and codex a batch run uses the agent's own model and can still raise a permission prompt ([P5](#3-permissions-and-safety)).
 - **Auto-approval** — foci-level `[permissions]` rules are checked before any CC permission request reaches the user. Plus a static `--allowedTools` list at CC launch (merged from `[cc_backend] default_allowed_tools` and per-agent `backend_config.allowed_tools`) for rules CC can evaluate without a round-trip. foci appends its own always-on rules to that list: `Bash(foci config set|unset|add:*)`, for the bare name and the CLI beside foci-gw (`ccAllowedTools`, #3232). Those writes are gated by the user's in-chat approval, and a permission rule is checked before CC's auto-mode classifier, which could otherwise refuse them unseen.
-- **PreToolUse deny rules** (`claude-code` only): configurable rules, plus preinstalled ones for `AskUserQuestion`, `CronCreate`, `ScheduleWakeup`, kill-by-command-line Bash calls and grep/rg options placed after `--`, refuse named tool calls before they run and tell the agent why. See CONFIG.md → `[[cc_backend.pretool_rules]]`.
+- **PreToolUse deny rules** (`claude-code` and `codex`): configurable rules, plus preinstalled ones for `AskUserQuestion`, `CronCreate`, `ScheduleWakeup`, kill-by-command-line Bash calls and grep/rg options placed after `--`, refuse named tool calls before they run and tell the agent why. See CONFIG.md → `[[cc_backend.pretool_rules]]`. codex gets the same rule set through its PreToolUse hook (note 19); only rules for `Bash` (keyed on `command`), `apply_patch` and any-tool rules can deny a codex call.
 - **Stop rules** (`claude-code` only, global `[cc_backend]` and per agent, merged by name; none preinstalled): block the end of a turn whose final reply announces work ("starting X now") when the turn launched no background job, telling the agent to start it or say it is deferred. At most one block per turn. See CONFIG.md → `[[cc_backend.stop_rules]]`.
 - **First-run onboarding** — the new-agent setup prompt is delivered on both backends. It is stored in `FirstRunMessage` and consumed exactly-once via `consumeFirstRunMessage`, which both transports call (the delegated path prepends it in `ComposePrompt`). Earlier it was consumed only on the API path, so claude-code agents silently lost it (#853). See WIRING.md → first-run onboarding delivery.
 
@@ -178,7 +178,7 @@ Every delegated backend declares every capability in its `delegator.Spec` (`inte
 | `read_only_batch` | runs a batch session with BatchAccessReadOnly: no file writes and no mutating commands (spawn explore mode) | ✓ | ✓ | ✓ |
 | `host_hooks` | takes the gateway's HostHooks: auth-failure and rate-limit reports, pretool and stop rules (HostHooksAcceptor) | ✓ | ✓ | ✓ |
 | `unstarted_readiness_probe` | CheckReady works on a constructed but unstarted backend (the startup probe) | ✓ | ✓ | ✗ |
-| `pretool_rules` | enforces PreToolUse deny rules (pretool_rules) | ✓ | ✗ | ✗ |
+| `pretool_rules` | enforces PreToolUse deny rules (pretool_rules) | ✓ | ✓ | ✗ |
 | `stop_rules` | enforces Stop-hook rules (stop_rules) | ✓ | ✗ | ✗ |
 | `relogin` | reports auth failures that foci's Claude Code re-login driver can fix (/login) | ✓ | ✗ | ✗ |
 | `command_approval_allowlist` | auto-approves prompts matching foci's [permissions] allowlist (StartOptions.AutoApproveRules) | ✓ | ✓ | ✓ |
@@ -223,7 +223,7 @@ Why not:
 - `scoped_cleanup`: claude-code: fork and cleanup are local transcript file operations, no server needed.
 - `isolated_batch`: codex: its sandbox confines writes, never reads: a session can read the whole disk; opencode: one opencode server per agent runs in the agent workspace: a session cannot be confined to another directory.
 - `unstarted_readiness_probe`: opencode: CheckReady needs the server that only Start creates.
-- `pretool_rules`: codex: no PreToolUse rule engine is wired to the codex hook; opencode: opencode has no PreToolUse hook.
+- `pretool_rules`: opencode: opencode has no PreToolUse hook.
 - `stop_rules`: codex: no Stop hook; opencode: opencode has no Stop hook.
 - `relogin`: codex: the re-login driver logs Claude Code in; opencode: the re-login driver logs Claude Code in.
 - `plan_mode`: codex: no /plan delivery.
@@ -398,7 +398,7 @@ Generated from each backend's `Spec.ConfigKeys` / `Spec.StartFields` (`internal/
 | `sandbox` | ✗ | ✓ | ✗ |
 | `model` (gateway) | ✓ | ✓ | ✓ |
 | `allowed_tools` | ✓ | ✗ | ✗ |
-| `pretool_rules` (gateway) | ✓ | ✗ | ✗ |
+| `pretool_rules` (gateway) | ✓ | ✓ | ✗ |
 | `stop_rules` (gateway) | ✓ | ✗ | ✗ |
 | `binary` | ✓ | ✓ | ✓ |
 | `idle_timeout` (gateway) | ✓ | ✓ | ✓ |
@@ -548,9 +548,19 @@ Notes:
     stale buttons stay live.
 18. codex shows the command text, or the list of changed files for a file change
     (`cx/permissions.go:onFileChangeApproval`, `lookupItemDetail`). No diff.
-19. `pretool_rules` / `stop_rules`: codex already installs a `PreToolUse` hook (`cx/hooks.go`, `cmd/foci-codex-hook`), currently
-    only to rewrite Bash commands for per-thread env. That is the natural carrier for pretool
-    rules; codex's Stop-hook support was not checked.
+19. `pretool_rules` / `stop_rules`: codex enforces the agent's pretool rules (the same resolved set as
+    Claude Code: defaults, `[cc_backend]`, per-agent) through its `PreToolUse` hook (`cx/hooks.go`,
+    `cmd/foci-codex-hook`, #3491), which also rewrites Bash commands for per-thread env. The rules
+    ride on the app-server env (`FOCI_CODEX_PRETOOL_RULES`), fixed at launch; a rule edit restarts the
+    idle app-server at the agent's next session start (`cx/recycle.go`). A deny reaches the model as
+    "Command blocked by PreToolUse hook: <reason>. Command: <command>". Live facts (codex-cli 0.169.0):
+    the hook sends `Bash` (exec_command) and `apply_patch` with only `tool_input.command`, so rules for
+    Claude-Code-only tools (`AskUserQuestion`, `Edit`, ...) or CC-only input fields
+    (`run_in_background`) cannot apply; foci logs which rules can and cannot at each launch
+    (`ruleScope`). Unhooked: text sent by `write_stdin` into a running interactive shell, and the
+    code-mode `exec` cell itself (which reaches the system only through hooked nested tools). The hook
+    fails open on a non-zero exit (other than 2), a timeout or malformed JSON; foci logs a WARN from
+    codex's `hook/completed` then. codex's Stop-hook support was not checked.
 20. `questions` on ccstream works, but the default pretool rule `ask_user_question` denies CC's AskUserQuestion and
     redirects the model to `foci_ask`, so this path is a fallback.
 21. `cx/reader.go:handleServerRequest` handles three approval methods; any other server request
@@ -689,7 +699,7 @@ Each line is `ID: ccstream | opencode | codex`. A ✗ names the grep run in that
 - P7: `cc/callbacks.go:RegisterPromptCancelListener` + `dg/outstanding.go` | `oc/opencode.go:RegisterPromptCancelListener`, `oc/permissions.go:onPermissionReplied` | ✗ `cx/callbacks.go` TODO
 - P8: `cc/callbacks.go:SetOnPromptsCleared` | `oc/opencode.go:SetOnPromptsCleared` | `cx/permissions.go:respondApproval`, `cx/handlers.go:onServerRequestResolved`
 - P9: `cc/permissions.go:formatEditDiff`, `planAttachmentPath` | ✗ `oc/permissions.go:surfacePermission` sends title only (grep `diff`) | `cx/permissions.go:lookupItemDetail`
-- `pretool_rules`: `dg/pretool`, `cc/hooks.go:buildHookSettingsJSON`, `cc/callbacks.go:SetHostHooks` (`PreToolRules`) | ✗ grep `pretool\.` | ✗ same
+- `pretool_rules`: `dg/pretool`, `cc/hooks.go:buildHookSettingsJSON`, `cc/callbacks.go:SetHostHooks` (`PreToolRules`) | ✗ grep `pretool\.` | `cx/hooks.go:launchPreTool`, `hookMatcher`, `cmd/foci-codex-hook`
 - `stop_rules`: `dg/stoprule`, `cc/callbacks.go:SetHostHooks` (`StopRules`), `cc/hooks.go:logStopVerdict` | ✗ grep `stoprule\.` | ✗ same
 
 **Questions, plan, elicitation**

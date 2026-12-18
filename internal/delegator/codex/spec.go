@@ -89,7 +89,7 @@ var spec = delegator.Spec{
 
 		delegator.CapHostHooks:                delegator.Yes(),
 		delegator.CapUnstartedReadinessProbe:  delegator.Yes(),
-		delegator.CapPreToolRules:             delegator.No("no PreToolUse rule engine is wired to the codex hook"),
+		delegator.CapPreToolRules:             delegator.Yes(),
 		delegator.CapStopRules:                delegator.No("no Stop hook"),
 		delegator.CapRelogin:                  delegator.No("the re-login driver logs Claude Code in"),
 		delegator.CapCommandApprovalAllowlist: delegator.Yes(),

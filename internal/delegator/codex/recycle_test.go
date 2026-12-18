@@ -101,7 +101,7 @@ func (u *upgradableCodex) awaitStartupRequests(t *testing.T, b *Backend) {
 func recycleNow(b *Backend) bool {
 	unlock := acquireLocks.Lock(b.agentID)
 	defer unlock()
-	return b.recycleIfStaleLocked()
+	return b.recycleIfStaleLocked(true)
 }
 
 func poolOwner(agent string) *Backend {

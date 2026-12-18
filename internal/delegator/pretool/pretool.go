@@ -377,3 +377,36 @@ func Decode(s string) ([]Rule, error) {
 	}
 	return rules, nil
 }
+
+// MaxEnvBytes bounds one encoded rules variable on a backend process's
+// environment. Linux caps a single environment string at 128 KiB
+// (MAX_ARG_STRLEN); past it execve fails with E2BIG and the process would not
+// start.
+const MaxEnvBytes = 120 * 1024
+
+// Fit keeps rules, in order, while the base64(JSON array) encoding stays
+// within max bytes, and skips (drops) any rule that would push it over. A
+// smaller later rule can still fit after a large one is skipped, so as many
+// rules as possible survive (#2416). Sizes are computed incrementally from each
+// rule's own JSON; the caller re-encodes the kept set for the real value.
+// Generic so stop rules (internal/delegator/stoprule) share it.
+func Fit[T any](rules []T, max int, name func(T) string) (kept []T, dropped []string, err error) {
+	jsonLen := 2 // "[]"
+	for _, r := range rules {
+		body, merr := json.Marshal(r)
+		if merr != nil {
+			return nil, nil, merr
+		}
+		add := len(body)
+		if len(kept) > 0 {
+			add++ // comma
+		}
+		if (jsonLen+add)*4/3+2 > max {
+			dropped = append(dropped, name(r))
+			continue
+		}
+		jsonLen += add
+		kept = append(kept, r)
+	}
+	return kept, dropped, nil
+}

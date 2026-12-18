@@ -6,17 +6,30 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	"foci/internal/delegator/hookbin"
+	"foci/internal/delegator/pretool"
 	"foci/internal/delegator/sessionenv"
 	"foci/internal/procx"
 )
 
 // ---------------------------------------------------------------------------
-// Codex PreToolUse hook — per-thread exec-bridge env routing
+// Codex PreToolUse hook — pretool rules and per-thread exec-bridge env routing
+//
+// PRETOOL RULES (#3491). The agent's pretool rule set (the same one its Claude
+// Code sessions get: defaults, [cc_backend], per-agent backend_config) rides
+// on the app-server's environment in rulesEnv, which codex passes to the hook.
+// The hook denies a matching call with the rule's reason; codex returns it to
+// the model as the tool's error. The matcher widens from Bash to every ruled
+// tool (hookMatcher). ruleScope says which rules can apply on codex at all.
+// Gaps (live, 0.169.0): write_stdin into a running interactive shell is
+// never hooked, so a command typed there is unchecked; the code-mode exec
+// cell is unhooked (it can reach the system only through hooked nested tools).
 //
 // An app-server process has ONE environment. Where foci runs one app-server
 // per session that environment is right by construction; where it shares one
@@ -58,10 +71,87 @@ const hookCommandName = "foci-codex-hook"
 // constant in both places so a rename surfaces as a build failure.
 const envDirFlag = "--env-dir"
 
-// bashToolMatcher scopes the hook to codex's Bash tool. Codex matches it as a
-// regex against the tool name, so it is anchored: no other tool call should
-// pay for a hook process, and no other tool's input should be rewritten.
-const bashToolMatcher = "^Bash$"
+// bashTool is the name codex's hook gives its shell tool (exec_command and
+// the classic shell tool alike). The env rewrite needs every Bash call, so the
+// matcher always includes it.
+const bashTool = "Bash"
+
+// rulesEnv names the app-server environment variable carrying the encoded
+// pretool rules. Must match cmd/foci-codex-hook/main.go rulesEnv.
+const rulesEnv = "FOCI_CODEX_PRETOOL_RULES"
+
+// hookMatcher is the PreToolUse matcher: Bash plus every tool a pretool rule
+// names, or every tool when a rule matches any tool. Codex compiles the
+// matcher as a regex against the tool name, so the list is anchored: a tool
+// no rule names should not pay for a hook process. pretool.ValidateLayer holds
+// rule tool names to [A-Za-z0-9_], so the names need no escaping.
+func hookMatcher(rules []pretool.Rule) string {
+	if pretool.HasAnyTool(rules) {
+		return ".*"
+	}
+	names := []string{bashTool}
+	for _, t := range pretool.ToolNames(rules) {
+		if t != bashTool {
+			names = append(names, t)
+		}
+	}
+	return "^(?:" + strings.Join(names, "|") + ")$"
+}
+
+// codexHookFields lists, for each tool codex's PreToolUse hook is known to
+// send, the tool_input fields it carries (seen live, codex-cli 0.169.0,
+// #3491). Bash covers exec_command; apply_patch carries the patch text in
+// command. Calls the hook never sees, whatever the rules say: the code-mode
+// exec cell itself, write_stdin (text typed into a running interactive
+// shell), wait and request_user_input.
+var codexHookFields = map[string][]string{
+	bashTool:      {"command"},
+	"apply_patch": {"command"},
+}
+
+// ruleScope sorts rules into those that can deny a codex call and those that
+// cannot, with the reason, so foci can say which Claude Code rules do not
+// carry over (#3491, requirement 4). A rule that cannot apply stays on the
+// wire: it is inert (no codex call matches it), and a tool name this table
+// does not know (an MCP tool, say) may still be one codex sends.
+func ruleScope(rules []pretool.Rule) (applies, cannot []string) {
+	for _, r := range rules {
+		if r.Tool == pretool.AnyTool {
+			applies = append(applies, r.Name)
+			continue
+		}
+		fields, known := codexHookFields[r.Tool]
+		if !known {
+			cannot = append(cannot, fmt.Sprintf("%s (tool %s: codex's hook has not been seen to send it)", r.Name, r.Tool))
+			continue
+		}
+		var missing []string
+		for f := range r.Input {
+			if !slices.Contains(fields, f) {
+				missing = append(missing, f)
+			}
+		}
+		if len(missing) > 0 {
+			sort.Strings(missing)
+			cannot = append(cannot, fmt.Sprintf("%s (input %s: codex's %s call has only %s)",
+				r.Name, strings.Join(missing, ", "), r.Tool, strings.Join(fields, ", ")))
+			continue
+		}
+		applies = append(applies, r.Name)
+	}
+	return applies, cannot
+}
+
+// rulesEnvValue encodes rules for rulesEnv, dropping any that would push the
+// value past pretool.MaxEnvBytes. "" for no rules.
+func rulesEnvValue(rules []pretool.Rule) (value string, kept []pretool.Rule, dropped []string, err error) {
+	kept, dropped, err = pretool.Fit(rules, pretool.MaxEnvBytes, func(r pretool.Rule) string { return r.Name })
+	if err != nil || len(kept) == 0 {
+		return "", kept, dropped, err
+	}
+	value, err = pretool.Encode(kept)
+	return value, kept, dropped, err
+}
 
 // hookTimeoutSeconds bounds one hook invocation. The helper does a JSON decode
 // and one small file read — milliseconds — but it sits in front of every bash
@@ -84,16 +174,16 @@ var (
 	hookTrustMemo = map[string]hookTrust{}
 )
 
-// hookConfigArgs renders the `-c` flags that install the PreToolUse hook.
-// Returns nil when the helper binary can't be found, in which case the caller
-// launches without the hook — exactly today's behaviour.
-func hookConfigArgs(hookCmd string) []string {
+// hookConfigArgs renders the `-c` flags that install the PreToolUse hook with
+// the given matcher (hookMatcher). Returns nil when the helper binary can't be
+// found, in which case the caller launches without the hook.
+func hookConfigArgs(hookCmd, matcher string) []string {
 	if hookCmd == "" {
 		return nil
 	}
 	value := fmt.Sprintf(
 		"hooks.PreToolUse=[{matcher=%s,hooks=[{type=\"command\",command=%s,timeout=%d}]}]",
-		tomlBasicString(bashToolMatcher), tomlBasicString(hookCmd), hookTimeoutSeconds)
+		tomlBasicString(matcher), tomlBasicString(hookCmd), hookTimeoutSeconds)
 	return []string{"-c", value}
 }
 
@@ -115,28 +205,68 @@ func buildHookCommand(hookPath, envDir string) string {
 	return sessionenv.ShellQuote(hookPath) + " " + envDirFlag + " " + sessionenv.ShellQuote(envDir)
 }
 
-// prepareHookArgs returns the full set of `-c` flags installing the session-env
-// hook in a trusted state, or nil to launch without it. Every failure is a
-// logged warning rather than an error: a codex session without the hook is the
-// pre-existing behaviour (correct for the process's own session, misrouted for
-// the rest), and that is strictly better than refusing to start.
-func (b *Backend) prepareHookArgs(ctx context.Context) []string {
+// prepareHookArgs returns the full set of `-c` flags installing the hook in a
+// trusted state, matching Bash plus every tool a rule names, or nil to launch
+// without it. Every failure is a logged warning rather than an error: a codex
+// session without the hook is the pre-existing behaviour (correct for the
+// process's own session, misrouted for the rest, no pretool rules), and that
+// is strictly better than refusing to start.
+func (b *Backend) prepareHookArgs(ctx context.Context, rules []pretool.Rule) []string {
+	unenforced := ""
+	if len(rules) > 0 {
+		unenforced = fmt.Sprintf("; the %d pretool rule(s) are NOT enforced", len(rules))
+	}
 	hookPath, err := hookbin.Resolve(hookCommandName)
 	if err != nil {
-		b.lg.Warnf("session-env hook skipped: %v (bash tool calls will use the app-server's own bridge env)", err)
+		b.lg.Warnf("codex PreToolUse hook skipped: %v (bash tool calls will use the app-server's own bridge env%s)", err, unenforced)
 		return nil
 	}
-	cfg := hookConfigArgs(buildHookCommand(hookPath, sessionenv.Dir()))
+	cfg := hookConfigArgs(buildHookCommand(hookPath, sessionenv.Dir()), hookMatcher(rules))
 	if cfg == nil {
 		return nil
 	}
 	trust, err := b.resolveHookTrust(ctx, cfg)
 	if err != nil {
-		b.lg.Warnf("session-env hook skipped: trust probe failed: %v", err)
+		b.lg.Warnf("codex PreToolUse hook skipped: trust probe failed: %v%s", err, unenforced)
 		return nil
 	}
-	b.lg.Infof("session-env hook installed (key=%s)", trust.Key)
+	b.lg.Infof("codex PreToolUse hook installed (key=%s, matcher=%s)", trust.Key, hookMatcher(rules))
 	return append(cfg, hookTrustArgs(trust)...)
+}
+
+// launchPreTool resolves the agent's pretool rules for an app-server launch:
+// the rules, the encoded value for rulesEnv ("" for none), and a log of which
+// rules can deny a codex call and which cannot. Rules are agent-level and the
+// app-server is shared by the agent's sessions, so they are read once per
+// launch; a later edit restarts the idle app-server (rulesChanged, recycle.go).
+func (b *Backend) launchPreTool() ([]pretool.Rule, string) {
+	if b.preToolRules == nil {
+		return nil, ""
+	}
+	value, kept, dropped, err := rulesEnvValue(b.preToolRules())
+	if err != nil {
+		b.lg.Errorf("pretool rules not installed: %v", err)
+		return nil, ""
+	}
+	if len(dropped) > 0 {
+		b.lg.Errorf("pretool rules over the %d byte environment limit were dropped: %s", pretool.MaxEnvBytes, strings.Join(dropped, ", "))
+	}
+	applies, cannot := ruleScope(kept)
+	b.lg.Infof("pretool rules on codex: %d apply [%s]", len(applies), strings.Join(applies, ", "))
+	if len(cannot) > 0 {
+		b.lg.Infof("pretool rules that cannot deny a codex call: %s", strings.Join(cannot, "; "))
+	}
+	return kept, value
+}
+
+// currentRulesEnv is the rulesEnv value the agent's rules encode to now, for
+// the staleness check. ok=false when it cannot be computed.
+func (b *Backend) currentRulesEnv() (string, bool) {
+	if b.preToolRules == nil {
+		return "", true
+	}
+	value, _, _, err := rulesEnvValue(b.preToolRules())
+	return value, err == nil
 }
 
 // resolveHookTrust returns the key and hash codex assigns to our hook entry,
@@ -312,5 +442,43 @@ func (b *Backend) unbindThreadEnv(threadID string) {
 	}
 	if err := sessionenv.Remove(threadID); err != nil {
 		b.lg.Debugf("session-env: %v", err)
+	}
+}
+
+// hookCompletedParams is the part of codex's hook/completed notification foci
+// reads (shape seen live, codex-cli 0.169.0, #3491).
+type hookCompletedParams struct {
+	ThreadID string `json:"threadId"`
+	Run      struct {
+		EventName string `json:"eventName"`
+		Status    string `json:"status"`
+		Entries   []struct {
+			Kind string `json:"kind"`
+			Text string `json:"text"`
+		} `json:"entries"`
+	} `json:"run"`
+}
+
+// onHookCompleted logs what foci's PreToolUse hook did to a call, where the
+// hook's own stdout cannot reach foci (codex keeps it). "blocked" is a pretool
+// rule's deny: its feedback entry is the reason the model was given. "failed"
+// means codex ran the call anyway: it fails open on a hook that exits
+// non-zero, times out or prints malformed JSON (verified live, 0.169.0), so a
+// rule may have gone unenforced. "completed" is the ordinary case.
+func (b *Backend) onHookCompleted(params json.RawMessage) {
+	var p hookCompletedParams
+	if err := json.Unmarshal(params, &p); err != nil || p.Run.EventName != "preToolUse" {
+		return
+	}
+	texts := make([]string, 0, len(p.Run.Entries))
+	for _, e := range p.Run.Entries {
+		texts = append(texts, e.Text)
+	}
+	detail := strings.Join(texts, "; ")
+	switch p.Run.Status {
+	case "blocked":
+		b.logInfof("pretool rule denied a tool call on thread %s: %s", p.ThreadID, detail)
+	case "failed":
+		b.logWarnf("PreToolUse hook failed on thread %s, so codex ran the call unchecked: %s", p.ThreadID, detail)
 	}
 }

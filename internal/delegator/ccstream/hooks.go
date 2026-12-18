@@ -89,10 +89,9 @@ const rulesEnv = "FOCI_CC_PRETOOL_RULES"
 // stopRulesEnv must match cmd/foci-cc-hook/main.go stopRulesEnv.
 const stopRulesEnv = "FOCI_CC_STOP_RULES"
 
-// maxRulesEnvBytes bounds one rules variable. Linux caps a single environment
-// string at 128 KiB (MAX_ARG_STRLEN); past it execve fails with E2BIG and the
-// CC process would not start, so an oversize rule set is truncated to fit.
-const maxRulesEnvBytes = 120 * 1024
+// maxRulesEnvBytes bounds one rules variable (see pretool.MaxEnvBytes): past
+// it the CC process would not start, so an oversize rule set is truncated to fit.
+const maxRulesEnvBytes = pretool.MaxEnvBytes
 
 // hookTimeoutSeconds is the CC hook-script timeout foci configures. 10
 // seconds is comfortable for the helper binary's ~10ms startup cost while
@@ -237,32 +236,6 @@ type rulesEnvResult struct {
 	droppedStop []string
 }
 
-// fitRules keeps rules, in order, while the base64(JSON array) encoding stays
-// within max bytes, and skips (drops) any rule that would push it over. A
-// smaller later rule can still fit after a large one is skipped, so as many
-// rules as possible survive (#2416). Sizes are computed incrementally from each
-// rule's own JSON; the caller re-encodes the kept set for the real value.
-func fitRules[T any](rules []T, max int, name func(T) string) (kept []T, dropped []string, err error) {
-	jsonLen := 2 // "[]"
-	for _, r := range rules {
-		body, merr := json.Marshal(r)
-		if merr != nil {
-			return nil, nil, merr
-		}
-		add := len(body)
-		if len(kept) > 0 {
-			add++ // comma
-		}
-		if (jsonLen+add)*4/3+2 > max {
-			dropped = append(dropped, name(r))
-			continue
-		}
-		jsonLen += add
-		kept = append(kept, r)
-	}
-	return kept, dropped, nil
-}
-
 // hookRulesEnv encodes the pretool and stop rules into the environment
 // variables foci-cc-hook reads. They go on the CC process env, not the hook
 // command line, so CC's transcript logging of the command stays small and the
@@ -273,10 +246,10 @@ func fitRules[T any](rules []T, max int, name func(T) string) (kept []T, dropped
 func hookRulesEnv(rules []pretool.Rule, stopRules []stoprule.Rule) (rulesEnvResult, error) {
 	res := rulesEnvResult{env: map[string]string{}}
 	var err error
-	if res.rules, res.droppedPre, err = fitRules(rules, maxRulesEnvBytes, func(r pretool.Rule) string { return r.Name }); err != nil {
+	if res.rules, res.droppedPre, err = pretool.Fit(rules, maxRulesEnvBytes, func(r pretool.Rule) string { return r.Name }); err != nil {
 		return res, fmt.Errorf("encode pretool rules: %w", err)
 	}
-	if res.stopRules, res.droppedStop, err = fitRules(stopRules, maxRulesEnvBytes, func(r stoprule.Rule) string { return r.Name }); err != nil {
+	if res.stopRules, res.droppedStop, err = pretool.Fit(stopRules, maxRulesEnvBytes, func(r stoprule.Rule) string { return r.Name }); err != nil {
 		return res, fmt.Errorf("encode stop rules: %w", err)
 	}
 	if len(res.rules) > 0 {
@@ -294,7 +267,7 @@ func hookRulesEnv(rules []pretool.Rule, stopRules []stoprule.Rule) (rulesEnvResu
 		res.env[stopRulesEnv] = enc
 	}
 	for k, v := range res.env {
-		if len(v) > maxRulesEnvBytes { // fitRules' estimate is exact-or-high; this is the backstop
+		if len(v) > maxRulesEnvBytes { // Fit's estimate is exact-or-high; this is the backstop
 			return res, fmt.Errorf("%s is %d bytes after truncation, over the %d byte environment limit", k, len(v), maxRulesEnvBytes)
 		}
 	}
