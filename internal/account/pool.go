@@ -34,6 +34,9 @@ type BindingStore interface {
 // own session, so a fork made before its root was reset stays on the
 // account its files are in when the reset root moves to a new pick.
 //
+// A session a caller named an account for (Pin, #3492, pin.go) is bound to
+// that account instead of the pick, again after a reset.
+//
 // A session stored before accounts existed has no record; the gateway records
 // the pool's first account on those at startup (session.SessionIndex
 // BackfillSessionMetadata), so only a new session takes the pick.
@@ -129,10 +132,20 @@ func (p *Pool) Resolve(sessionKey string) (*Account, error) {
 	if a = p.byKey(stored); a != nil {
 		return p.bind(sessionKey, a, false), nil
 	}
-	// A new session, a child included: a fork was bound by Inherit before it
-	// ran. Asked outside every lock: an account's hold state can call its
-	// subscribers, which ask this pool about their sessions.
-	a = p.bind(sessionKey, p.pick(time.Now()), true)
+	// A session pinned to an account (Pin, #3492: a reset cleared its
+	// stored binding) goes back to that account, never to the pick.
+	pin, err := p.pinned(sessionKey)
+	if err != nil {
+		return nil, err
+	}
+	if pin == nil {
+		// A new session, a child included: a fork was bound by Inherit
+		// before it ran. Asked outside every lock: an account's hold state
+		// can call its subscribers, which ask this pool about their
+		// sessions.
+		pin = p.pick(time.Now())
+	}
+	a = p.bind(sessionKey, pin, true)
 	if stored != "" && a.Key() != stored {
 		poolLog.Infof("session %s was on account %s, which the agent no longer has: it is now on %s", sessionKey, stored, a.Key())
 		if p.OnLeft != nil {

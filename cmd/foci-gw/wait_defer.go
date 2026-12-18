@@ -707,6 +707,7 @@ func (s *deferSweeper) deliverBranch(inst *agentInstance, r defersend.Record) er
 	deps.ctx = withDeferDelivery(deps.ctx, s.trackDelivery(r))
 	_, err := runBranchTurn(deps, inst, r.SessionKey, parentIsDefault, route.Receipt{SessionKey: r.SessionKey}, branchTurnOptions{
 		Text: r.Text, Model: r.Model, NoCompact: r.NoCompact, NoResetHook: r.NoResetHook, Persistent: r.Persistent, Silent: r.Silent,
+		Account: r.Account,
 	}, false, false)
 	return err
 }

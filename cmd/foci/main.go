@@ -858,6 +858,11 @@ func logStderr(format string, a ...any) {
 }
 
 func printResponse(resp *http.Response) error {
+	// A session on an account that cannot run it now (#3492): said on
+	// stderr, so stdout stays the data channel.
+	if notice := resp.Header.Get("X-Foci-Account-Notice"); notice != "" {
+		logStderr("account: %s", notice)
+	}
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return fmt.Errorf("read response: %w", err)

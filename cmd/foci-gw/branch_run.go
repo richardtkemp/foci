@@ -26,6 +26,9 @@ type branchTurnOptions struct {
 	NoResetHook bool
 	Persistent  bool
 	Silent      bool
+	// Account names the account the branch session must run on (#3492,
+	// http_account.go); "" = the branch takes its usual account.
+	Account string
 }
 
 // branchTurnResult reports where the branch turn ran and, for sync runs, the
@@ -41,6 +44,9 @@ type branchTurnResult struct {
 	Receipt route.Receipt
 	// Resp is the turn's final text, set for sync runs only.
 	Resp string
+	// AccountNotice says why the named account (branchTurnOptions.Account)
+	// cannot run the branch now and that it waits there; "" when it can.
+	AccountNotice string
 }
 
 var (
@@ -206,6 +212,15 @@ func runBranchTurn(d httpHandlerDeps, inst *agentInstance, parentKey string, par
 	if backendCannotBranch(inst) && !parentIsDefault {
 		return branchTurnResult{}, refuseBranchOnNamedParent(inst, parentKey, false)
 	}
+	// A named account (#3492) is checked before the branch is made: a fork
+	// copies the parent's conversation, so it can run only on the parent's
+	// account, and a refused branch must leave no session behind.
+	if o.Account != "" {
+		if err := inst.ag.CheckBranchAccount(parentKey, o.Account); err != nil {
+			branchLog.Warnf("refused branch of %s on account %q: agent=%s: %v", parentKey, o.Account, inst.id, err)
+			return branchTurnResult{}, fmt.Errorf("%w: %w", errBranchAccount, err)
+		}
+	}
 	bs, err := createBranchSession(d, inst, parentKey, o.NoResetHook, o.Persistent)
 	if err != nil {
 		return branchTurnResult{}, err
@@ -244,6 +259,15 @@ func runBranchTurn(d httpHandlerDeps, inst *agentInstance, parentKey string, par
 	if o.NoCompact && !bs.fellBack {
 		inst.ag.SetSessionNoCompact(bs.key, true)
 	}
+	var notice string
+	if o.Account != "" {
+		_, n, err := inst.ag.PinAccount(runKey, o.Account)
+		if err != nil {
+			branchLog.Warnf("branch %s: pin to account %q: agent=%s: %v", runKey, o.Account, inst.id, err)
+			return branchTurnResult{}, fmt.Errorf("%w: %w", errBranchAccount, err)
+		}
+		notice = n
+	}
 
 	branchCtx := agent.WithTrigger(d.ctx, "branch")
 	if human {
@@ -253,12 +277,12 @@ func runBranchTurn(d httpHandlerDeps, inst *agentInstance, parentKey string, par
 		if !deliverBufferedQueued(inst, d.connMgr, branchCtx, runKey, o.Text, "branch", o.Silent, route.PolicyFallback) {
 			return branchTurnResult{}, errBranchInboxFull
 		}
-		return branchTurnResult{Receipt: rcpt}, nil
+		return branchTurnResult{Receipt: rcpt, AccountNotice: notice}, nil
 	}
 	resp, err := runAgentQueued(branchCtx, inst.ag, runKey, o.Text)
 	if err != nil {
 		branchLog.Errorf("branch turn error: %v", err)
 		return branchTurnResult{}, err
 	}
-	return branchTurnResult{Receipt: rcpt, Resp: resp}, nil
+	return branchTurnResult{Receipt: rcpt, Resp: resp, AccountNotice: notice}, nil
 }

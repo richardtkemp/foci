@@ -45,6 +45,11 @@ const (
 	// (account.Pool, #3186), on the session's root key: every descendant of
 	// the root is on the same account.
 	MetaKeyAccount = "account"
+	// MetaKeyAccountPin holds the key of the account a caller named for the
+	// session (account.Pool.Pin, #3492): a session with no stored account
+	// (new, or reset) is bound to it instead of the pick. Kept across a
+	// reset (Agent.ClearSessionState).
+	MetaKeyAccountPin = "account_pin"
 	// MetaKeyBackendEphemeral records that no durable backend resume is possible.
 	MetaKeyBackendEphemeral = "backend_ephemeral"
 	// MetaKeyCCUndelivered holds a session's not-yet-consumed inputs as a
@@ -138,6 +143,7 @@ var SessionMetadataKeys = []SessionMetadataKey{
 
 	{Key: MetaKeyThinking},
 	{Key: MetaKeyAccount},
+	{Key: MetaKeyAccountPin},
 	{Key: MetaKeySpeed},
 	{Key: MetaKeyShowToolCalls},
 	{Key: MetaKeyStreamOutput},

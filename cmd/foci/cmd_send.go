@@ -22,8 +22,16 @@ func messageSourceSpecs(model, messageText, messageFile *string) []flagSpec {
 	}
 }
 
+// accountSpecs declares --account (#3492), shared by send and branch: the
+// account of the agent's pool the session must run on (its config folder,
+// email or key), sent as the body's "account".
+func accountSpecs(dst *string) []flagSpec {
+	return []flagSpec{{"--account", nil, "FOCI_ACCOUNT", "", "account", dst}}
+}
+
 type sendFlags struct {
 	agent       string
+	account     string // --account: the account the session must run on (#3492)
 	sessionFlag        // -s/--session selector + FOCI_SESSION (#2284)
 	model       string // model override (group name, alias, or developer/model_id)
 	gateFlags          // ifWarm / ifCold / ifUserActive / ifUserInactive (TODO #753)
@@ -89,6 +97,9 @@ func (flags *sendFlags) consumeOwnFlag(args []string, i int) (next int, consumed
 	if flags.humanFlag.tryParseHumanArg(args[i]) {
 		return i, true
 	}
+	if c, ni := tryParseFlagArg(accountSpecs(&flags.account), args, i); c {
+		return ni, true
+	}
 	if c, ni := tryParseFlagArg(flags.messageSpecs(), args, i); c {
 		return ni, true
 	}
@@ -102,12 +113,14 @@ func (flags *sendFlags) ownValueFlagWord(tok string) bool {
 	return isDetachedFlagWord(flags.sessionFlag.specs(), tok) ||
 		isDetachedFlagWord(flags.gateFlags.specs(), tok) ||
 		isDetachedFlagWord(flags.waitFlags.specs(), tok) ||
+		isDetachedFlagWord(accountSpecs(&flags.account), tok) ||
 		isDetachedFlagWord(flags.messageSpecs(), tok)
 }
 
 // applyEnvDefaults applies send's env fallbacks (flag > env > default).
 func (flags *sendFlags) applyEnvDefaults() {
 	flags.sessionFlag.applyEnvDefault()
+	applyFlagEnvDefaults(accountSpecs(&flags.account))
 	applyFlagEnvDefaults(flags.messageSpecs())
 	flags.gateFlags.applyEnvDefaults()
 	flags.waitFlags.applyEnvDefaults()
@@ -189,7 +202,7 @@ func resolveMessage(flags sendFlags, trailingArgs []string) (string, error) {
 }
 
 func sendUsage() {
-	fmt.Fprintf(os.Stderr, `Usage: foci send [-a agent] [-s session] [--background] [-m model] [--steer | --queue] [--if-active <dur>] [--if-inactive <dur>] [--if-user-active <dur>] [--if-user-inactive <dur>] [--wait-warm <dur>] [--wait-cold <dur>] [--sync] [-mt text | -mf file] <message>
+	fmt.Fprintf(os.Stderr, `Usage: foci send [-a agent] [-s session] [--account <account>] [--background] [-m model] [--steer | --queue] [--if-active <dur>] [--if-inactive <dur>] [--if-user-active <dur>] [--if-user-inactive <dur>] [--wait-warm <dur>] [--wait-cold <dur>] [--sync] [-mt text | -mf file] <message>
 
 Send a message to the agent's session.
 
@@ -249,6 +262,14 @@ Flags:
   -s, --session <id|alias>  Target session name or a chat alias (env: FOCI_SESSION, default: main).
                             A name that matches nothing creates a new session, which
                             opens as a new chat in the foci app
+  --account <account>       Run the session on this Claude account of the agent:
+                            its config folder (as in backend_config.accounts), or
+                            its email (env: FOCI_ACCOUNT). A new session goes on it,
+                            not on the account with the most allowance left, and a
+                            reset keeps it there. It waits there while that account
+                            is on a usage hold or owes a login (a notice on stderr
+                            says so); it never runs on another account. An existing
+                            session already running on another account is refused
   --background              Keep a session this send creates out of the app: it runs
                             with no chat (env: FOCI_BACKGROUND). No effect on an
                             existing session
@@ -314,6 +335,7 @@ func cmdSend(base string, args []string) error {
 	if flags.background {
 		body["background"] = true
 	}
+	addFlagsToBody(accountSpecs(&flags.account), body)
 	flags.gateFlags.addToBody(body)
 	flags.waitFlags.addToBody(body)
 	flags.humanFlag.addToBody(body)
@@ -327,7 +349,7 @@ func cmdSend(base string, args []string) error {
 }
 
 func branchUsage() {
-	fmt.Fprintf(os.Stderr, `Usage: foci branch [-a agent] [-s session] [-m model] [--if-active <dur>] [--if-inactive <dur>] [--if-user-active <dur>] [--if-user-inactive <dur>] [--wait-warm <dur>] [--wait-cold <dur>] [--no-compact] [--no-reset-hook] [--oneshot] [--sync] [-mt text | -mf file] [text]
+	fmt.Fprintf(os.Stderr, `Usage: foci branch [-a agent] [-s session] [--account <account>] [-m model] [--if-active <dur>] [--if-inactive <dur>] [--if-user-active <dur>] [--if-user-inactive <dur>] [--wait-warm <dur>] [--wait-cold <dur>] [--no-compact] [--no-reset-hook] [--oneshot] [--sync] [-mt text | -mf file] [text]
 
 Fork a branch session from the agent's main (default) session, or from the
 session -s/--session names. The parent session is not interrupted: a copy of
@@ -369,6 +391,12 @@ Flags:
   -a, --agent <id>          Target agent (env: FOCI_AGENT)
   -s, --session <id|alias>  Parent session: key, name or chat alias; a name that
                             matches nothing creates a new, empty session (env: FOCI_SESSION, default: the agent's main (default) session)
+  --account <account>       Run the branch on this Claude account of the agent: its
+                            config folder or email (env: FOCI_ACCOUNT). A branch that
+                            copies the parent's conversation is refused when the
+                            parent runs on another account; a fresh branch goes on
+                            the named account and waits there while it is on a
+                            usage hold or owes a login (a notice on stderr says so)
   -m, --model <model>       Model override: group name, alias, or developer/model_id (env: FOCI_MODEL)
   --if-warm <dur>           Skip if the parent session has not run a turn within duration (env: FOCI_IF_WARM; alias --if-active)
   --if-cold <dur>           Skip if the parent session has run a turn within duration (env: FOCI_IF_COLD; alias --if-inactive)
@@ -405,7 +433,8 @@ type branchFlags struct {
 	gateFlags
 	waitFlags
 	humanFlag
-	sessionFlag // -s/--session parent selector + FOCI_SESSION (#2284)
+	sessionFlag        // -s/--session parent selector + FOCI_SESSION (#2284)
+	account     string // --account: the account the branch must run on (#3492)
 	noCompact   bool
 	noResetHook bool
 	persistent  bool
@@ -476,6 +505,9 @@ func (flags *branchFlags) consumeOwnFlag(args []string, i int) (next int, consum
 	if c, ni := flags.sessionFlag.tryParseSessionArg(args, i); c {
 		return ni, true
 	}
+	if c, ni := tryParseFlagArg(accountSpecs(&flags.account), args, i); c {
+		return ni, true
+	}
 	if c, ni := tryParseFlagArg(flags.messageSpecs(), args, i); c {
 		return ni, true
 	}
@@ -489,6 +521,7 @@ func (flags *branchFlags) ownValueFlagWord(tok string) bool {
 	return isDetachedFlagWord(flags.gateFlags.specs(), tok) ||
 		isDetachedFlagWord(flags.waitFlags.specs(), tok) ||
 		isDetachedFlagWord(flags.sessionFlag.specs(), tok) ||
+		isDetachedFlagWord(accountSpecs(&flags.account), tok) ||
 		isDetachedFlagWord(flags.messageSpecs(), tok)
 }
 
@@ -504,6 +537,7 @@ func (flags *branchFlags) applyEnvDefaults() {
 	flags.async = envBool(flags.async, "FOCI_ASYNC")
 	flags.sync = envBool(flags.sync, "FOCI_SYNC")
 	flags.sessionFlag.applyEnvDefault()
+	applyFlagEnvDefaults(accountSpecs(&flags.account))
 	flags.gateFlags.applyEnvDefaults()
 	flags.waitFlags.applyEnvDefaults()
 	flags.humanFlag.applyEnvDefault()
@@ -565,6 +599,7 @@ func cmdBranch(base string, args []string) error {
 	if flags.persistent {
 		body["persistent"] = true
 	}
+	addFlagsToBody(accountSpecs(&flags.account), body)
 	flags.gateFlags.addToBody(body)
 	flags.waitFlags.addToBody(body)
 	flags.humanFlag.addToBody(body)

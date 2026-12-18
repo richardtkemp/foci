@@ -299,6 +299,10 @@ func handleSend(d httpHandlerDeps, resolveAgent agentResolver, gate gateEvaluato
 			// Background keeps a session this send creates by name out of
 			// the app; without it the new session gets an app chat (#3097).
 			Background bool `json:"background"`
+			// Account names the account of the agent's pool the session
+			// must run on (#3492, http_account.go): its folder, email or
+			// key. "" = the session keeps its account, or takes the pick.
+			Account string `json:"account"`
 		}
 		if !decodeCappedJSON(w, r, &req) {
 			return
@@ -312,6 +316,9 @@ func handleSend(d httpHandlerDeps, resolveAgent agentResolver, gate gateEvaluato
 		if !ok {
 			httpLog.Warnf("POST /send: unknown agent %q", req.Agent)
 			http.Error(w, fmt.Sprintf("unknown agent: %q", req.Agent), http.StatusBadRequest)
+			return
+		}
+		if !checkRequestAccount(w, inst, req.Account, "/send") {
 			return
 		}
 
@@ -337,6 +344,14 @@ func handleSend(d httpHandlerDeps, resolveAgent agentResolver, gate gateEvaluato
 			LogTag:         "http",
 			Endpoint:       "/send",
 		}) {
+			return
+		}
+
+		// The account the caller named (#3492): bound now, after the skip
+		// gates (a skipped send binds nothing) and before the defer gates,
+		// so a deferred send's turn finds its session on that account (the
+		// deferred record carries only the session key).
+		if !pinRequestAccount(w, inst, sessionKey, req.Account, "/send") {
 			return
 		}
 
@@ -741,6 +756,9 @@ func handleBranch(d httpHandlerDeps, resolveAgent agentResolver, gate gateEvalua
 			waitRequest
 			Async  bool `json:"async"`
 			Silent bool `json:"silent"`
+			// Account names the account the branch must run on (#3492,
+			// http_account.go).
+			Account string `json:"account"`
 		}
 		if r.ContentLength > 0 {
 			if !decodeCappedJSON(w, r, &req) {
@@ -757,6 +775,9 @@ func handleBranch(d httpHandlerDeps, resolveAgent agentResolver, gate gateEvalua
 
 		if req.Text == "" {
 			req.Text = "[BRANCH]"
+		}
+		if !checkRequestAccount(w, inst, req.Account, "/branch") {
+			return
 		}
 
 		// Resolve parent session before gating so the activity gate can
@@ -826,6 +847,7 @@ func handleBranch(d httpHandlerDeps, resolveAgent agentResolver, gate gateEvalua
 		if deferUnmetWait(w, d, gateIn, wc, defersend.Record{
 			Kind: defersend.KindBranch, AgentID: inst.id, SessionKey: parentKey, Text: req.Text,
 			Model: req.Model, NoCompact: req.NoCompact, NoResetHook: req.NoResetHook, Persistent: req.Persistent, Silent: req.Silent,
+			Account: req.Account,
 		}, branchRcpt) {
 			return
 		}
@@ -839,10 +861,14 @@ func handleBranch(d httpHandlerDeps, resolveAgent agentResolver, gate gateEvalua
 		result, err := runBranchTurn(d, inst, parentKey, parentIsDefault, branchRcpt, branchTurnOptions{
 			Text: req.Text, Model: req.Model,
 			NoCompact: req.NoCompact, NoResetHook: req.NoResetHook, Persistent: req.Persistent, Silent: req.Silent,
+			Account: req.Account,
 		}, !req.Async, req.Human)
 		if err == nil {
 			if req.Human {
 				notifyHumanInteraction(inst)
+			}
+			if result.AccountNotice != "" {
+				w.Header().Set(accountNoticeHeader, result.AccountNotice)
 			}
 			if req.Async {
 				writeAccepted(w, result.Receipt, "")
@@ -858,6 +884,8 @@ func handleBranch(d httpHandlerDeps, resolveAgent agentResolver, gate gateEvalua
 			writeUnbranchableParent(w, err)
 		case errors.Is(err, errBranchInboxFull):
 			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+		case errors.Is(err, errBranchAccount):
+			http.Error(w, err.Error(), accountErrorStatus(err))
 		default:
 			// createBranchSession / runBranchTurn already logged the cause.
 			http.Error(w, "internal error", http.StatusInternalServerError)

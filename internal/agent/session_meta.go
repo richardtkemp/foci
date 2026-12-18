@@ -1125,7 +1125,8 @@ func (a *Agent) persistSessionString(sessionKey, prefix, value string) {
 // ClearSessionState drops all per-session runtime and persisted state for a
 // session after its history is reset: the meta map entry (model/effort
 // overrides, cache baselines), the turn lock, and all session_metadata rows
-// (cc_resume_id, no_compact, orientation_consumed, last_activity, …). The
+// (cc_resume_id, no_compact, orientation_consumed, last_activity, …) except
+// the named account (account_pin, #3492), which it writes back. The
 // session key is a stable identity — a reset session keeps its key but starts
 // from a clean slate.
 func (a *Agent) ClearSessionState(sessionKey string) {
@@ -1139,12 +1140,18 @@ func (a *Agent) ClearSessionState(sessionKey string) {
 	a.dropTurnLock(sessionKey)
 
 	if a.SessionIndex != nil {
+		// The account a caller named for the session (#3492) outlives the
+		// reset: the session's next binding goes to it, not to the pick.
+		pin := a.Accounts().PinOf(sessionKey)
 		if err := a.SessionIndex.DeleteAllSessionMetadata(sessionKey); err != nil {
 			a.logger().Errorf("clear session metadata %s: %v", sessionKey, err)
 		}
 		// The stored account went with the rest: the session starts again as
 		// a new one (#3186).
 		a.Accounts().Forget(sessionKey)
+		if pin != "" {
+			a.persistSessionString(sessionKey, session.MetaKeyAccountPin, pin)
+		}
 		// last_cache_touch is a session_index COLUMN, not session_metadata, so
 		// DeleteAllSessionMetadata leaves it stale. Null it so keepalive treats
 		// the reset session as having no live cache to warm.

@@ -58,8 +58,11 @@ type Record struct {
 	NoResetHook      bool
 	Persistent       bool
 	Silent           bool
-	CreatedAt        time.Time
-	DeadlineAt       time.Time
+	// Account names the account a deferred branch must run on (#3492); ""
+	// = none named. A send is pinned at enqueue and does not carry it.
+	Account    string
+	CreatedAt  time.Time
+	DeadlineAt time.Time
 	// Attempts counts the delivery attempts that failed TRANSIENTLY (a full
 	// inbox) — the sweep retries such a record on a later tick and drops it
 	// after a bounded number (#2220). Persisted, so a gateway restart does
@@ -117,7 +120,8 @@ func NewStore(path string) (*Store, error) {
 			silent             INTEGER NOT NULL DEFAULT 0,
 			persistent INTEGER NOT NULL DEFAULT 0,
 			attempts           INTEGER NOT NULL DEFAULT 0,
-			started_at         TEXT NOT NULL DEFAULT ''
+			started_at         TEXT NOT NULL DEFAULT '',
+			account            TEXT NOT NULL DEFAULT ''
 		)`,
 	)
 	if err != nil {
@@ -138,6 +142,7 @@ func NewStore(path string) (*Store, error) {
 		{"persistent", `ALTER TABLE deferred_sends ADD COLUMN persistent INTEGER NOT NULL DEFAULT 0`},
 		{"attempts", `ALTER TABLE deferred_sends ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0`},
 		{"started_at", `ALTER TABLE deferred_sends ADD COLUMN started_at TEXT NOT NULL DEFAULT ''`},
+		{"account", `ALTER TABLE deferred_sends ADD COLUMN account TEXT NOT NULL DEFAULT ''`},
 	} {
 		if _, err := db.Exec(col.ddl); err != nil && !strings.Contains(err.Error(), "duplicate column") {
 			_ = db.Close()
@@ -156,12 +161,12 @@ func insert(tx *sql.Tx, r Record) (int64, error) {
 		`INSERT INTO deferred_sends
 		   (agent_id, session_key, text, policy, model, steer,
 		    wait_warm, wait_cold, wait_user_active, wait_user_inactive,
-		    kind, no_compact, no_reset_hook, silent, persistent, created_at, deadline_at, attempts)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		    kind, no_compact, no_reset_hook, silent, persistent, created_at, deadline_at, attempts, account)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.AgentID, r.SessionKey, r.Text, r.Policy, r.Model, r.Steer,
 		r.WaitWarm, r.WaitCold, r.WaitUserActive, r.WaitUserInactive,
 		string(r.Kind), r.NoCompact, r.NoResetHook, r.Silent, r.Persistent,
-		timeutil.Format(r.CreatedAt), timeutil.Format(r.DeadlineAt), r.Attempts,
+		timeutil.Format(r.CreatedAt), timeutil.Format(r.DeadlineAt), r.Attempts, r.Account,
 	)
 	if err != nil {
 		return 0, err
@@ -174,7 +179,8 @@ func insert(tx *sql.Tx, r Record) (int64, error) {
 // re-issuing the same deferred `/reset` every 15 minutes — replaces the
 // queued one instead of piling up beside it. Identical means the same
 // effective kind (a legacy "" row is a send), agent, session, text, model,
-// policy, all four wait conditions, no_compact, no_reset_hook and silent;
+// policy, all four wait conditions, no_compact, no_reset_hook, silent,
+// persistent and account;
 // any other field (steer, created/deadline times, attempts) is not part of
 // the identity, and the new record carries its own. Returns the new id and
 // the ids it replaced (oldest first).
@@ -192,12 +198,12 @@ func (s *Store) Enqueue(r Record) (int64, []int64, error) {
 		  WHERE (CASE kind WHEN '' THEN ? ELSE kind END) = ?
 		    AND agent_id = ? AND session_key = ? AND text = ? AND model = ? AND policy = ?
 		    AND wait_warm = ? AND wait_cold = ? AND wait_user_active = ? AND wait_user_inactive = ?
-		    AND no_compact = ? AND no_reset_hook = ? AND silent = ? AND persistent = ?
+		    AND no_compact = ? AND no_reset_hook = ? AND silent = ? AND persistent = ? AND account = ?
 		  ORDER BY id`,
 		string(KindSend), string(r.EffectiveKind()),
 		r.AgentID, r.SessionKey, r.Text, r.Model, r.Policy,
 		r.WaitWarm, r.WaitCold, r.WaitUserActive, r.WaitUserInactive,
-		r.NoCompact, r.NoResetHook, r.Silent, r.Persistent)
+		r.NoCompact, r.NoResetHook, r.Silent, r.Persistent, r.Account)
 	if err != nil {
 		return 0, nil, err
 	}
@@ -254,7 +260,7 @@ func (s *Store) All() ([]Record, error) {
 	rows, err := s.db.Query(
 		`SELECT id, agent_id, session_key, text, policy, model, steer,
 		        wait_warm, wait_cold, wait_user_active, wait_user_inactive,
-		        kind, no_compact, no_reset_hook, silent, persistent, created_at, deadline_at, attempts, started_at
+		        kind, no_compact, no_reset_hook, silent, persistent, created_at, deadline_at, attempts, started_at, account
 		   FROM deferred_sends ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -268,7 +274,7 @@ func (s *Store) All() ([]Record, error) {
 		var created, deadline, started string
 		if err := rows.Scan(&r.ID, &r.AgentID, &r.SessionKey, &r.Text, &r.Policy, &r.Model, &r.Steer,
 			&r.WaitWarm, &r.WaitCold, &r.WaitUserActive, &r.WaitUserInactive,
-			&kind, &r.NoCompact, &r.NoResetHook, &r.Silent, &r.Persistent, &created, &deadline, &r.Attempts, &started); err != nil {
+			&kind, &r.NoCompact, &r.NoResetHook, &r.Silent, &r.Persistent, &created, &deadline, &r.Attempts, &started, &r.Account); err != nil {
 			return nil, err
 		}
 		r.Kind = Kind(kind) // read verbatim; normalise via EffectiveKind

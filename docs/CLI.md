@@ -30,6 +30,7 @@ These flags are accepted by all commands. On the commands that take free text (`
 | `--message-file <path>` | `-mf` | `FOCI_MESSAGE_FILE` | Read message from file path. |
 | `--sync` / `--wait` | | `FOCI_SYNC` | Wait for the agent's reply, blocking the CLI (send/branch only, non-empty = true). This is NOT one of the `--wait-*` deferral gates below. |
 | `--async` / `--no-wait` | | `FOCI_ASYNC` | Fire-and-forget (send/branch default, non-empty = true). |
+| `--account <account>` | | `FOCI_ACCOUNT` | **Send and branch**: run the session on this Claude account of the agent (#3492): its config folder as listed in `backend_config.accounts` (`~/` allowed), or its email. A new session goes on it instead of the account with the most allowance left, and a reset keeps it there. It never runs on another account: while the account is on a usage hold or owes a login the session waits there, and the CLI prints `account: <why, until when>` on stderr. An unknown name is refused (HTTP 400, the error lists the accounts). A session already running on another account is refused (409); for `branch`, so is a branch that would copy a parent's conversation from another account. Sessions that name no account keep the usual pick. HTTP: `"account"` in the `/send` and `/branch` body. |
 | `--background` | | `FOCI_BACKGROUND` | **Send only**: a session this send creates by name stays background-only, with no chat in the foci app (non-empty = true). Without it, a new named session opens as a chat on every app device (#3097). No effect on a session that already exists. |
 | `--no-compact` | | `FOCI_NO_COMPACT` | Skip compaction (branch only, non-empty = true). |
 | `--no-reset-hook` | | `FOCI_NO_RESET_HOOK` | Skip reset hook (branch only, non-empty = true). |
@@ -95,7 +96,7 @@ Flags go before the message: see [Flag placement](#flag-placement).
 
 **Usage:**
 ```
-foci send [-a agent] [-s session] [-m model] [--steer | --queue] [--if-warm <duration>] [--if-cold <duration>] [--if-user-active <duration>] [--if-user-inactive <duration>] [--sync] [-mt text | -mf file] [message text]
+foci send [-a agent] [-s session] [--account <account>] [-m model] [--steer | --queue] [--if-warm <duration>] [--if-cold <duration>] [--if-user-active <duration>] [--if-user-inactive <duration>] [--sync] [-mt text | -mf file] [message text]
 ```
 
 **Flags:**
