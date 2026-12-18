@@ -77,13 +77,6 @@ func MaxSpawnDepth() int { return int(maxSpawnDepth.Load()) }
 // spawn is not offered.
 func isSpawnFamily(name string) bool { return spawnToolNames[name] }
 
-// IsSpawnFamilyShellFunc reports whether a shell function name (foci_<tool>)
-// is one of the spawn tools'.
-func IsSpawnFamilyShellFunc(name string) bool {
-	const prefix = "foci_"
-	return len(name) > len(prefix) && name[:len(prefix)] == prefix && isSpawnFamily(name[len(prefix):])
-}
-
 // spawnDepthIn is the spawn depth of the session sessionKey as tr and the
 // direct-batch map know it: a direct delegated batch's or a background
 // spawn's branch; 0 for any other session.

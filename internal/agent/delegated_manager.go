@@ -2313,6 +2313,21 @@ func (m *DelegatedManager) IsSpawnSession(sessionKey string) bool {
 	return ok && spec.spawn
 }
 
+// BatchAccessFor is the batch access sessionKey launches with: its batch's
+// (RunBatch, a background character spawn's branch), else BatchAccessDefault
+// (every non-batch session). It and tools.SessionMaySpawn decide the tools
+// the session's exec bridge defines (tools.RegistryForAccess), which the
+// environment block lists (#3490). Nil-safe for API agents.
+func (m *DelegatedManager) BatchAccessFor(sessionKey string) delegator.BatchAccess {
+	if m == nil {
+		return delegator.BatchAccessDefault
+	}
+	if spec, ok := m.batchSpecFor(sessionKey); ok {
+		return spec.access
+	}
+	return delegator.BatchAccessDefault
+}
+
 // isSpawnPurpose reports whether a batch purpose is a spawn's.
 func isSpawnPurpose(purpose string) bool {
 	switch purpose {

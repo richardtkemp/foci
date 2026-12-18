@@ -8,6 +8,7 @@ import (
 
 	"foci/internal/agent"
 	"foci/internal/config"
+	"foci/internal/delegator"
 	"foci/internal/platform"
 	"foci/internal/provider"
 	"foci/internal/secrets"
@@ -106,9 +107,9 @@ func TestNewDelegatedSystemPromptFunc_RetainsEnvBlock(t *testing.T) {
 			[]provider.SystemBlock{{Type: "text", Text: "Available Skills: foo"}}
 	}
 
-	buildEnv := func(string, bool, bool) string { return env }
+	buildEnv := func(string, bool, delegator.BatchAccess, bool) string { return env }
 	platformFor := func(string) string { return "" }
-	fn := newDelegatedSystemPromptFunc(buildEnv, platformFor, nil, reload, nil)
+	fn := newDelegatedSystemPromptFunc(buildEnv, platformFor, nil, nil, reload, nil)
 	got := fn("test/c1")
 
 	for _, want := range []string{"## Backend", "## Foci Shell Tools", "foci_todo", "CRAFT content", "Available Skills"} {
@@ -223,30 +224,100 @@ func TestConfigureDelegated_SpawnSessionGetsSpawnReplyRouting(t *testing.T) {
 	}
 }
 
+// TestConfigureDelegated_CharacterSpawnListsOnlyBridgedShellTools drives the
+// real wiring (#3490): a character spawn's session (parent access) has an
+// exec bridge without close_session, compact_session, ask and secrets
+// (tools.RegistryForAccess), so its environment block must not list them;
+// a main session's still does. Every function the bridge defines is listed.
+func TestConfigureDelegated_CharacterSpawnListsOnlyBridgedShellTools(t *testing.T) {
+	t.Parallel()
+	p, shared := wiringFixture(t)
+	ag := &agent.Agent{}
+	if _, ok := configureDelegated(ag, p, shared, "claude-code", config.BackendConfig{}); !ok {
+		t.Fatal("configureDelegated returned ok=false")
+	}
+	fn := ag.DelegatedManager.StartOpts.SystemPromptFunc
+	const spawnKey = "test/c1/b1700000001"
+	ag.DelegatedManager.SetCharacterSpawnBranch(spawnKey, "", "")
+
+	main, spawn := fn("test/c1"), fn(spawnKey)
+	reg := ag.DelegatedManager.StartOpts.ExecRegistry.(*tools.Registry)
+	// The fixture registers compact_session and ask, not close_session or
+	// secrets (they need a connection manager and a secrets approver); the
+	// ones it registers must be listed for a main session and not a spawn.
+	checked := 0
+	for _, name := range []string{"close_session", "compact_session", "ask", "secrets"} {
+		if reg.Get(name) == nil {
+			continue
+		}
+		checked++
+		line := "- `foci_" + name + "`"
+		if !strings.Contains(main, line) {
+			t.Errorf("main session prompt lacks foci_%s, which its exec bridge defines", name)
+		}
+		if strings.Contains(spawn, line) {
+			t.Errorf("character spawn prompt lists foci_%s, which its exec bridge does not define", name)
+		}
+	}
+	if checked < 2 {
+		t.Fatalf("fixture registers %d of the parent-batch-excluded tools, want at least 2: the test checks nothing", checked)
+	}
+	bridged := tools.RegistryForAccess(reg, delegator.BatchAccessParent, tools.SessionMaySpawn(spawnKey))
+	for _, et := range bridged.ExportedTools() {
+		if !strings.Contains(spawn, "- `"+et.Name+"`") {
+			t.Errorf("character spawn prompt does not list %s, which its exec bridge defines", et.Name)
+		}
+	}
+}
+
 // TestDelegatedPromptOmitsSpawnToolsAtDepthLimit proves a delegated session
 // at the spawn depth limit is not told of the spawn tools its exec bridge
 // leaves out (#3061): the per-session prompt asks buildEnv with maySpawn
-// false, and the listing drops every foci_spawn* function.
+// false. TestConfigureDelegated_DepthLimitListsNoSpawnTools covers the
+// listing itself.
 func TestDelegatedPromptOmitsSpawnToolsAtDepthLimit(t *testing.T) {
 	t.Parallel()
 	const parent, atLimit, below = "envdepth/c1", "envdepth/c1/b2", "envdepth/c1/b1"
 	tools.Spawns.Add(parent, tools.RunningSpawn{ID: "spawn-ed1", BranchKey: below, Depth: 1}, func() {})
 	tools.Spawns.Add(parent, tools.RunningSpawn{ID: "spawn-ed2", BranchKey: atLimit, Depth: tools.MaxSpawnDepth()}, func() {})
 	got := map[string]bool{}
-	buildEnv := func(platform string, _, maySpawn bool) string {
+	buildEnv := func(platform string, _ bool, _ delegator.BatchAccess, maySpawn bool) string {
 		got[platform] = maySpawn
 		return "env"
 	}
 	reload := func() (ws, extra []provider.SystemBlock) { return nil, nil }
-	fn := newDelegatedSystemPromptFunc(buildEnv, func(k string) string { return k }, nil, reload, nil)
+	fn := newDelegatedSystemPromptFunc(buildEnv, func(k string) string { return k }, nil, nil, reload, nil)
 	for _, k := range []string{parent, below, atLimit} {
 		fn(k)
 	}
 	if !got[parent] || !got[below] || got[atLimit] {
 		t.Errorf("maySpawn per session = %v, want true for %s and %s, false for %s", got, parent, below, atLimit)
 	}
-	listed := withoutSpawnShellTools([]tools.ExportedTool{{Name: "foci_spawn"}, {Name: "foci_spawn_status"}, {Name: "foci_todo"}, {Name: "foci_spawnish"}})
-	if len(listed) != 2 || listed[0].Name != "foci_todo" || listed[1].Name != "foci_spawnish" {
-		t.Errorf("listing at the limit = %+v, want foci_todo and foci_spawnish", listed)
+}
+
+// TestConfigureDelegated_DepthLimitListsNoSpawnTools drives the real wiring
+// (#3061, kept by #3490): a session at the spawn depth limit lists no spawn
+// tool, while a main session lists them.
+func TestConfigureDelegated_DepthLimitListsNoSpawnTools(t *testing.T) {
+	t.Parallel()
+	p, shared := wiringFixture(t)
+	p.acfg.Backend = "claude-code" // spawnEnabled registers the spawn tools for a known backend
+	ag := &agent.Agent{}
+	if _, ok := configureDelegated(ag, p, shared, "claude-code", config.BackendConfig{}); !ok {
+		t.Fatal("configureDelegated returned ok=false")
+	}
+	reg := ag.DelegatedManager.StartOpts.ExecRegistry.(*tools.Registry)
+	if reg.Get("spawn") == nil {
+		t.Fatal("fixture registers no spawn tool: the test checks nothing")
+	}
+	const parent, atLimit = "test/c2", "test/c2/b1700000002"
+	tools.Spawns.Add(parent, tools.RunningSpawn{ID: "spawn-ed3", BranchKey: atLimit, Depth: tools.MaxSpawnDepth()}, func() {})
+	fn := ag.DelegatedManager.StartOpts.SystemPromptFunc
+	main, limited := fn(parent), fn(atLimit)
+	if !strings.Contains(main, "- `foci_spawn`") {
+		t.Errorf("main session prompt lacks foci_spawn")
+	}
+	if strings.Contains(limited, "- `foci_spawn") {
+		t.Errorf("session at the depth limit lists a spawn tool:\n%s", limited)
 	}
 }

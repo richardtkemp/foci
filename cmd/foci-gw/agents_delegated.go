@@ -101,20 +101,24 @@ func configureDelegated(ag *agent.Agent, p setupParams, shared *sharedAgentSetup
 	if p.resolved.Environment.Enabled { // static-cfg:ignore: startup-only gate for an expensive subprocess spawn
 		crontabCount = countCrontabJobs()
 	}
-	// maySpawn: a session at the spawn depth limit is not told of the spawn
-	// tools its exec bridge leaves out (#3061).
-	buildEnv := func(sessionPlatform string, spawn, maySpawn bool) string {
+	// The "Foci Shell Tools" list names exactly the functions the session's
+	// exec bridge defines: the registry tools.RegistryForAccess gives the
+	// bridge for the session's batch access and maySpawn (delegated_manager
+	// launch). So a session at the spawn depth limit is not told of the spawn
+	// tools (#3061), nor a character spawn of close_session, compact_session,
+	// ask and secrets (#3490).
+	buildEnv := func(sessionPlatform string, spawn bool, access delegator.BatchAccess, maySpawn bool) string {
 		rc := p.resolvedLive.Load()
 		if !rc.Environment.Enabled {
 			return ""
 		}
-		shellTools := registry.ExportedTools()
-		if !maySpawn {
-			shellTools = withoutSpawnShellTools(shellTools)
+		var shellTools []tools.ExportedTool
+		if bridged := tools.RegistryForAccess(registry, access, maySpawn); bridged != nil {
+			shellTools = bridged.ExportedTools()
 		}
 		return buildEnvironmentDelegated(p.acfg, p.configPath, p.cfg, rc, bakedPerms, crontabCount, p.plat.ActivePlatformNames(), shellTools, shared.promptSearchDirs, sessionPlatform, spawn)
 	}
-	systemPrompt := delegatedSystemPrompt(buildEnv("", false, true), bs.SystemBlocks(), br.extraSystemBlocks)
+	systemPrompt := delegatedSystemPrompt(buildEnv("", false, delegator.BatchAccessDefault, true), bs.SystemBlocks(), br.extraSystemBlocks)
 
 	ag.Model = model
 
@@ -428,6 +432,8 @@ func configureDelegated(ag *agent.Agent, p setupParams, shared *sharedAgentSetup
 			// ag.DelegatedManager is set by the time a session starts.
 			SystemPromptFunc: newDelegatedSystemPromptFunc(buildEnv, platformFor, func(sessionKey string) bool {
 				return ag.DelegatedManager.IsSpawnSession(sessionKey)
+			}, func(sessionKey string) delegator.BatchAccess {
+				return ag.DelegatedManager.BatchAccessFor(sessionKey)
 			}, func() (ws, extra []provider.SystemBlock) {
 				// Re-read character files from disk so this fresh session reflects
 				// edits since setup, independent of whether the caller reloaded
@@ -1509,16 +1515,22 @@ func delegatedSystemPrompt(envBlock string, workspaceBlocks, extraBlocks []provi
 // rebuilds the environment block for a given session platform (so the ## Platform
 // block matches the session's messaging platform) and for a spawn's session or
 // not; platformFor resolves that platform from the session key, and isSpawn
-// (nil = never) whether the session is a spawn's (#2986). maySpawn is whether
-// the session may start a spawn under the spawn depth limit (#3061,
-// tools.SessionMaySpawn): its exec bridge has the spawn tools only then.
+// (nil = never) whether the session is a spawn's (#2986). accessFor (nil =
+// BatchAccessDefault for every session) is the session's batch access, and
+// maySpawn whether it may start a spawn under the spawn depth limit (#3061,
+// tools.SessionMaySpawn): together they decide which tools its exec bridge
+// defines, and so which the environment block lists (#3490).
 //
 // digest (nil = none) returns the session's daily-memory digest (#2827), ""
 // for a session that gets none; it goes LAST so everything before it stays a
 // prefix shared across sessions.
-func newDelegatedSystemPromptFunc(buildEnv func(sessionPlatform string, spawn, maySpawn bool) string, platformFor func(sessionKey string) string, isSpawn func(sessionKey string) bool, reload func() (workspaceBlocks, extraBlocks []provider.SystemBlock), digest func(sessionKey string) string) func(sessionKey string) string {
+func newDelegatedSystemPromptFunc(buildEnv func(sessionPlatform string, spawn bool, access delegator.BatchAccess, maySpawn bool) string, platformFor func(sessionKey string) string, isSpawn func(sessionKey string) bool, accessFor func(sessionKey string) delegator.BatchAccess, reload func() (workspaceBlocks, extraBlocks []provider.SystemBlock), digest func(sessionKey string) string) func(sessionKey string) string {
 	return func(sessionKey string) string {
-		envBlock := buildEnv(platformFor(sessionKey), isSpawn != nil && isSpawn(sessionKey), tools.SessionMaySpawn(sessionKey))
+		access := delegator.BatchAccessDefault
+		if accessFor != nil {
+			access = accessFor(sessionKey)
+		}
+		envBlock := buildEnv(platformFor(sessionKey), isSpawn != nil && isSpawn(sessionKey), access, tools.SessionMaySpawn(sessionKey))
 		ws, extra := reload()
 		p := delegatedSystemPrompt(envBlock, ws, extra)
 		if digest != nil {
@@ -1800,16 +1812,4 @@ func sendSystemNotice(connMgr platform.ConnectionManager, agentID, sessionKey, t
 	if err := conn.SendInjectedMessage(sessionKey, text); err != nil {
 		log.NewComponentLogger("agent:"+agentID).Warnf("system notice send failed for session=%s: %v", sessionKey, err)
 	}
-}
-
-// withoutSpawnShellTools is the shell-tool listing less the spawn tools'
-// functions (#3061), for a session that may not start a spawn.
-func withoutSpawnShellTools(in []tools.ExportedTool) []tools.ExportedTool {
-	out := make([]tools.ExportedTool, 0, len(in))
-	for _, t := range in {
-		if !tools.IsSpawnFamilyShellFunc(t.Name) {
-			out = append(out, t)
-		}
-	}
-	return out
 }
