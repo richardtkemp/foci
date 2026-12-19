@@ -254,6 +254,11 @@ type trackedSpawn struct {
 	// waits for that work to end (spawnAwait). In memory only: a restart
 	// resumes the running record.
 	awaiting *spawnAwait
+	// approvalWait, on a shell job, is set while it waits for the user's
+	// approval (#3417): a depth leaf may not report then, as the prompt
+	// would stay in its closed chat. In memory only: a restart reports a
+	// shell job lost.
+	approvalWait bool
 	// handedTo, on a shell job, is the session whose spawns' owner owns
 	// the job now (#3401, shell_job_handover.go): the spawner of the
 	// background spawn that started it (or owned it), set when that
@@ -895,6 +900,42 @@ func (t *SpawnTracker) restart(parent, id string, cancel context.CancelFunc) (ok
 	t.mu.Unlock()
 	t.persist(parent, id)
 	return true, fromWait
+}
+
+// setApprovalWait marks a shell job as waiting for the user's approval, or
+// no longer waiting (#3417).
+func (t *SpawnTracker) setApprovalWait(parent, id string, on bool) {
+	if t == nil {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if s := t.spawns[parent][id]; s != nil {
+		s.approvalWait = on
+	}
+}
+
+// AwaitingApproval returns the labels of the shell jobs session started that
+// wait for the user's approval now (#3417), oldest first: their prompt is in
+// session's chat, whoever owns the jobs. Nil when there are none.
+func (t *SpawnTracker) AwaitingApproval(session string) []string {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	var waiting []RunningSpawn
+	for _, s := range t.spawns[session] {
+		if s.running && s.approvalWait {
+			waiting = append(waiting, s.info)
+		}
+	}
+	t.mu.Unlock()
+	sortSpawns(waiting, func(r RunningSpawn) RunningSpawn { return r })
+	var out []string
+	for _, r := range waiting {
+		out = append(out, r.Label())
+	}
+	return out
 }
 
 // appendLog adds one entry to a spawn's activity log.

@@ -154,6 +154,12 @@ type DepthDeps struct {
 	// Spawner.TakeHeldForFanIn); commit clears them once the message is
 	// persisted. Nil = none.
 	TakeHeld func(fanParent string) (held []HeldFanInResult, commit func())
+	// AwaitingApproval returns the labels of the shell jobs sessionKey
+	// started that wait for the user's approval (#3417,
+	// Spawner.ShellJobsAwaitingApproval): depth_report is refused while
+	// there are any, as their prompt is in the leaf's chat, which reporting
+	// closes. Nil = none.
+	AwaitingApproval func(sessionKey string) []string
 	// UsageHold reports whether sessionKey's account is in a usage hold (or
 	// stop), and when it lifts (zero = unknown) (#3256, #3214): a leaf's turn
 	// waits for the lift then, and status and fan-out say so. Nil = never.
@@ -1112,6 +1118,11 @@ func (m *DepthManager) report(caller, text string) (string, error) {
 	if text == "" {
 		return "", fmt.Errorf("depth_report: the report is empty")
 	}
+	// Read before m.mu: the spawn tracker's route resolver takes m.mu.
+	var waiting []string
+	if m.deps.AwaitingApproval != nil {
+		waiting = m.deps.AwaitingApproval(caller)
+	}
 	m.mu.Lock()
 	n := m.nodes[caller]
 	if n == nil {
@@ -1130,6 +1141,13 @@ func (m *DepthManager) report(caller, text string) (string, error) {
 	default:
 		m.mu.Unlock()
 		return "", fmt.Errorf("depth_report: already reported; this thread is outside the tree")
+	}
+	if len(waiting) > 0 {
+		// #3417 (Dick 2026-12-19): the prompt stays in this leaf for the
+		// user to answer; reporting would close the chat it is in.
+		m.mu.Unlock()
+		return "", fmt.Errorf("depth_report: NOT reported: a shell job of your own is waiting for the user's approval in this chat (%s). "+
+			"End your turn now. Report after the user has answered it: its [SPAWN RESULT] tells you", strings.Join(waiting, ", "))
 	}
 	m.finishLocked(n, depthReported, text)
 	rec := snap(n)

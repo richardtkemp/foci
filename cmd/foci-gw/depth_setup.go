@@ -168,6 +168,14 @@ func (d *toolDeps) getDepth() *tools.DepthManager {
 			}
 			return nil, func() {}
 		},
+		// #3417: a leaf may not report while a shell job of its own waits
+		// for the user's approval in its chat.
+		AwaitingApproval: func(sk string) []string {
+			if sp := d.spawner; sp != nil {
+				return sp.ShellJobsAwaitingApproval(sk)
+			}
+			return nil
+		},
 	})
 	app.SetDepthController(tools.DepthDispatch{})
 	if d.out != nil {

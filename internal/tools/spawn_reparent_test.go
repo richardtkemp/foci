@@ -27,6 +27,7 @@ func newReparentHarness(t *testing.T, agent SpawnAgent, store *memSpawnStore) *r
 	h.sp.spawner.deps.Route = h.depth.m.SpawnRoute
 	h.depth.m.deps.OnHandover = h.sp.spawner.Reown
 	h.depth.m.deps.TakeHeld = h.sp.spawner.TakeHeldForFanIn
+	h.depth.m.deps.AwaitingApproval = h.sp.spawner.ShellJobsAwaitingApproval
 	return h
 }
 

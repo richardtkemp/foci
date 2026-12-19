@@ -342,6 +342,57 @@ func TestShellJob_ApprovedRunGetsFullTimeout(t *testing.T) {
 	}
 }
 
+// A leaf may not report while a shell job of its own waits for the user's
+// approval (#3417, Dick 2026-12-19: "Refuse the report until the prompt is
+// answered"): the prompt stays in the leaf for the user. Once answered, the
+// report goes through.
+func TestShellJob_ReportRefusedWhileAwaitingApproval(t *testing.T) {
+	h := newShellJobHarness(t, ShellJobAsk, nil)
+	h.jobs.runGate = make(chan usercmd.Result, 1)
+	leaf := h.depth.fanout(t, depthRoot, "Alpha")[0]
+	h.mustStart(t, leaf, "deploy", "make deploy")
+
+	// No wait on the approver: the refusal must hold from the moment the
+	// call returns.
+	err := h.depth.report(t, leaf, "alpha: deploying")
+	if err == nil {
+		t.Fatal("depth_report went through while a shell job of the leaf waited for approval")
+	}
+	for _, want := range []string{"NOT reported", "shell job", "waiting for the user's approval", "deploy", "End your turn"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("refusal lacks %q: %v", want, err)
+		}
+	}
+	h.depth.m.mu.Lock()
+	state := h.depth.m.nodes[leaf].State
+	h.depth.m.mu.Unlock()
+	if state != depthActive {
+		t.Fatalf("leaf state = %q after a refused report, want active", state)
+	}
+
+	h.jobs.nextAsk(t)
+	h.jobs.answers <- true
+	h.jobs.nextRun(t)
+	if err := h.depth.report(t, leaf, "alpha: deploying"); err != nil {
+		t.Fatalf("report after the user answered: %v", err)
+	}
+	h.jobs.runGate <- usercmd.Result{State: usercmd.StateExited}
+}
+
+// A denied or withdrawn approval also ends the refusal.
+func TestShellJob_ReportAllowedAfterDenial(t *testing.T) {
+	h := newShellJobHarness(t, ShellJobAsk, nil)
+	leaf := h.depth.fanout(t, depthRoot, "Alpha")[0]
+	h.mustStart(t, leaf, "wipe", "rm -rf build")
+	h.jobs.nextAsk(t)
+	h.jobs.answers <- false
+	d := h.sp.nextDelivery(t)
+	d.done(true)
+	if err := h.depth.report(t, leaf, "alpha done"); err != nil {
+		t.Fatalf("report after the user denied the job: %v", err)
+	}
+}
+
 // spawn_stop kills a running job; its result says it was stopped.
 func TestShellJob_StopWhileRunning(t *testing.T) {
 	h := newShellJobHarness(t, ShellJobAllow, nil)

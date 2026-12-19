@@ -280,6 +280,9 @@ func (s *Spawner) startShellJob(ctx context.Context, rawName, rawCommand, rawTim
 	tr.addWithPrompt(caller, running, cancel, command)
 	tr.appendLog(caller, id, "prompt", command)
 	if ask {
+		// Marked before the call returns, so a depth_report right after it
+		// is refused (#3417).
+		tr.setApprovalWait(caller, id, true)
 		tr.appendLog(caller, id, "message", "(waiting for the user's approval: "+chk.Reason+")")
 	}
 	spawnLog.Infof("shell job=%s name=%q session=%s timeout=%s ask=%t command=%d chars", id, name, caller, timeout, ask, len(command))
@@ -301,7 +304,8 @@ func (s *Spawner) startShellJob(ctx context.Context, rawName, rawCommand, rawTim
 		running.Label(), id, truncatePromptPreview(oneLine(command)), timeout, shellJobResultRoute)
 	if ask {
 		pending = fmt.Sprintf("Shell job NOT started yet: it is WAITING FOR THE USER'S APPROVAL in the app (%s). It runs only if they approve it within its timeout (the run then gets the whole timeout); if they deny it or do not answer in time, it is not run and its [SPAWN RESULT] says so.\nName: %s\nJob: %s\nCommand: %s\nTimeout: %s\n"+
-			"Its [SPAWN RESULT] comes when it ends: "+shellJobResultRoute+" spawn_status shows it; spawn_stop withdraws it.",
+			"Its [SPAWN RESULT] comes when it ends: "+shellJobResultRoute+" spawn_status shows it; spawn_stop withdraws it. "+
+			"In a depth leaf, depth_report is refused until the user has answered.",
 			chk.Reason, running.Label(), id, truncatePromptPreview(oneLine(command)), timeout)
 	}
 	return RunInBackground(ctx, BackgroundParams{
@@ -313,6 +317,13 @@ func (s *Spawner) startShellJob(ctx context.Context, rawName, rawCommand, rawTim
 		ID:            spawnBackgroundID(running),
 		PendingResult: TextResult(pending),
 	})
+}
+
+// ShellJobsAwaitingApproval returns the labels of the shell jobs session
+// started that wait for the user's approval now (#3417,
+// DepthDeps.AwaitingApproval).
+func (s *Spawner) ShellJobsAwaitingApproval(session string) []string {
+	return s.deps.Tracker.AwaitingApproval(session)
 }
 
 // shellJobResultRoute says where a shell job's result goes (#3163, #2624).
@@ -361,6 +372,7 @@ func (s *Spawner) runShellJob(ctx context.Context, env *ShellJobEnv, caller stri
 		})
 		lapsed := waitCtx.Err() != nil
 		endWait()
+		tr.setApprovalWait(caller, id, false)
 		if !approved {
 			if ctx.Err() != nil {
 				if _, ok := finish(true, "stopped", "message", "(stopped before the user approved it; it never ran)"); !ok {
