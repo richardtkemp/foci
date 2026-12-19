@@ -184,6 +184,29 @@ func TestShellJobApprover_StopWithdraws(t *testing.T) {
 	}
 }
 
+// The job's timeout passing while the prompt waits (ctx's deadline, #3418)
+// withdraws it, and says the wait timed out, not that the job was stopped.
+func TestShellJobApprover_TimeoutWithdraws(t *testing.T) {
+	t.Parallel()
+	hub := &fakeAppHub{bound: map[string]bool{"main/c1/b10": true}}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+	out := approveInHub(t, hub, ctx, tools.ShellJobApproval{SessionKey: "main/c1/b10", ID: "spawn-lapse", Name: "x", Command: "rm x", Timeout: 100 * time.Millisecond})
+	waitShown(t, hub, 1)
+	hub.mu.Lock()
+	text := hub.texts[0]
+	hub.mu.Unlock()
+	if !strings.Contains(text, "Unanswered after 100ms") {
+		t.Errorf("prompt does not say when it lapses: %q", text)
+	}
+	if ok, why := approvalAnswer(t, out); ok || !strings.Contains(why, "within its timeout (100ms)") {
+		t.Fatalf("approved=%v why=%q", ok, why)
+	}
+	if _, _, ok := platform.HandleInteractiveCallback("shelljob-spawn-lapse:0"); ok {
+		t.Error("the withdrawn prompt still took an Allow")
+	}
+}
+
 // The env the gateway builds runs a job's command with the agent's runner,
 // under the job's own timeout, not the "!" command timeout.
 func TestNewShellJobEnv_RunsWithJobTimeout(t *testing.T) {

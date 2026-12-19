@@ -10,6 +10,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -99,7 +100,8 @@ const (
 )
 
 // approve shows the request and waits for the answer, the prompt's expiry,
-// or ctx's end (the job was stopped: the prompt is withdrawn).
+// or ctx's end: the job was stopped, or its timeout passed with no answer
+// (ctx's deadline, #3418). Either way the prompt is withdrawn.
 func (a shellJobApprover) approve(ctx context.Context, req tools.ShellJobApproval) (bool, string) {
 	logger := log.NewComponentLogger("agent:" + a.d.agentID)
 	reqID := "shelljob-" + req.ID
@@ -160,17 +162,21 @@ func (a shellJobApprover) approve(ctx context.Context, req tools.ShellJobApprova
 	case r := <-answered:
 		return r.ok, r.why
 	case <-ctx.Done():
-		if err := platform.CancelInteractiveMessage(reqID, "❌ "+summary+": withdrawn, the job was stopped"); err != nil {
+		why := "the job was stopped"
+		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			why = fmt.Sprintf("nobody approved it within its timeout (%s)", req.Timeout)
+		}
+		if err := platform.CancelInteractiveMessage(reqID, "❌ "+summary+": withdrawn, "+why); err != nil {
 			logger.Warnf("shell job=%s: withdraw prompt: %v", req.ID, err)
 		}
-		return false, "the job was stopped"
+		return false, why
 	}
 }
 
 // shellJobPromptText is the body of a shell job's approval prompt.
 func shellJobPromptText(req tools.ShellJobApproval) string {
-	return fmt.Sprintf("🐚 **Shell job %q wants to run a command** in the background, with no model, for up to %s:\n\n```\n%s\n```\n\n%s. Allow it?",
-		req.Name, req.Timeout, req.Command, upperFirst(req.Why))
+	return fmt.Sprintf("🐚 **Shell job %q wants to run a command** in the background, with no model, for up to %s:\n\n```\n%s\n```\n\n%s. Allow it? Unanswered after %s, the request is withdrawn and the command is not run.",
+		req.Name, req.Timeout, req.Command, upperFirst(req.Why), req.Timeout)
 }
 
 // upperFirst capitalises s's first byte (an ASCII reason).

@@ -294,6 +294,54 @@ func TestShellJob_StopWhileAwaitingApproval(t *testing.T) {
 	}
 }
 
+// #3418 (Dick 2026-12-19: "The wait is cut at the timeout; after approval the
+// run gets the whole timeout again"): a job nobody approves within its
+// timeout ends as timed out and never runs.
+func TestShellJob_ApprovalWaitBoundedByTimeout(t *testing.T) {
+	h := newShellJobHarness(t, ShellJobAsk, nil)
+	leaf := h.depth.fanout(t, depthRoot, "Alpha")[0]
+	id, err := h.start(t, leaf, "wipe", "rm -rf build", "200ms")
+	if err != nil {
+		t.Fatalf("shell_job: %v", err)
+	}
+	h.jobs.nextAsk(t)
+	// Nobody answers: the fake Approve returns only when its ctx ends.
+	d := h.sp.nextDelivery(t)
+	for _, want := range []string{"[SPAWN RESULT] Shell job wipe", id, "NOT run", "timeout", "200ms", "Command: rm -rf build"} {
+		if !strings.Contains(d.msg, want) {
+			t.Errorf("result lacks %q:\n%s", want, d.msg)
+		}
+	}
+	if strings.Contains(d.msg, "stopped by") {
+		t.Errorf("a timed-out wait reads as a stop:\n%s", d.msg)
+	}
+	d.done(true)
+	if r := h.jobs.ran(); len(r) != 0 {
+		t.Fatalf("an unapproved command ran: %v", r)
+	}
+	if txt, _ := h.status(t, leaf, "wipe"); !strings.Contains(txt, "timed out") {
+		t.Errorf("spawn_status = %q, want timed out", txt)
+	}
+}
+
+// After approval the run gets the whole timeout, not what the wait left
+// (#3418 ruling).
+func TestShellJob_ApprovedRunGetsFullTimeout(t *testing.T) {
+	h := newShellJobHarness(t, ShellJobAsk, nil)
+	leaf := h.depth.fanout(t, depthRoot, "Alpha")[0]
+	h.mustStartWith(t, leaf, "deploy", "make deploy", "90m")
+	h.jobs.nextAsk(t)
+	h.jobs.answers <- true
+	h.jobs.nextRun(t)
+	h.sp.nextDelivery(t).done(true)
+	h.jobs.mu.Lock()
+	got := append([]time.Duration(nil), h.jobs.timeouts...)
+	h.jobs.mu.Unlock()
+	if len(got) != 1 || got[0] != 90*time.Minute {
+		t.Fatalf("run timeouts = %v, want [1h30m0s]", got)
+	}
+}
+
 // spawn_stop kills a running job; its result says it was stopped.
 func TestShellJob_StopWhileRunning(t *testing.T) {
 	h := newShellJobHarness(t, ShellJobAllow, nil)

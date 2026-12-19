@@ -101,7 +101,9 @@ type ShellJobEnv struct {
 	Check func(sessionKey, command string) ShellJobCheck
 	// Approve asks the user and waits for the answer: true when they
 	// approved. False when they denied it, nobody could be asked, the
-	// request expired, or ctx ended (the job was stopped); why says which.
+	// request expired, or ctx ended (the job was stopped, or its timeout
+	// passed before anyone answered: ctx's deadline, #3418); why says which.
+	// When ctx ends it withdraws the request.
 	Approve func(ctx context.Context, req ShellJobApproval) (approved bool, why string)
 	// Run runs command under the agent's user and workspace and waits for
 	// it, killing it at timeout or when ctx ends.
@@ -158,7 +160,7 @@ func (s *Spawner) ShellJobTool() *Tool {
 const shellJobDescription = "Inside a background spawn or a depth leaf only: run a plain shell command in the background, in foci, with no model; " +
 	"use it for a command that must outlive you (a stop of a spawn ends every process it started, its background shells included, but not its shell jobs), " +
 	"or to wait on a script (watch CI, then merge) without a model. For a short command whose output you need now, run it in the foreground. " +
-	"The command runs under your own permission rules: one they do not allow is put to the user in the app, and runs only if they approve it. " +
+	"The command runs under your own permission rules: one they do not allow is put to the user in the app, and runs only if they approve it within the job's timeout (the run then gets the whole timeout again). " +
 	"Its result (exit status and the end of its output) comes as a [SPAWN RESULT]: to you while you run; if your run has ended, " +
 	"it resumes you with it; if you were stopped, it goes to your spawner; in a depth leaf that has reported, to the node you report to " +
 	"(you may call foci_depth_report while it runs). spawn_status lists it; spawn_stop stops it. " +
@@ -298,7 +300,7 @@ func (s *Spawner) startShellJob(ctx context.Context, rawName, rawCommand, rawTim
 		"spawn_status shows it; spawn_stop stops it.",
 		running.Label(), id, truncatePromptPreview(oneLine(command)), timeout, shellJobResultRoute)
 	if ask {
-		pending = fmt.Sprintf("Shell job NOT started yet: it is WAITING FOR THE USER'S APPROVAL in the app (%s). It runs only if they approve it; if they deny it, its [SPAWN RESULT] says so.\nName: %s\nJob: %s\nCommand: %s\nTimeout: %s\n"+
+		pending = fmt.Sprintf("Shell job NOT started yet: it is WAITING FOR THE USER'S APPROVAL in the app (%s). It runs only if they approve it within its timeout (the run then gets the whole timeout); if they deny it or do not answer in time, it is not run and its [SPAWN RESULT] says so.\nName: %s\nJob: %s\nCommand: %s\nTimeout: %s\n"+
 			"Its [SPAWN RESULT] comes when it ends: "+shellJobResultRoute+" spawn_status shows it; spawn_stop withdraws it.",
 			chk.Reason, running.Label(), id, truncatePromptPreview(oneLine(command)), timeout)
 	}
@@ -320,7 +322,8 @@ const shellJobResultRoute = "to you while you run; if your run has ended, it res
 // runShellJob waits for the user's approval when ask is set, then runs the
 // command, and returns the job's [SPAWN RESULT]: "" when foci's shutdown cut
 // it, whose persisted record the next process reports lost. The command is
-// run only when no approval was needed, or the user gave it.
+// run only when no approval was needed, or the user gave it within timeout
+// (#3418); the run then gets the whole timeout.
 func (s *Spawner) runShellJob(ctx context.Context, env *ShellJobEnv, caller string, running RunningSpawn,
 	command string, timeout time.Duration, ask bool, why string) string {
 	tr, obs, id := s.deps.Tracker, s.deps.Observer, running.ID
@@ -348,15 +351,29 @@ func (s *Spawner) runShellJob(ctx context.Context, env *ShellJobEnv, caller stri
 	}
 
 	if ask {
-		approved, answer := env.Approve(ctx, ShellJobApproval{
+		// The wait for the user is bounded by the job's timeout (#3418); an
+		// approved command's run then gets the whole timeout again, so a job
+		// may last up to twice it (Dick 2026-12-19: "Dispatch: timeout bounds
+		// wait, run gets full").
+		waitCtx, endWait := context.WithTimeout(ctx, timeout)
+		approved, answer := env.Approve(waitCtx, ShellJobApproval{
 			SessionKey: caller, ID: id, Name: running.Name, Command: command, Timeout: timeout, Why: why,
 		})
+		lapsed := waitCtx.Err() != nil
+		endWait()
 		if !approved {
 			if ctx.Err() != nil {
 				if _, ok := finish(true, "stopped", "message", "(stopped before the user approved it; it never ran)"); !ok {
 					return ""
 				}
 				return fmt.Sprintf("%s was stopped by %s before the user approved it. The command never ran.\nCommand: %s", head, tr.stopper(caller, id), command)
+			}
+			if lapsed {
+				spawnLog.Infof("shell job=%s not approved within its timeout %s", id, timeout)
+				if _, ok := finish(false, "timed out", "error", fmt.Sprintf("not approved within its timeout (%s)", timeout)); !ok {
+					return ""
+				}
+				return fmt.Sprintf("%s was NOT run: the user did not approve it within its timeout (%s), so the request was withdrawn.\nCommand: %s", head, timeout, command)
 			}
 			spawnLog.Infof("shell job=%s not approved: %s", id, answer)
 			if _, ok := finish(false, "denied", "error", "not approved: "+answer); !ok {
