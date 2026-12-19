@@ -53,6 +53,35 @@ func TestLogInjectionErrorSeverity(t *testing.T) {
 	}
 }
 
+// TestLogInjectionErrorInterruptedIsWarn is the regression test for #3415: an
+// injected turn whose backend ended under it (delegator.ErrTurnInterrupted,
+// e.g. ccstream's "Session closed while turn was in flight" when a session
+// bounces) usually has its input handed back and redelivered, and the log
+// site cannot tell whether it will be. Dick 2026-12-19 ruled it logs at
+// WARN, not ERROR, so it stops tripping the daily health check.
+func TestLogInjectionErrorInterruptedIsWarn(t *testing.T) {
+	t.Parallel()
+	logs := captureLog(t, log.WARN)
+	session := "test/" + runToken("interrupted")
+
+	interrupted := delegator.TurnInterrupted("Session closed while turn was in flight")
+	logInjectionError("async_notify", interrupted, "error for session %s", session)
+
+	// A wrapped interrupted error (as a caller might add context) is the same case.
+	wrapped := fmt.Errorf("turn: %w", interrupted)
+	logInjectionError("async_notify", wrapped, "error for session %s", session)
+
+	entries := logs.Lines("session " + session)
+	if len(entries) != 2 {
+		t.Fatalf("got %d WARN/ERROR lines for this run %v, want 2", len(entries), entries)
+	}
+	for i, e := range entries {
+		if e.Level != log.WARN {
+			t.Errorf("entry %d: interrupted turn logged at %v, want WARN", i, e.Level)
+		}
+	}
+}
+
 // stubConnMgr implements platform.ConnectionManager for tests.
 // Set agentID and sessionKey to make AllForAgent return a stub connection.
 type stubConnMgr struct {

@@ -485,8 +485,13 @@ func rawTurnSinkForConn(conn platform.Connection, sessionKey, trigger string) (t
 // the instant ccstream closes a stale subprocess, #1442) — DelegatedManager
 // respawns the backend on the very next Get, so this is transient and
 // self-healing, not a real delivery failure, and logging it at ERROR trips
-// novel-error alarms for noise. Genuine failures (composition errors, tool
-// panics, permanent backend faults) still log at ERROR.
+// novel-error alarms for noise. An err wrapping delegator.ErrTurnInterrupted
+// means the backend ended under a running turn (e.g. ccstream's "Session
+// closed while turn was in flight" when a session bounces); its input is
+// usually handed back and redelivered, and this site cannot tell whether it
+// will be, so it logs at WARN (#3415, Dick 2026-12-19). Genuine failures
+// (composition errors, tool panics, permanent backend faults) still log at
+// ERROR.
 func logInjectionError(trigger string, err error, format string, args ...interface{}) {
 	logger := log.NewComponentLogger(trigger)
 	if errors.Is(err, agent.ErrShuttingDown) {
@@ -496,6 +501,10 @@ func logInjectionError(trigger string, err error, format string, args ...interfa
 	}
 	if errors.Is(err, delegator.ErrBackendClosed) {
 		logger.Warnf(format+" (backend closed mid-inject — self-heals on next turn): %v", append(args, err)...)
+		return
+	}
+	if errors.Is(err, delegator.ErrTurnInterrupted) {
+		logger.Warnf(format+" (turn interrupted by the backend's end): %v", append(args, err)...)
 		return
 	}
 	logger.Errorf(format+": %v", append(args, err)...)
