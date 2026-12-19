@@ -122,6 +122,19 @@ migrate_home_root() {
 # approval.
 SERVICE_PATH="$BIN_DIR:$HOME/.local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$HOME/.opencode/bin:$BREW/bin:$BREW/sbin:/usr/local/bin"
 
+# The deploy lock (#3409): one install at a time per install root. A second run
+# refuses at once rather than racing the first one's binary copy and launchctl
+# restart (seen 2026-12-08: the second died at the restart step). Keyed to
+# FOCI_HOME, not the repo, so installs from two checkouts exclude each other
+# too. Non-blocking, so it can never deadlock against the heavy build lock or
+# make land's merge lock. flock comes from Homebrew (make macos-deps); without
+# it the install stops here rather than running unlocked (as land.sh does).
+command -v flock >/dev/null || die "flock not found (needed for the deploy lock) — run: make macos-deps"
+DEPLOY_LOCK=$FOCI_HOME/.deploy.lock
+mkdir -p "$FOCI_HOME"
+exec 9>>"$DEPLOY_LOCK"
+flock -n 9 || die "another foci install is running for $FOCI_HOME (it holds $DEPLOY_LOCK). Wait for it to finish, then re-run."
+
 say "building ${BINS[*]}"
 make --no-print-directory "${BINS[@]}"
 

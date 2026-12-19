@@ -150,6 +150,11 @@ git pull
 sudo make install    # = sudo make update on an existing install
 ```
 
+Only one deploy runs at a time on a host: a second `make update`, `make setup`
+or `make install` (or, on macOS, `make install` for the same `~/foci`) started
+while one is running stops at once with a message saying so. Wait for the first
+to finish, then re-run.
+
 On update, setup generates a changelog (`WELCOME.md`) that the agent summarises and sends to you via Telegram.
 
 ### Config compatibility pre-check

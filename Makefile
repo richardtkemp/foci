@@ -990,7 +990,7 @@ WIZARD_ARGS += --api-key $(FOCI_API_KEY)
 endif
 endif
 
-.PHONY: deploy-build sync-main install-bin install-lib install-unit install-polkit provision install-shared install-docs install-scripts wizard protect-config check-config build-check-config check-config-built stage-changelog reload restart enable setup update deploy-from-snapshot
+.PHONY: deploy-build sync-main install-bin install-lib install-unit install-polkit provision install-shared install-docs install-scripts wizard protect-config check-config build-check-config check-config-built stage-changelog reload restart enable setup setup-unlocked update update-unlocked deploy-from-snapshot
 
 # sync-main (#1448 piece 4): deploy exactly origin/main, never a dirty or stale
 # local working tree. `make update` builds the working tree, so without this a
@@ -1304,9 +1304,30 @@ else
 	else echo ">>> install: no $(SERVICE_FILE) — first-time setup" >&2; $(MAKE) setup; fi
 endif
 
+# The deploy lock (#3409): one deploy at a time per host. `update` and `setup`
+# (and so `install`, which runs one of them) take it; a second run REFUSES at
+# once with a clear message instead of racing the first one's binary copy and
+# restart. scripts/macos-install.sh takes the macOS counterpart.
+# Deadlock-free by construction: the lock is taken NON-blocking (flock -n), so
+# a deploy never waits on it and it cannot close a cycle with the locks it
+# waits on later (deploy-build's /tmp/heavy) or with make land's merge lock,
+# which a deploy never takes and land never holds this one.
+# Same /tmp lock-file rules as the heavy lock: seed only if missing, open
+# READ-ONLY (9<; fs.protected_regular=2), and `9<&-` so children (systemctl,
+# the build) never inherit it; `|| exit $$?` keeps the subshell, and so the
+# lock, alive until the deploy ends (#2229).
+DEPLOY_LOCK ?= /tmp/foci-deploy.lock
+with_deploy_lock = @[ -e $(DEPLOY_LOCK) ] || : > $(DEPLOY_LOCK); \
+	( flock -n 9 || { echo "ABORT: another foci deploy (make update/setup/install) is running on this host; it holds $(DEPLOY_LOCK). Wait for it to finish, then re-run." >&2; exit 75; }; \
+	$(MAKE) --no-print-directory $(1) 9<&- || exit $$? ) 9<$(DEPLOY_LOCK)
+
 # First-time provision. Ordered explicitly (sub-make) so it is correct even
 # under -j. Usually invoked by download.sh after fetching the repo.
 setup:
+	$(REQUIRE_ROOT)
+	$(call with_deploy_lock,setup-unlocked)
+
+setup-unlocked:
 	$(REQUIRE_ROOT)
 	$(MAKE) deploy-build
 	$(MAKE) provision
@@ -1337,6 +1358,12 @@ setup:
 # on its directories.
 DEPLOY_SNAP_ROOT ?= /tmp
 update:
+	$(REQUIRE_ROOT)
+	$(call with_deploy_lock,update-unlocked)
+
+# The body of `update`, run by `update` under the deploy lock. Not meant to be
+# invoked directly: that skips the lock.
+update-unlocked:
 	$(REQUIRE_ROOT)
 	$(MAKE) sync-main
 	@umask 022; \

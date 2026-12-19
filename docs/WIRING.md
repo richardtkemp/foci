@@ -4509,6 +4509,8 @@ When anything may be dropped it over-fetches 3× (`SearchOptions.Limit`, both ba
 
 `sudo make update` (from the foci repo root) — builds Go binaries, installs to `/usr/local/bin`, validates configs, restarts service.
 
+**Deploy lock** (#3409): one deploy at a time per host. `update` and `setup` (so also `install`) run their body (`update-unlocked`, `setup-unlocked`) under `flock -n` on `/tmp/foci-deploy.lock` (`DEPLOY_LOCK`); `scripts/macos-install.sh` takes `$FOCI_HOME/.deploy.lock` the same way. A second run refuses at once (exit 75 on Linux) instead of racing the first one's binary copy and restart. The lock is never waited on, so it cannot deadlock against the `/tmp/heavy` lock `deploy-build` waits for or against `make land`'s merge lock.
+
 ## Testing
 
 ```
