@@ -135,7 +135,7 @@ type Agent struct {
 	UserShell                     *shell.UserRunner                                 // runs chat "!" commands (#2812); nil refuses them
 	UserCommandOperators          func(platformID string) []string                  // a platform's resolved operator_users, for "!" commands
 	ShellJobs                     *tools.ShellJobEnv                                // checks, approves and runs a depth leaf's shell jobs (#3286); nil = none
-	Checks                        *checks.Engine                                    // the agent's scheduled checks (foci_check, #3504), restored with the wakes; nil = none
+	Checks                        *checks.Engine                                    // the scheduled checks of the agent's todos (#3505), restored with the wakes; nil = none
 	ResultSummariser              tools.Summariser                                  // summarises an oversized result on a delegated agent (no API client); nil on API agents
 	SummaryContextTurns           int                                               // recent conversation turns for summary context
 	SummaryContextChars           int                                               // max chars of context to send to cheap model

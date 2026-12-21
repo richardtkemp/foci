@@ -25,12 +25,19 @@ type TodoItem struct {
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
 	CompletedAt *time.Time
+	// Check is the item's scheduled check (#3505), nil when it has none.
+	// While it is pending (TodoCheck.Pending) the item is hidden from the
+	// open listings.
+	Check *TodoCheck
 }
 
 // TodoStore persists todo items in SQLite.
 type TodoStore struct {
 	db          *sql.DB
 	searchIndex *BleveIndex // optional bleve index for full-text search
+	// checkEnded is told when a todo close or remove ended a pending check
+	// (SetCheckObserver); nil = nobody listens.
+	checkEnded func(agentID string, id int64, prev TodoCheck)
 }
 
 // NewTodoStore creates or opens the todo database.
@@ -77,6 +84,11 @@ func NewTodoStore(dbPath string) (*TodoStore, error) {
 				return closeOnErr("add updated_at column", err)
 			}
 		}
+	}
+
+	// #3505: a todo's scheduled check lives in its own row.
+	if err := addTodoCheckColumns(db); err != nil {
+		return closeOnErr("add check columns", err)
 	}
 
 	// Migrate legacy "in_progress" status to "started".
@@ -298,7 +310,7 @@ func subsecondKey(col string) string {
 // limit caps the number of results (0 = no limit).
 // Multiple tags use AND logic: items must match all specified tag filters.
 func (s *TodoStore) List(agentID, status string, tags []string, priority, sort string, reverse bool, limit int) ([]TodoItem, error) {
-	query := `SELECT id, text, status, priority, tags, close_reason, agent_id, created_at, updated_at, completed_at FROM todos WHERE agent_id = ?`
+	query := `SELECT ` + todoColumns + ` FROM todos WHERE agent_id = ?`
 	args := []any{agentID}
 
 	filterClause, filterArgs := buildListFilter(status, tags, priority)
@@ -318,6 +330,14 @@ func (s *TodoStore) List(agentID, status string, tags []string, priority, sort s
 		query += timeOrderBy("updated_at", dir, idDir)
 	case "closed":
 		query += timeOrderBy("completed_at", dir, idDir)
+	case "due":
+		// A check's due time (#3505), soonest first by default: the order
+		// they will run in. Items with no check sort last either way.
+		dueDir := "ASC"
+		if reverse {
+			dueDir = "DESC"
+		}
+		query += fmt.Sprintf(` ORDER BY check_due_at = '', unixepoch(check_due_at) %s, id %s`, dueDir, dueDir)
 	case "id":
 		// Needed as its own case even though every arm above already tiebreaks on id:
 		// without it, "id" fell through to the PRIORITY default and returned priority
@@ -363,11 +383,18 @@ func buildListFilter(status string, tags []string, priority string) (string, []a
 	case "":
 		// No filter — return all statuses.
 	case "active":
-		// Exclude terminal statuses (done, dropped).
-		clause.WriteString(` AND status NOT IN ('done', 'dropped')`)
+		// Exclude terminal statuses (done, dropped), and the items a pending
+		// check hides (#3505).
+		clause.WriteString(` AND status NOT IN ('done', 'dropped')` + checkNotPendingSQL)
 	case "closed":
 		// Only terminal statuses (#2817).
 		clause.WriteString(` AND status IN ('done', 'dropped')`)
+	case StatusChecking:
+		// Only the items a pending check hides (#3505).
+		clause.WriteString(` AND status NOT IN ('done', 'dropped')` + checkPendingSQL)
+	case "open", "started":
+		clause.WriteString(` AND status = ?` + checkNotPendingSQL)
+		args = append(args, status)
 	default:
 		clause.WriteString(` AND status = ?`)
 		args = append(args, status)
@@ -417,7 +444,7 @@ func (s *TodoStore) CountList(agentID, status string, tags []string, priority st
 func (s *TodoStore) CountOpenByTag(agentID, tag string) (int, error) {
 	var count int
 	err := s.db.QueryRow(
-		`SELECT COUNT(*) FROM todos WHERE agent_id = ? AND status = 'open' AND (',' || tags || ',' LIKE '%,' || ? || ',%')`,
+		`SELECT COUNT(*) FROM todos WHERE agent_id = ? AND status = 'open' AND (',' || tags || ',' LIKE '%,' || ? || ',%')`+checkNotPendingSQL,
 		agentID, tag,
 	).Scan(&count)
 	return count, err
@@ -473,11 +500,14 @@ func (s *TodoStore) Complete(agentID string, id int64, reason string) error {
 }
 
 // Transition changes a todo item's status. For "done" and "dropped", sets
-// completed_at and close_reason. For "open", clears them.
+// completed_at and close_reason, and cancels a pending check (#3505: the
+// check confirmed something about this todo; closed, it has nothing left to
+// confirm). For "open", clears them.
 func (s *TodoStore) Transition(agentID string, id int64, status, reason string) error {
 	now := timeutil.FormatNano(timeutil.Now())
 	var res sql.Result
 	var err error
+	var prev *TodoCheck
 	switch status {
 	case "open", "started":
 		res, err = s.db.Exec(
@@ -485,8 +515,11 @@ func (s *TodoStore) Transition(agentID string, id int64, status, reason string) 
 			status, now, id, agentID,
 		)
 	case "done", "dropped":
+		prev = s.pendingCheck(agentID, id)
 		res, err = s.db.Exec(
-			`UPDATE todos SET status = ?, completed_at = ?, updated_at = ?, close_reason = ? WHERE id = ? AND agent_id = ?`,
+			`UPDATE todos SET status = ?, completed_at = ?, updated_at = ?, close_reason = ?,
+			 check_state = CASE WHEN check_state IN ('`+CheckStateApproval+`', '`+CheckStateScheduled+`') THEN '`+CheckStateCancelled+`' ELSE check_state END
+			 WHERE id = ? AND agent_id = ?`,
 			status, now, now, reason, id, agentID,
 		)
 	default:
@@ -502,11 +535,13 @@ func (s *TodoStore) Transition(agentID string, id int64, status, reason string) 
 	if n == 0 {
 		return &TodoNotFoundError{ID: id}
 	}
+	s.notifyCheckEnded(agentID, id, prev)
 	return nil
 }
 
-// Remove deletes a todo item.
+// Remove deletes a todo item, and with it any check it has.
 func (s *TodoStore) Remove(agentID string, id int64) error {
+	prev := s.pendingCheck(agentID, id)
 	res, err := s.db.Exec(`DELETE FROM todos WHERE id = ? AND agent_id = ?`, id, agentID)
 	if err != nil {
 		return err
@@ -518,6 +553,7 @@ func (s *TodoStore) Remove(agentID string, id int64) error {
 	if s.searchIndex != nil {
 		s.searchIndex.RemoveTodo(agentID, id)
 	}
+	s.notifyCheckEnded(agentID, id, prev)
 	return nil
 }
 
@@ -580,56 +616,28 @@ func (s *TodoStore) Edit(agentID string, id int64, text, priority, tags string, 
 	}
 
 	// Re-read the updated row.
-	row := s.db.QueryRow(
-		`SELECT id, text, status, priority, tags, close_reason, agent_id, created_at, updated_at, completed_at FROM todos WHERE id = ? AND agent_id = ?`,
-		id, agentID,
-	)
-	var item TodoItem
-	var createdAt string
-	var updatedAt sql.NullString
-	var completedAt sql.NullString
-	if err := row.Scan(&item.ID, &item.Text, &item.Status, &item.Priority, &item.Tags, &item.CloseReason, &item.AgentID, &createdAt, &updatedAt, &completedAt); err != nil {
+	row := s.db.QueryRow(`SELECT `+todoColumns+` FROM todos WHERE id = ? AND agent_id = ?`, id, agentID) //nolint:gosec // G202: constant column list
+	item, err := scanTodo(row)
+	if err != nil {
 		return nil, fmt.Errorf("re-read after edit: %w", err)
-	}
-	item.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdAt)
-	if updatedAt.Valid {
-		item.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedAt.String)
-	}
-	if completedAt.Valid {
-		ct, _ := time.Parse(time.RFC3339Nano, completedAt.String)
-		item.CompletedAt = &ct
 	}
 	if s.searchIndex != nil {
 		s.searchIndex.IndexTodo(agentID, id, item.Text, float64(item.UpdatedAt.Unix()))
 	}
-	return &item, nil
+	return item, nil
 }
 
 // Get returns a single todo item by ID.
 func (s *TodoStore) Get(agentID string, id int64) (*TodoItem, error) {
-	row := s.db.QueryRow(
-		`SELECT id, text, status, priority, tags, close_reason, agent_id, created_at, updated_at, completed_at FROM todos WHERE id = ? AND agent_id = ?`,
-		id, agentID,
-	)
-	var item TodoItem
-	var createdAt string
-	var updatedAt sql.NullString
-	var completedAt sql.NullString
-	if err := row.Scan(&item.ID, &item.Text, &item.Status, &item.Priority, &item.Tags, &item.CloseReason, &item.AgentID, &createdAt, &updatedAt, &completedAt); err != nil {
+	row := s.db.QueryRow(`SELECT `+todoColumns+` FROM todos WHERE id = ? AND agent_id = ?`, id, agentID) //nolint:gosec // G202: constant column list
+	item, err := scanTodo(row)
+	if err != nil {
 		if err == sql.ErrNoRows {
 			return nil, fmt.Errorf("todo #%d not found", id)
 		}
 		return nil, err
 	}
-	item.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdAt)
-	if updatedAt.Valid {
-		item.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedAt.String)
-	}
-	if completedAt.Valid {
-		t, _ := time.Parse(time.RFC3339Nano, completedAt.String)
-		item.CompletedAt = &t
-	}
-	return &item, nil
+	return item, nil
 }
 
 // TodoSearchOpts controls filtering, sorting, and limiting of search results.
@@ -703,7 +711,7 @@ func (s *TodoStore) searchBleve(agentID, query string, opts *TodoSearchOpts) ([]
 		if err != nil {
 			continue // deleted between search and load
 		}
-		if !matchesStatusFilter(item.Status, opts.Status) {
+		if !matchesStatusFilter(item, opts.Status) {
 			continue
 		}
 		if !matchesTagFilters(item.Tags, opts.Tags) {
@@ -779,15 +787,24 @@ func matchesPriorityFilter(priority, filter string) bool {
 	return priority == val
 }
 
-// matchesStatusFilter checks whether a todo's status passes the filter.
-func matchesStatusFilter(status, filter string) bool {
+// matchesStatusFilter checks whether a todo passes the status filter, by the
+// same rules as buildListFilter (a pending check hides an item from active,
+// open and started, #3505).
+func matchesStatusFilter(item *TodoItem, filter string) bool {
+	status := item.Status
+	closed := status == "done" || status == "dropped"
+	pending := item.Check.Pending()
 	switch filter {
 	case "":
 		return true
 	case "active":
-		return status != "done" && status != "dropped"
+		return !closed && !pending
 	case "closed":
-		return status == "done" || status == "dropped"
+		return closed
+	case StatusChecking:
+		return !closed && pending
+	case "open", "started":
+		return status == filter && !pending
 	default:
 		return status == filter
 	}
@@ -854,22 +871,11 @@ func (s *TodoStore) Close() error {
 func scanTodos(rows *sql.Rows) ([]TodoItem, error) {
 	var items []TodoItem
 	for rows.Next() {
-		var item TodoItem
-		var createdAt string
-		var updatedAt sql.NullString
-		var completedAt sql.NullString
-		if err := rows.Scan(&item.ID, &item.Text, &item.Status, &item.Priority, &item.Tags, &item.CloseReason, &item.AgentID, &createdAt, &updatedAt, &completedAt); err != nil {
+		item, err := scanTodo(rows)
+		if err != nil {
 			return nil, err
 		}
-		item.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdAt)
-		if updatedAt.Valid {
-			item.UpdatedAt, _ = time.Parse(time.RFC3339Nano, updatedAt.String)
-		}
-		if completedAt.Valid {
-			t, _ := time.Parse(time.RFC3339Nano, completedAt.String)
-			item.CompletedAt = &t
-		}
-		items = append(items, item)
+		items = append(items, *item)
 	}
 	return items, rows.Err()
 }

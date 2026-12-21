@@ -142,7 +142,7 @@ printf '%s' "$ids"
 func TestTodoEditAppend_DoesNotEchoTheWholeBody(t *testing.T) {
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent-echo")
+	tool := NewTodoTool(store, "agent-echo", nil)
 
 	body := strings.Repeat("ORIGINAL-BODY-MARKER. ", 400) // ~8.8KB, well over any preview
 	if _, err := executeTodoTool(tool, map[string]interface{}{"action": "add", "text": body}); err != nil {
@@ -178,7 +178,7 @@ func TestTodoEditAppend_DoesNotEchoTheWholeBody(t *testing.T) {
 func TestTodoEditReplace_KeepsBothValuesWhenSmall(t *testing.T) {
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent-small")
+	tool := NewTodoTool(store, "agent-small", nil)
 
 	if _, err := executeTodoTool(tool, map[string]interface{}{"action": "add", "text": "buy milk"}); err != nil {
 		t.Fatal(err)

@@ -28,7 +28,7 @@ import (
 func todoIDShellBody(t *testing.T) string {
 	t.Helper()
 	requireBashJq(t)
-	return generateShellFunc(NewTodoTool(nil, "agent-posid"))
+	return generateShellFunc(NewTodoTool(nil, "agent-posid", nil))
 }
 
 // assertTodoIDRefusal runs one foci_todo command and asserts the #2306

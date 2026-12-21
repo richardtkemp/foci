@@ -11,7 +11,7 @@ import (
 // non-zero exit is returned with a nil map and the combined output.
 func todoAddParams(t *testing.T, invocation string) (map[string]any, string, int) {
 	t.Helper()
-	body := generateShellFunc(NewTodoTool(nil, "agent-shell"))
+	body := generateShellFunc(NewTodoTool(nil, "agent-shell", nil))
 	out, code := runShellFunc(t, body, invocation)
 	if code != 0 {
 		return nil, out, code
@@ -120,7 +120,7 @@ func TestTodoAddToolHonoursTitle(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			store := newTestTodoStore(t)
-			tool := NewTodoTool(store, "agent-title")
+			tool := NewTodoTool(store, "agent-title", nil)
 			c.p["action"] = "add"
 			if _, err := executeTodoTool(tool, c.p); err != nil {
 				t.Fatalf("add: %v", err)
@@ -142,7 +142,7 @@ func TestTodoAddToolHonoursTitle(t *testing.T) {
 // TestTodoAddToolRequiresTextOrTitle: an add with neither is still refused.
 func TestTodoAddToolRequiresTextOrTitle(t *testing.T) {
 	t.Parallel()
-	tool := NewTodoTool(newTestTodoStore(t), "agent-empty")
+	tool := NewTodoTool(newTestTodoStore(t), "agent-empty", nil)
 	if _, err := executeTodoTool(tool, map[string]any{"action": "add"}); err == nil {
 		t.Error("add with neither text nor title succeeded")
 	}

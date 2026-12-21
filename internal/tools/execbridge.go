@@ -1034,8 +1034,8 @@ var todoActions = []struct {
 	// positional is deliberately out of #2306's scope.
 	PositionalID bool
 }{
-	{"add", "add <text> | --text TEXT | [<title>] --body TEXT  [--title TEXT] [--priority high|medium|low] [--tag TAGS]   (alias: create; piped stdin is the body when --text and --body are absent; with --body or stdin, bare words are the title; the title is prepended in bold)", "--text --body --title --priority --tag", false},
-	{"list", "list [--tag T] [--status active|open|started|closed|done|dropped|all] [--priority P] [--sort F] [--reverse] [--limit N] [--truncate N] [--format jsonl|md]", "--tag --status --priority --sort --reverse --limit --truncate --format", false},
+	{"add", "add <text> | --text TEXT | [<title>] --body TEXT  [--title TEXT] [--priority high|medium|low] [--tag TAGS]   (alias: create; piped stdin is the body when --text and --body are absent; with --body or stdin, bare words are the title; the title is prepended in bold; --check CMDS --check-due WHEN gives it a scheduled check, see edit)", "--text --body --title --priority --tag --check --check-script --check-due --check-timeout", false},
+	{"list", "list [--tag T] [--status active|open|started|closed|done|dropped|checking|all] [--priority P] [--sort F] [--reverse] [--limit N] [--truncate N] [--format jsonl|md]   (checking: the todos a check that has not run yet hides from active/open/started; sorted by --sort due, soonest first)", "--tag --status --priority --sort --reverse --limit --truncate --format", false},
 	{"list-all", "list-all [--tag T] [--priority P] [--sort F] [--reverse] [--limit N] [--truncate N] [--format jsonl|md]", "--tag --priority --sort --reverse --limit --truncate --format", false},
 	{"search", "search <query> [--status S] [--sort F] [--reverse] [--limit N] [--truncate N] [--format jsonl|md]   (query may also be given as --query TEXT; --status takes the list values and defaults to all; a double-quoted phrase matches those words in order and ranks first; --truncate: chars per item, default 300 unpiped / none piped, 0 = none)", "--query --status --sort --reverse --limit --truncate --format", false},
 	{"get", "get <id> [--format jsonl|md]   (alias: show; or --id N)", "--id --format", true},
@@ -1043,7 +1043,7 @@ var todoActions = []struct {
 	{"drop", "drop <id> [--reason|--notes|--note|--text TEXT]   (or --id N / --ids 1,2,3)", "--id --ids --reason --notes --note --text", true},
 	{"reopen", "reopen <id>   (status→open, clears completed_at/close_reason; or --id N / --ids 1,2,3)", "--id --ids", true},
 	{"start", "start <id>   (status→started; or --id N / --ids 1,2,3)", "--id --ids", true},
-	{"edit", "edit <id> [--text TEXT] [--title TEXT] [--append-text|--note|--add TEXT] [--append] [--priority P] [--tag T | --add-tag T --remove-tag T] [--status done|dropped|open|started [--reason|--note TEXT]]   (alias: update; or --id N / --ids 1,2,3; --tag replaces the whole tag set, --add-tag/--remove-tag change one tag and keep the rest; --status runs the verb for it: done = complete, dropped = drop, open = reopen, started = start, and with done/dropped --reason/--note is the close reason)", "--id --ids --text --title --append --append-text --add --note --notes --reason --priority --tag --add-tag --remove-tag --status", false},
+	{"edit", "edit <id> [--text TEXT] [--title TEXT] [--append-text|--note|--add TEXT] [--append] [--priority P] [--tag T | --add-tag T --remove-tag T] [--status done|dropped|open|started [--reason|--note TEXT]]   (alias: update; or --id N / --ids 1,2,3; --tag replaces the whole tag set, --add-tag/--remove-tag change one tag and keep the rest; --status runs the verb for it: done = complete, dropped = drop, open = reopen, started = start, and with done/dropped --reason/--note is the close reason; check: --check CMDS (one bash command per line) [--check-script PATH] --check-due WHEN [--check-timeout 10m] gives the todo a scheduled check, run with no model at WHEN: green closes the todo with the output as its reason, red or failed puts it back in your list and opens a chat with the results; until it runs the todo is hidden from list. On an existing check any of these changes just that part (--check-due alone re-arms one that ran); --check-cancel removes it)", "--id --ids --text --title --append --append-text --add --note --notes --reason --priority --tag --add-tag --remove-tag --status --check --check-script --check-due --check-timeout --check-cancel", false},
 	{"remove", "remove --id N   (or --ids 1,2,3)", "--id --ids", true},
 }
 
@@ -1249,6 +1249,9 @@ func generateShellFunc(t *Tool) string {
     return 0
   fi
   local text="" priority="" tag="" query="" status="" id="" ids="" reason="" sort="" reverse="" limit="" truncate="" append="" append_text="" body="" title="" add_words="" add_tag="" remove_tag=""
+  # #3505: a todo's scheduled check. *_set marks a flag given, so an empty
+  # --check-script "" (remove the script) still reaches the tool.
+  local check="" check_set="" check_script="" check_script_set="" check_due="" check_timeout="" check_cancel=""
   local reason_flag=""
   while [ $# -gt 0 ]; do
     # #1218: reject flags that are globally-known but not valid for THIS action
@@ -1285,6 +1288,11 @@ func generateShellFunc(t *Tool) string {
       --add-tag) if [ -n "$add_tag" ]; then add_tag="$add_tag,$2"; else add_tag="$2"; fi; shift 2 ;;
       --remove-tag) if [ -n "$remove_tag" ]; then remove_tag="$remove_tag,$2"; else remove_tag="$2"; fi; shift 2 ;;
       --query) query="$2"; shift 2 ;;
+      --check) check="$2"; check_set=true; shift 2 ;;
+      --check-script) check_script="$2"; check_script_set=true; shift 2 ;;
+      --check-due) check_due="$2"; shift 2 ;;
+      --check-timeout) check_timeout="$2"; shift 2 ;;
+      --check-cancel) check_cancel=true; shift ;;
       --status) status="$2"; shift 2 ;;
       --id)
         foci__json_arg --id number "$2" || return 1
@@ -1324,7 +1332,7 @@ func generateShellFunc(t *Tool) string {
         elif [ -n "$action" ]; then
           echo "'$action' takes no flags" >&2
         else
-          echo "valid flags: --text --priority --tag --query --status --id --ids --reason --notes --note --append --append-text --add --sort --reverse --limit --truncate --format" >&2
+          echo "valid flags: --text --priority --tag --query --status --id --ids --reason --notes --note --append --append-text --add --sort --reverse --limit --truncate --format --check --check-script --check-due --check-timeout --check-cancel" >&2
         fi
         return 1 ;;
       *) # positional: text/query/id depending on action; for the id actions
@@ -1476,6 +1484,10 @@ func generateShellFunc(t *Tool) string {
       [ -n "$title" ] && params="$(echo "$params" | jq --arg t "$title" '. + {title: $t}')"
       [ -n "$priority" ] && params="$(echo "$params" | jq --arg p "$priority" '. + {priority: $p}')"
       [ -n "$tag" ] && params="$(echo "$params" | jq --arg g "$tag" '. + {tag: $g}')"
+      [ -n "$check_set" ] && params="$(echo "$params" | jq --arg c "$check" '. + {check: $c}')"
+      [ -n "$check_script_set" ] && params="$(echo "$params" | jq --arg c "$check_script" '. + {check_script: $c}')"
+      [ -n "$check_due" ] && params="$(echo "$params" | jq --arg c "$check_due" '. + {check_due: $c}')"
+      [ -n "$check_timeout" ] && params="$(echo "$params" | jq --arg c "$check_timeout" '. + {check_timeout: $c}')"
       foci-call "$(jq -nc --argjson p "$params" '{"tool":"todo","params":$p}')"
       ;;
     list)
@@ -1559,6 +1571,11 @@ func generateShellFunc(t *Tool) string {
       [ -n "$remove_tag" ] && params="$(echo "$params" | jq --arg g "$remove_tag" '. + {remove_tag: $g}')"
       [ -n "$status" ] && params="$(echo "$params" | jq --arg s "$status" '. + {status: $s}')"
       [ -n "$reason" ] && params="$(echo "$params" | jq --arg r "$reason" '. + {reason: $r}')"
+      [ -n "$check_set" ] && params="$(echo "$params" | jq --arg c "$check" '. + {check: $c}')"
+      [ -n "$check_script_set" ] && params="$(echo "$params" | jq --arg c "$check_script" '. + {check_script: $c}')"
+      [ -n "$check_due" ] && params="$(echo "$params" | jq --arg c "$check_due" '. + {check_due: $c}')"
+      [ -n "$check_timeout" ] && params="$(echo "$params" | jq --arg c "$check_timeout" '. + {check_timeout: $c}')"
+      [ -n "$check_cancel" ] && params="$(echo "$params" | jq '. + {check_cancel: true}')"
       foci-call "$(jq -nc --argjson p "$params" '{"tool":"todo","params":$p}')"
       ;;
     remove)

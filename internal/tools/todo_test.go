@@ -16,7 +16,7 @@ func TestTodoToolBatchTransitionDone(t *testing.T) {
 	// Proves that multiple IDs can be transitioned to done in a single call using the ids array.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id1, _ := store.Add("agent1", "Task 1", "high", "")
 	id2, _ := store.Add("agent1", "Task 2", "medium", "")
@@ -46,7 +46,7 @@ func TestTodoToolBatchEdit(t *testing.T) {
 	// Proves that batch edit updates all specified items to the new priority simultaneously.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id1, _ := store.Add("agent1", "Task 1", "high", "")
 	id2, _ := store.Add("agent1", "Task 2", "medium", "")
@@ -77,7 +77,7 @@ func TestTodoToolEditAppend(t *testing.T) {
 	// Canonical bare-tool path: action=edit with append=true appends to text.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "First", "medium", "")
 	params := map[string]interface{}{
@@ -99,7 +99,7 @@ func TestTodoToolEditAppendDefaultsReplace(t *testing.T) {
 	// Without append (default false), text replaces — zero behaviour change.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "First", "medium", "")
 	params := map[string]interface{}{
@@ -121,7 +121,7 @@ func TestTodoToolEditTitlePrependsWhenNoneExists(t *testing.T) {
 	// the title prepended as a new bold line ahead of the untouched body.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "cause not established — investigation ongoing", "high", "")
 	params := map[string]interface{}{
@@ -144,7 +144,7 @@ func TestTodoToolEditTitleReplacesExistingTitleLine(t *testing.T) {
 	// editing title must swap only that line, leaving the body untouched.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "*cause not established*\n\nSee logs at 09:53.", "high", "")
 	params := map[string]interface{}{
@@ -166,7 +166,7 @@ func TestTodoToolEditTitleOnTitleOnlyItem(t *testing.T) {
 	// An item that is JUST a title (add --title with no body) stays title-only.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "*old headline*", "high", "")
 	params := map[string]interface{}{
@@ -189,7 +189,7 @@ func TestTodoToolEditEmptyTitleIsNoop(t *testing.T) {
 	// whole succeeds; only the title is left alone.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "*keep me*\n\nbody", "medium", "")
 	params := map[string]interface{}{
@@ -216,7 +216,7 @@ func TestTodoToolEditTitleRejectsAppend(t *testing.T) {
 	// a sensible meaning, so it's rejected rather than guessed at.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "body", "medium", "")
 	params := map[string]interface{}{
@@ -236,7 +236,7 @@ func TestTodoToolEditTitleWithTextReplace(t *testing.T) {
 	// NEW text, not the old one.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "*old title*\n\nold body", "medium", "")
 	params := map[string]interface{}{
@@ -258,7 +258,7 @@ func TestTodoToolEditAppendRequiresText(t *testing.T) {
 	// append=true with no text is rejected.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "First", "medium", "")
 	params := map[string]interface{}{
@@ -275,7 +275,7 @@ func TestTodoToolBatchRemove(t *testing.T) {
 	// Proves that batch remove deletes only the specified items, leaving others intact.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id1, _ := store.Add("agent1", "Task 1", "high", "")
 	id2, _ := store.Add("agent1", "Task 2", "medium", "")
@@ -303,7 +303,7 @@ func TestTodoToolBatchBothIdAndIds(t *testing.T) {
 	// Proves that providing both id and ids in the same request is rejected as ambiguous.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id1, _ := store.Add("agent1", "Task 1", "high", "")
 
@@ -325,7 +325,7 @@ func TestTodoToolBatchPartialFailure(t *testing.T) {
 	// failures without returning a Go error, allowing partial progress.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id1, _ := store.Add("agent1", "Task 1", "high", "")
 	invalidID := int64(9999)
@@ -356,7 +356,7 @@ func TestTodoToolSingleIdStillWorks(t *testing.T) {
 	// Proves backward compatibility: the singular id field still works for single-item transitions.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "Single task", "high", "")
 
@@ -385,7 +385,7 @@ func TestTodoToolGet(t *testing.T) {
 	// its ID, text, priority, and tag.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "Test task", "high", "urgent")
 
@@ -415,7 +415,7 @@ func TestTodoToolGetCompleted(t *testing.T) {
 	// Proves that getting a completed item shows the [x] marker and the close reason.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "Done task", "medium", "")
 	store.Complete("agent1", id, "finished")
@@ -440,7 +440,7 @@ func TestTodoToolGetNotFound(t *testing.T) {
 	// Proves that getting a non-existent ID returns an error.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	params := map[string]interface{}{
 		"action": "get",
@@ -456,7 +456,7 @@ func TestTodoToolGetMissingId(t *testing.T) {
 	// Proves that get without an id parameter returns a validation error.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	params := map[string]interface{}{
 		"action": "get",
@@ -471,7 +471,7 @@ func TestTodoToolGetWrongAgent(t *testing.T) {
 	// Proves that an agent cannot retrieve todo items belonging to a different agent, enforcing ownership.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent2", "Other agent task", "high", "")
 
@@ -489,7 +489,7 @@ func TestTodoToolTransitionDropped(t *testing.T) {
 	// Proves that transitioning to "dropped" marks the item as dropped and it appears in the dropped list.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "Will drop", "medium", "")
 
@@ -517,7 +517,7 @@ func TestTodoToolTransitionReopen(t *testing.T) {
 	// Proves that transitioning a completed item back to "open" clears completed_at and close_reason.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "Reopen me", "high", "")
 	store.Complete("agent1", id, "done prematurely")
@@ -556,7 +556,7 @@ func TestTodoToolReopenAction(t *testing.T) {
 	// worked), so this reproduces the reported gap.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "Reopen me via canonical action", "high", "")
 	store.Complete("agent1", id, "closed too soon")
@@ -590,7 +590,7 @@ func TestTodoToolStartAction(t *testing.T) {
 	// #1437) transitions an open item to started.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "Start me via canonical action", "medium", "")
 
@@ -616,7 +616,7 @@ func TestTodoToolTransitionAliases(t *testing.T) {
 	// Proves that "cancelled" and "canceled" are accepted as aliases for "dropped".
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	for _, alias := range []string{"cancelled", "canceled"} {
 		id, _ := store.Add("agent1", "Task for "+alias, "medium", "")
@@ -642,7 +642,7 @@ func TestTodoToolTransitionMissingReason(t *testing.T) {
 	// Proves that transitioning to "done" without a reason is rejected as a validation error.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "No reason", "medium", "")
 
@@ -661,7 +661,7 @@ func TestTodoToolCompleteBackCompat(t *testing.T) {
 	// Proves that the legacy "complete" action still works as an alias for transitioning to "done".
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "Old style", "medium", "")
 
@@ -685,7 +685,7 @@ func TestTodoToolStartedAliases(t *testing.T) {
 	// Proves that all started aliases (wip, in_progress, working, in-progress, etc.) normalize to "started".
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	for _, alias := range []string{"started", "in_progress", "in-progress", "wip", "working"} {
 		id, _ := store.Add("agent1", "Task for "+alias, "medium", "")
@@ -710,7 +710,7 @@ func TestTodoToolStartedMarker(t *testing.T) {
 	// Proves that a started item shows the [>] marker when retrieved.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "Active task", "high", "")
 	store.Transition("agent1", id, "started", "")
@@ -732,7 +732,7 @@ func TestTodoToolStartedNoReasonRequired(t *testing.T) {
 	// Proves that transitioning to started does not require a reason, unlike done/dropped.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "Start working", "medium", "")
 
@@ -752,7 +752,7 @@ func TestTodoToolStatusFilterStarted(t *testing.T) {
 	// and excludes open items.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id1, _ := store.Add("agent1", "Open task", "medium", "")
 	id2, _ := store.Add("agent1", "WIP task", "medium", "")
@@ -784,7 +784,7 @@ func TestTodoToolListTruncationNotice(t *testing.T) {
 	// tell "no more matches" from "44% of them didn't fit".
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	for i := 0; i < 5; i++ {
 		store.Add("agent1", "Task", "medium", "")
@@ -836,7 +836,7 @@ func TestTodoToolSearchTruncationNotice(t *testing.T) {
 
 	store := newTestTodoStore(t)
 	store.SetSearchIndex(idx)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	for i := 0; i < 5; i++ {
 		store.Add("agent1", "Deploy the new release", "medium", "")
@@ -879,7 +879,7 @@ func TestTodoToolListWithSort(t *testing.T) {
 	// most-recently-modified first.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id1, _ := store.Add("agent1", "First", "medium", "")
 	time.Sleep(time.Millisecond)
@@ -945,7 +945,7 @@ func TestTodoToolListDefaultExcludesDoneDropped(t *testing.T) {
 	// Verifies that list without a status filter excludes done and dropped items.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	store.Add("agent1", "Open task", "medium", "")
 	id2, _ := store.Add("agent1", "Done task", "medium", "")
@@ -978,7 +978,7 @@ func TestTodoToolListAllIncludesDoneDropped(t *testing.T) {
 	// Verifies that list with status=all includes done and dropped items.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	store.Add("agent1", "Open task", "medium", "")
 	id2, _ := store.Add("agent1", "Done task", "medium", "")
@@ -1006,7 +1006,7 @@ func TestTodoToolListDefaultNoActive(t *testing.T) {
 	// Verifies that list with no active items shows appropriate message.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id1, _ := store.Add("agent1", "Done task", "medium", "")
 	store.Complete("agent1", id1, "finished")
@@ -1126,7 +1126,7 @@ func TestTodoToolPriorityAliasesCoercedOrRejected(t *testing.T) {
 	// rejects an unmappable one before a bulk edit touches any item.
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	result, err := executeTodoTool(tool, map[string]interface{}{"action": "add", "text": "t", "priority": "Med"})
 	if err != nil {
@@ -1162,7 +1162,7 @@ func TestTodoToolEditTagNamesRemovedTags(t *testing.T) {
 	// silently unless the result says so (Dick, 2026-09-30).
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	id, _ := store.Add("agent1", "Task", "medium", "codex,foci")
 	result, err := executeTodoTool(tool, map[string]interface{}{
@@ -1196,7 +1196,7 @@ func TestTodoToolEditTagNamesRemovedTags(t *testing.T) {
 func TestTodoToolEditAddRemoveTag(t *testing.T) {
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	a, _ := store.Add("agent1", "A", "medium", "foci,bug")
 	b, _ := store.Add("agent1", "B", "medium", "codex")
@@ -1272,7 +1272,7 @@ func TestTodoClosingRequiresReason(t *testing.T) {
 
 	for _, action := range []string{"complete", "drop"} {
 		store := newTestTodoStore(t)
-		tool := NewTodoTool(store, "agent1")
+		tool := NewTodoTool(store, "agent1", nil)
 		id, _ := store.Add("agent1", "needs a reason", "medium", "")
 
 		_, err := executeTodoTool(tool, map[string]interface{}{"action": action, "id": id})
@@ -1290,7 +1290,7 @@ func TestTodoClosingRequiresReason(t *testing.T) {
 
 	for _, action := range []string{"reopen", "start"} {
 		store := newTestTodoStore(t)
-		tool := NewTodoTool(store, "agent1")
+		tool := NewTodoTool(store, "agent1", nil)
 		id, _ := store.Add("agent1", "no reason needed", "medium", "")
 
 		if _, err := executeTodoTool(tool, map[string]interface{}{"action": action, "id": id}); err != nil {

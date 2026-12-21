@@ -130,7 +130,7 @@ func TestShellFuncBodiesOmitTodoFlagActions(t *testing.T) {
 func TestTodoHelpFlagActionsPinned(t *testing.T) {
 	t.Parallel()
 	store := newTestTodoStore(t)
-	help := generateHelpText(NewTodoTool(store, "agent-help"))
+	help := generateHelpText(NewTodoTool(store, "agent-help", nil))
 	for _, pin := range []struct{ flag, want string }{
 		{"--text", "[actions: add, complete, drop, edit]"},
 		// #3392 added edit (edit --status runs the verb for the status).

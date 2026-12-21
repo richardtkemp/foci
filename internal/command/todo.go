@@ -191,6 +191,12 @@ func parseListArgs(a *todoArgs, tokens []string) {
 			a.status = "dropped"
 		case "started":
 			a.status = "started"
+		case memory.StatusChecking:
+			// #3505: the todos a pending check hides from the others.
+			a.status = memory.StatusChecking
+			if a.sort == "priority" {
+				a.sort = "due"
+			}
 
 		// Sort tokens
 		case "created":
@@ -315,7 +321,7 @@ func parseGetArgs(a *todoArgs, tokens []string) {
 
 		switch lower {
 		case "open", "done", "closed", "complete", "completed", "finish", "finished",
-			"all", "active", "dropped", "started",
+			"all", "active", "dropped", "started", memory.StatusChecking,
 			"created", "updated", "priority",
 			"reverse":
 			// Re-use parseListArgs logic for this single token.
@@ -722,7 +728,20 @@ func todoStatsCmd(store *memory.TodoStore, agentID string, args todoArgs) (Respo
 	tagCounts := map[string]int{}
 	tagStatus := args.status // default "active" from parser
 	for _, item := range items {
-		statusCounts[item.Status]++
+		// #3505: a todo a pending check hides counts as "checking", not as
+		// open or started, and is not an active one.
+		pending := item.Check.Pending() && item.Status != "done" && item.Status != "dropped"
+		if pending {
+			statusCounts[memory.StatusChecking]++
+		} else {
+			statusCounts[item.Status]++
+		}
+		if pending && tagStatus != "" && tagStatus != memory.StatusChecking {
+			continue
+		}
+		if !pending && tagStatus == memory.StatusChecking {
+			continue
+		}
 		if !matchesStatus(item.Status, tagStatus) {
 			continue
 		}
@@ -742,7 +761,7 @@ func todoStatsCmd(store *memory.TodoStore, agentID string, args todoArgs) (Respo
 		{Header: "Count", Align: display.AlignRight},
 	}
 	var statusRows [][]string
-	for _, s := range []string{"open", "started", "done", "dropped"} {
+	for _, s := range []string{"open", "started", memory.StatusChecking, "done", "dropped"} {
 		if c := statusCounts[s]; c > 0 {
 			statusRows = append(statusRows, []string{s, strconv.Itoa(c)})
 		}
@@ -785,7 +804,7 @@ func matchesStatus(itemStatus, filter string) bool {
 	switch filter {
 	case "":
 		return true
-	case "active":
+	case "active", memory.StatusChecking:
 		return itemStatus == "open" || itemStatus == "started"
 	default:
 		return itemStatus == filter
@@ -811,6 +830,9 @@ func formatTodoDetail(item *memory.TodoItem) string {
 	}
 	if item.CloseReason != "" {
 		sb.WriteString(fmt.Sprintf("  Reason:   %s\n", item.CloseReason))
+	}
+	if item.Check != nil {
+		sb.WriteString("  " + tools.TodoCheckSummary(item.Check) + "\n")
 	}
 	return strings.TrimRight(sb.String(), "\n")
 }

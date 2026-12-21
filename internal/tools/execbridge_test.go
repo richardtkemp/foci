@@ -1134,7 +1134,7 @@ func TestTodoActionAliases(t *testing.T) {
 func TestTodoActionAliasEndToEnd(t *testing.T) {
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent-alias")
+	tool := NewTodoTool(store, "agent-alias", nil)
 
 	params := map[string]interface{}{
 		"action":   "create",
@@ -1184,7 +1184,7 @@ func TestTodoShowAliasesToGet(t *testing.T) {
 	// End-to-end: dispatching action "show" through the real tool callback
 	// must return the same result as "get" for the same item.
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent-show")
+	tool := NewTodoTool(store, "agent-show", nil)
 	id, err := store.Add("agent-show", "show-alias-test item", "medium", "")
 	if err != nil {
 		t.Fatalf("add: %v", err)
@@ -2593,7 +2593,7 @@ func TestTodoShellFunc_EditAddRemoveTag(t *testing.T) {
 func TestTodoHelpFlagActionsDerivedFromAllowlist(t *testing.T) {
 	t.Parallel()
 	store := newTestTodoStore(t)
-	help := generateHelpText(NewTodoTool(store, "agent-help"))
+	help := generateHelpText(NewTodoTool(store, "agent-help", nil))
 
 	// --status belongs to list and search (#2817), and to edit, where it runs
 	// the verb for the status (#3392); not to list-all, which IS list with

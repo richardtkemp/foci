@@ -22,10 +22,10 @@ foci keeps state in SQLite. Your tools (`foci_todo`, `foci_remind`, `foci_memory
 | Database | Table(s) | Contents |
 |----------|----------|----------|
 | `conversation.db` | `messages` | Telegram/Discord send/receive log (NOT the session history — that's the JSONL store). |
-| `todo.db` | `todos` | Todo items (`foci_todo`). One content column, `text` — there is NO title or body column. |
+| `todo.db` | `todos` | Todo items (`foci_todo`). One content column, `text` — there is NO title or body column. A todo's scheduled check lives in the same row, in the `check_*` columns (`check_state`: `approval`/`scheduled` hide the todo; `green`/`red`/`failed`/`denied`/`cancelled` after; `check_due_at`, `check_commands` JSON, `check_script` + `check_script_hash`, approval and report fields). |
 | `tasklist.db` | `tasks` | Task-list items (the Task* tools). |
 | `scratchpad.db` | `scratchpad` | Working notes. |
-| `reminders.db` | `reminders`, `checks` | Scheduled reminders (`foci_remind`) and scheduled checks (`foci_check`: commands, due time, approval state, a pending report). |
+| `reminders.db` | `reminders` | Scheduled reminders (`foci_remind`). |
 | `tool_details.db` | `tool_call_details` | Tool-call display data for inline buttons. |
 | `memory.db` | `memory_fts`, `memory_meta` | FTS5 full-text index over your memory sources (powers `foci_memory_search`). |
 | `search.bleve/` | — | Bleve search index (alternative search backend). |

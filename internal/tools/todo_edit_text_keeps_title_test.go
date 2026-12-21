@@ -25,7 +25,7 @@ func TestTodoToolEditTextKeepsTitle(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			store := newTestTodoStore(t)
-			tool := NewTodoTool(store, "agent1")
+			tool := NewTodoTool(store, "agent1", nil)
 			id, _ := store.Add("agent1", c.old, "medium", "")
 			if _, err := executeTodoTool(tool, map[string]interface{}{"action": "edit", "id": id, "text": c.text}); err != nil {
 				t.Fatalf("edit: %v", err)
@@ -42,7 +42,7 @@ func TestTodoToolEditTextKeepsTitle(t *testing.T) {
 func TestTodoToolEditTextKeepsEachTitleInBulk(t *testing.T) {
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 	id1, _ := store.Add("agent1", "*one*\n\nb1", "medium", "")
 	id2, _ := store.Add("agent1", "*two*", "medium", "")
 	id3, _ := store.Add("agent1", "untitled", "medium", "")
@@ -60,7 +60,7 @@ func TestTodoToolEditTextKeepsEachTitleInBulk(t *testing.T) {
 func TestTodoToolEditAppendKeepsTitleUnchanged(t *testing.T) {
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 	id, _ := store.Add("agent1", "*t*\n\nbody", "medium", "")
 	if _, err := executeTodoTool(tool, map[string]interface{}{"action": "edit", "id": id, "text": "more", "append": true}); err != nil {
 		t.Fatalf("edit: %v", err)
@@ -75,7 +75,7 @@ func TestTodoToolEditAppendKeepsTitleUnchanged(t *testing.T) {
 func TestTodoToolEditTextKeepsTitleSummary(t *testing.T) {
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 	id, _ := store.Add("agent1", "*keep me*\n\nold body", "medium", "")
 	out, err := executeTodoTool(tool, map[string]interface{}{"action": "edit", "id": id, "text": "new body"})
 	if err != nil {

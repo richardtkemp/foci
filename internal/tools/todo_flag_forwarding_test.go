@@ -61,6 +61,12 @@ var todoFlagForward = map[string]todoFlagForwardCase{
 	"edit --note":        {"more", "text"},
 	"edit --notes":       {"more", "text"},
 	"--remove-tag":       {"x", "remove_tag"},
+	// #3505: a todo's scheduled check.
+	"--check":         {"true", "check"},
+	"--check-script":  {"/s.sh", "check_script"},
+	"--check-due":     {"2h", "check_due"},
+	"--check-timeout": {"90s", "check_timeout"},
+	"--check-cancel":  {"", "check_cancel"},
 }
 
 // todoFlagForwardBase returns the arguments that make a call for action

@@ -80,7 +80,7 @@ func TestTodoShellHelpListsDoneAndEditStatus(t *testing.T) {
 func TestTodoEditStatusRunsVerb(t *testing.T) {
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "a")
+	tool := NewTodoTool(store, "a", nil)
 	id, _ := store.Add("a", "body", "low", "")
 
 	// A close without a reason is refused like complete, and the edit

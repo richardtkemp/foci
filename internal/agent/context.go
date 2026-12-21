@@ -564,7 +564,7 @@ func nudgesAllowed(ts *TurnState) bool {
 //   - webhook: an inbound webhook POST
 //   - branch: an external branch turn (foci branch CLI / HTTP /branch)
 //   - wake: a self-scheduled wakeup (remind wake=true)
-//   - check: the report of a scheduled check that went red or failed (foci_check, #3504)
+//   - check: the report of a scheduled check that went red or failed (a todo's check, #3505)
 //   - background: a periodic self-maintenance tick (keepalive/reflection/consolidation)
 //   - memory: a memory-maintenance write (post-compaction, session-end)
 //   - jit-memory: memory notes foci found for a chat message (#3175)

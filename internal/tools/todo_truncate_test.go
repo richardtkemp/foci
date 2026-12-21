@@ -37,7 +37,7 @@ func newSearchableTodoStore(t *testing.T) *memory.TodoStore {
 func TestTodoTruncate_UnpipedMarkdownDefault(t *testing.T) {
 	t.Parallel()
 	store := newSearchableTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 	long := "*Long one*\n\n" + strings.Repeat("abcdefghi ", 100) // 1012 chars
 	id, _ := store.Add("agent1", long, "medium", "")
 	shortID, _ := store.Add("agent1", "short item", "medium", "")
@@ -70,7 +70,7 @@ func TestTodoTruncate_UnpipedMarkdownDefault(t *testing.T) {
 func TestTodoTruncate_ZeroAndExplicit(t *testing.T) {
 	t.Parallel()
 	store := newSearchableTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 	long := strings.Repeat("xyz ", 200) // 800 chars
 	store.Add("agent1", long, "medium", "")
 
@@ -87,7 +87,7 @@ func TestTodoTruncate_ZeroAndExplicit(t *testing.T) {
 func TestTodoTruncate_PipedDefaultIsFull(t *testing.T) {
 	t.Parallel()
 	store := newSearchableTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 	longTitle := strings.Repeat("T", 150)
 	body := strings.Repeat("word ", 200) + "\nsecond paragraph"
 	store.Add("agent1", "*"+longTitle+"*\n\n"+body, "medium", "")

@@ -1,21 +1,26 @@
-// Package checks runs scheduled checks (#3504, foci_check): a list of shell
-// commands run at a set time with no model. Exit 0 from every command is
-// green: the check closes, one log line records it, and nothing reaches the
-// user. A non-zero exit (red), or a command that could not run to its end
-// (failed: an error, a timeout, a refusal), opens a new chat for the check
-// whose first message is the brief: the check, why it exists, its commands
-// and their output.
+// Package checks runs the scheduled checks of todos (#3505). A check is an
+// attribute of a todo (memory.TodoCheck, in the todo's row): a list of shell
+// commands foci runs at a set time with no model. While it waits the todo is
+// hidden from the open listings. Exit 0 from every command is green: the
+// todo closes with the output as its reason, one log line records it, and
+// nothing reaches the user. A non-zero exit (red), or a command that could
+// not run to its end (failed: an error, a timeout, a refusal), puts the todo
+// back in the open listings and opens a new chat whose first message is the
+// brief: the todo, its commands and their output.
 //
-// Dick's rulings (2026-12-21): a new kind of scheduled item beside wakes,
-// stored and restart-surviving like them (memory.CheckStore, in the
-// reminders database), run like a shell job (the agent's shell-job runner,
-// under its own permission rules); commands only, never a model judgment;
-// one check per issue, every command run and reported; the output follows
-// the shell tool's output rules (whole, or a summary and the saved file when
-// long); a command outside the agent's permission rules needs the user's
-// approval, asked at creation in the owning session's chat and never lost
-// (no timeout; after 24 h unanswered it moves to the agent's default chat,
-// and again every 24 h). A script's content is pinned by hash at creation.
+// Dick's rulings for #3504 (2026-12-21) still hold: stored and
+// restart-surviving like wakes (a check due while foci was down runs at the
+// next start); run like a shell job (the agent's shell-job runner, under its
+// own permission rules); commands only, never a model judgment; one check
+// per issue, every command run and reported; the output follows the shell
+// tool's output rules (whole, or a summary and the saved file when long); a
+// command outside the agent's permission rules needs the user's approval,
+// asked at creation in the owning session's chat and never lost (no timeout;
+// after 24 h unanswered it moves to the agent's default chat, and again
+// every 24 h). A script's content is pinned by hash. #3505 (2026-12-21):
+// checks are part of the todo system, not a tool of their own; editing the
+// check's commands or script needs approval again, editing the todo's text
+// does not.
 //
 // The engine holds no model and no platform: the gateway hands it the
 // runner, the rules, the approval prompts and the report delivery (Deps).
@@ -33,7 +38,6 @@ import (
 	"sync"
 	"time"
 
-	"foci/internal/delegator/sessionenv"
 	"foci/internal/log"
 	"foci/internal/memory"
 	"foci/internal/session"
@@ -58,23 +62,25 @@ const (
 // Prompter shows and withdraws approval requests (the gateway's chat
 // prompts). A prompt never expires on its own: the engine moves it.
 type Prompter interface {
-	// Ask shows c's approval request in target's chat, or the next chat up
-	// when target's cannot show it. answer is called at most once, with the
-	// user's choice. It returns the session whose chat shows the request
-	// and the platform message id of the prompt ("" when unknown).
-	Ask(c memory.Check, target string, answer func(approved bool)) (shownIn, msgID string, err error)
-	// Restore re-registers the buttons of c's request shown before a
-	// restart (c.ApprovalTarget, c.ApprovalMsgID), so it can still be
+	// Ask shows the approval request of item's check in target's chat, or
+	// the next chat up when target's cannot show it. answer is called at
+	// most once, with the user's choice. It returns the session whose chat
+	// shows the request and the platform message id of the prompt ("" when
+	// unknown).
+	Ask(item memory.TodoItem, target string, answer func(approved bool)) (shownIn, msgID string, err error)
+	// Restore re-registers the buttons of a request shown before a restart
+	// (item.Check.ApprovalTarget, ApprovalMsgID), so it can still be
 	// answered.
-	Restore(c memory.Check, answer func(approved bool))
-	// Withdraw takes c's request down, leaving text in its place.
+	Restore(item memory.TodoItem, answer func(approved bool))
+	// Withdraw takes todo id's request down, leaving text in its place.
 	Withdraw(id int64, text string)
 }
 
 // Deps is what the engine needs from the gateway.
 type Deps struct {
 	AgentID string
-	Store   *memory.CheckStore
+	// Todos is the agent's todo store, where the checks live.
+	Todos *memory.TodoStore
 	// Judge applies the agent's permission rules to one command, as a shell
 	// job's command is judged (tools.ShellJobEnv.Check).
 	Judge func(sessionKey, command string) tools.ShellJobCheck
@@ -88,14 +94,10 @@ type Deps struct {
 	// turn there with brief as its message. done is called once that turn
 	// has run (ran=true) or will not run now (ran=false: foci is stopping,
 	// so the report is kept for the next start).
-	Report func(c memory.Check, session, brief string, done func(ran bool))
+	Report func(item memory.TodoItem, session, brief string, done func(ran bool))
 	// Notify tells session something the agent must know (a check the user
 	// denied). nil = log only.
 	Notify func(session, text string)
-	// TodoExists and CloseTodo read and close the agent's todos. nil = a
-	// check cannot name a todo.
-	TodoExists func(id int64) error
-	CloseTodo  func(id int64, reason string) error
 	// DefaultSession is the agent's default session, where an unanswered
 	// approval request moves.
 	DefaultSession func() string
@@ -105,116 +107,143 @@ type Deps struct {
 	ReparentAfter time.Duration
 }
 
-// Engine schedules and runs one agent's checks.
+// Engine schedules and runs one agent's todo checks.
 type Engine struct {
 	d   Deps
 	ctx context.Context
 
 	mu sync.Mutex
-	// due holds the timer of every armed check: the entry is the check's
-	// claim, removed under mu by whichever of fire and cancel gets it first.
+	// due holds the timer of every armed check, by todo id: the entry is the
+	// check's claim, removed under mu by whichever of fire and a change gets
+	// it first.
 	due map[int64]*time.Timer
 	// moves holds the timer that moves an unanswered approval request.
 	moves map[int64]*time.Timer
-	// running marks a check whose commands run now.
+	// running marks a todo whose check's commands run now.
 	running map[int64]bool
 }
 
-// New builds an agent's engine. ctx ends with the agent: a timer that fires
-// after it runs nothing, and a check cut short is left to run again at the
-// next start.
+var _ tools.TodoChecks = (*Engine)(nil)
+
+// New builds an agent's engine and registers it with the todo store, so a
+// todo closed or removed by any path (the tool, /todo, foci todo done) stops
+// its check. ctx ends with the agent: a timer that fires after it runs
+// nothing, and a check cut short is left to run again at the next start.
 func New(ctx context.Context, d Deps) *Engine {
 	if d.ReparentAfter <= 0 {
 		d.ReparentAfter = DefaultReparentAfter
 	}
-	return &Engine{d: d, ctx: ctx, due: map[int64]*time.Timer{}, moves: map[int64]*time.Timer{}, running: map[int64]bool{}}
+	e := &Engine{d: d, ctx: ctx, due: map[int64]*time.Timer{}, moves: map[int64]*time.Timer{}, running: map[int64]bool{}}
+	d.Todos.SetCheckObserver(func(agentID string, id int64, prev memory.TodoCheck) {
+		if agentID == d.AgentID {
+			e.ended(id, prev)
+		}
+	})
+	return e
 }
 
-// Spec is a new check as the tool gives it.
-type Spec struct {
-	Title, Why string
-	Due        time.Time
-	Commands   []string
-	Script     string
-	TodoID     int64
-	Timeout    time.Duration
+// todoTitle is a todo's headline.
+func todoTitle(item memory.TodoItem) string {
+	title, _ := tools.SplitTodoTitle(item.Text)
+	return strings.TrimSpace(title)
 }
 
-// AllCommands is the command list check c runs: its commands, then its
-// script when it has one.
-func AllCommands(c memory.Check) []string {
-	all := append([]string(nil), c.Commands...)
-	if c.Script != "" {
-		all = append(all, sessionenv.ShellQuote(c.Script))
-	}
-	return all
+// label names todo item's check in logs and labels.
+func label(item memory.TodoItem) string {
+	return fmt.Sprintf("todo #%d %q", item.ID, todoTitle(item))
 }
 
-// Add validates spec, judges its commands by the agent's rules and stores
-// the check: armed when every command is inside the rules, else waiting for
-// the user's approval, asked now in sessionKey's chat. A command a rule
-// refuses refuses the whole check. It returns the stored check.
-func (e *Engine) Add(sessionKey string, spec Spec) (memory.Check, error) {
-	c := memory.Check{
-		AgentID: e.d.AgentID, SessionKey: sessionKey,
-		Title: strings.TrimSpace(spec.Title), Why: strings.TrimSpace(spec.Why),
-		Commands: spec.Commands, TodoID: spec.TodoID, Timeout: spec.Timeout, DueAt: spec.Due,
+// Set gives todo id the check spec describes, merged into the check it has:
+// a field spec does not give keeps its value, so a due time alone re-times
+// a pending check, or re-arms one that already ran. The commands are judged
+// by the agent's rules for sessionKey (which becomes the owning session): a
+// command a rule refuses refuses the change; one no rule allows needs the
+// user's approval, asked now in sessionKey's chat. An approval stays only
+// while the commands and the script content are the ones approved.
+func (e *Engine) Set(sessionKey string, id int64, spec tools.TodoCheckSpec) (memory.TodoCheck, error) {
+	item, err := e.d.Todos.Get(e.d.AgentID, id)
+	if err != nil {
+		return memory.TodoCheck{}, err
 	}
-	if c.Title == "" {
-		return c, errors.New("a check needs a title")
+	if item.Status == "done" || item.Status == "dropped" {
+		return memory.TodoCheck{}, fmt.Errorf("todo #%d is %s; reopen it first", id, item.Status)
 	}
-	if c.Why == "" {
-		return c, errors.New("a check needs --why: the PR, ruling or reason it confirms")
+	prev := item.Check
+	var c memory.TodoCheck
+	if prev != nil {
+		c = *prev
+		c.Commands = append([]string(nil), prev.Commands...)
 	}
-	if len(c.Commands) == 0 && spec.Script == "" {
-		return c, errors.New("a check needs at least one command, or a script")
+	if spec.CommandsSet {
+		c.Commands = spec.Commands
+	}
+	if spec.ScriptSet {
+		c.Script, c.ScriptHash = "", ""
+		if spec.Script != "" {
+			if c.Script, c.ScriptHash, err = e.pinScript(spec.Script); err != nil {
+				return c, err
+			}
+		}
+	}
+	switch {
+	case !spec.Due.IsZero():
+		c.DueAt = spec.Due
+	case !prev.Pending():
+		return c, fmt.Errorf("todo #%d: give check_due: when the check runs (2h, 3d, 2026-12-22 09:00)", id)
+	}
+	if spec.Timeout != 0 {
+		c.Timeout = spec.Timeout
 	}
 	if c.Timeout == 0 {
 		c.Timeout = DefaultTimeout
 	}
 	if c.Timeout < 0 || c.Timeout > MaxTimeout {
-		return c, fmt.Errorf("timeout %s is outside (0, %s]", c.Timeout, MaxTimeout)
+		return c, fmt.Errorf("check_timeout %s is outside (0, %s]", c.Timeout, MaxTimeout)
 	}
-	if spec.Script != "" {
-		path, hash, err := e.pinScript(spec.Script)
-		if err != nil {
-			return c, err
-		}
-		c.Script, c.ScriptHash = path, hash
+	if len(c.Commands) == 0 && c.Script == "" {
+		return c, errors.New("a check needs at least one command (check, one per line), or a check_script")
 	}
-	if c.TodoID != 0 {
-		if e.d.TodoExists == nil || e.d.CloseTodo == nil {
-			return c, errors.New("this agent has no todo store, so a check cannot close a todo")
-		}
-		if err := e.d.TodoExists(c.TodoID); err != nil {
-			return c, fmt.Errorf("todo #%d: %w", c.TodoID, err)
-		}
-	}
-	var asks []string
-	for _, cmd := range AllCommands(c) {
-		v := e.d.Judge(sessionKey, cmd)
-		switch v.Verdict {
-		case tools.ShellJobDeny:
-			return c, fmt.Errorf("NOT stored: a rule refuses the command %q: %s", cmd, v.Reason)
-		case tools.ShellJobAsk:
-			asks = append(asks, fmt.Sprintf("%s: %s", cmd, v.Reason))
-		}
-	}
+	c.Session = sessionKey
+	c.Approved = prev != nil && prev.Approved && c.SameRun(prev)
+	c.ApprovalTarget, c.ApprovalMsgID, c.ApprovalWhy, c.ApprovalAskedAt = "", "", "", time.Time{}
+	c.Report, c.ReportSession, c.RanAt = "", "", time.Time{}
 	c.State = memory.CheckStateScheduled
-	if len(asks) > 0 {
-		c.State = memory.CheckStateApproval
-		c.ApprovalWhy = strings.Join(asks, "\n")
+	if !c.Approved {
+		var asks []string
+		for _, cmd := range tools.TodoCheckCommands(c) {
+			v := e.d.Judge(sessionKey, cmd)
+			switch v.Verdict {
+			case tools.ShellJobDeny:
+				return c, fmt.Errorf("check NOT set: a rule refuses the command %q: %s", cmd, v.Reason)
+			case tools.ShellJobAsk:
+				asks = append(asks, fmt.Sprintf("%s: %s", cmd, v.Reason))
+			}
+		}
+		if len(asks) > 0 {
+			c.State = memory.CheckStateApproval
+			c.ApprovalWhy = strings.Join(asks, "\n")
+		}
 	}
-	id, err := e.d.Store.Add(c)
-	if err != nil {
+
+	e.mu.Lock()
+	if e.running[id] {
+		e.mu.Unlock()
+		return c, fmt.Errorf("todo #%d's check is running now; change it after it has run", id)
+	}
+	e.stopLocked(id)
+	e.mu.Unlock()
+	if prev != nil && prev.State == memory.CheckStateApproval && prev.ApprovalTarget != "" {
+		e.d.Prompts.Withdraw(id, fmt.Sprintf("Check on %s was changed; this request no longer applies.", label(*item)))
+	}
+	if err := e.d.Todos.SetCheck(e.d.AgentID, id, c); err != nil {
 		return c, fmt.Errorf("store the check: %w", err)
 	}
-	c.ID = id
-	checkLog.Infof("check #%d %q stored by %s, due %s, %d command(s), state %s", id, c.Title, sessionKey, timeutil.Format(c.DueAt), len(AllCommands(c)), c.State)
+	item.Check = &c
+	checkLog.Infof("check on %s set by %s, due %s, %d command(s), state %s", label(*item), sessionKey, timeutil.Format(c.DueAt), len(tools.TodoCheckCommands(c)), c.State)
 	if c.State == memory.CheckStateScheduled {
-		e.arm(c)
+		e.arm(id, c.DueAt)
 	} else {
-		e.ask(c, sessionKey)
+		e.ask(*item, sessionKey)
 	}
 	return c, nil
 }
@@ -224,23 +253,23 @@ func (e *Engine) Add(sessionKey string, spec Spec) (memory.Check, error) {
 func (e *Engine) pinScript(path string) (abs, hash string, err error) {
 	if !strings.HasPrefix(path, "/") {
 		if e.d.WorkDir == "" {
-			return "", "", fmt.Errorf("script %q: give an absolute path", path)
+			return "", "", fmt.Errorf("check_script %q: give an absolute path", path)
 		}
 		path = e.d.WorkDir + "/" + path
 	}
 	st, err := os.Stat(path)
 	if err != nil {
-		return "", "", fmt.Errorf("script: %w", err)
+		return "", "", fmt.Errorf("check_script: %w", err)
 	}
 	if !st.Mode().IsRegular() {
-		return "", "", fmt.Errorf("script %s is not a regular file", path)
+		return "", "", fmt.Errorf("check_script %s is not a regular file", path)
 	}
 	if st.Mode().Perm()&0o111 == 0 {
-		return "", "", fmt.Errorf("script %s is not executable (chmod +x it, with a #! line)", path)
+		return "", "", fmt.Errorf("check_script %s is not executable (chmod +x it, with a #! line)", path)
 	}
 	h, err := hashFile(path)
 	if err != nil {
-		return "", "", fmt.Errorf("script: %w", err)
+		return "", "", fmt.Errorf("check_script: %w", err)
 	}
 	return path, h, nil
 }
@@ -259,40 +288,48 @@ func hashFile(path string) (string, error) {
 	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
-// List returns the agent's checks, soonest due first.
-func (e *Engine) List() ([]memory.Check, error) {
-	return e.d.Store.List(e.d.AgentID)
-}
-
-// Cancel removes a check that has not run: its timer stops and an approval
-// request still open is withdrawn.
-func (e *Engine) Cancel(id int64) (memory.Check, error) {
-	c, err := e.d.Store.Get(e.d.AgentID, id)
+// Cancel removes todo id's check: its timer stops and an approval request
+// still open is withdrawn. The todo shows in the open listings again.
+func (e *Engine) Cancel(id int64) (memory.TodoCheck, error) {
+	item, err := e.d.Todos.Get(e.d.AgentID, id)
 	if err != nil {
-		return c, err
+		return memory.TodoCheck{}, err
 	}
+	if item.Check == nil {
+		return memory.TodoCheck{}, fmt.Errorf("todo #%d has no check", id)
+	}
+	c := *item.Check
 	e.mu.Lock()
 	if e.running[id] {
 		e.mu.Unlock()
-		return c, fmt.Errorf("check #%d is running now; it cannot be cancelled", id)
-	}
-	if c.State == memory.CheckStateReporting {
-		e.mu.Unlock()
-		return c, fmt.Errorf("check #%d has already run; its report is in the chat %q", id, c.ReportSession)
+		return c, fmt.Errorf("todo #%d's check is running now; it cannot be removed until it has run", id)
 	}
 	e.stopLocked(id)
 	e.mu.Unlock()
-	if c.State == memory.CheckStateApproval {
-		e.d.Prompts.Withdraw(id, fmt.Sprintf("Check #%d %q was cancelled.", id, c.Title))
+	if c.State == memory.CheckStateApproval && c.ApprovalTarget != "" {
+		e.d.Prompts.Withdraw(id, fmt.Sprintf("Check on %s was removed.", label(*item)))
 	}
-	if _, err := e.d.Store.Delete(id); err != nil {
-		return c, fmt.Errorf("delete check #%d: %w", id, err)
+	if err := e.d.Todos.ClearCheck(e.d.AgentID, id); err != nil {
+		return c, fmt.Errorf("remove the check of todo #%d: %w", id, err)
 	}
-	checkLog.Infof("check #%d %q cancelled", id, c.Title)
+	checkLog.Infof("check on %s removed", label(*item))
 	return c, nil
 }
 
-// stopLocked stops check id's timers. e.mu must be held.
+// ended is the todo store's word that a todo close or remove cancelled
+// todo id's pending check: its timers stop and its approval request goes.
+// A run already under way finds the check cancelled and records nothing.
+func (e *Engine) ended(id int64, prev memory.TodoCheck) {
+	e.mu.Lock()
+	e.stopLocked(id)
+	e.mu.Unlock()
+	if prev.State == memory.CheckStateApproval && prev.ApprovalTarget != "" {
+		e.d.Prompts.Withdraw(id, fmt.Sprintf("Todo #%d was closed, so its check will not run.", id))
+	}
+	checkLog.Infof("todo #%d closed or removed — its %s check is cancelled", id, prev.State)
+}
+
+// stopLocked stops todo id's timers. e.mu must be held.
 func (e *Engine) stopLocked(id int64) {
 	if t, ok := e.due[id]; ok {
 		t.Stop()
@@ -308,15 +345,15 @@ func (e *Engine) stopLocked(id int64) {
 // sessionKey's chat now: a depth leaf may not report while there are any
 // (#3504 rule 9), as reporting closes the chat the request is in.
 func (e *Engine) AwaitingApproval(sessionKey string) []string {
-	all, err := e.List()
+	all, err := e.d.Todos.ListChecks(e.d.AgentID)
 	if err != nil {
 		checkLog.Warnf("list checks for the approval gate: %v", err)
 		return nil
 	}
 	var out []string
-	for _, c := range all {
-		if c.State == memory.CheckStateApproval && c.ApprovalTarget == sessionKey {
-			out = append(out, fmt.Sprintf("check #%d %q", c.ID, c.Title))
+	for _, item := range all {
+		if c := item.Check; c.State == memory.CheckStateApproval && c.ApprovalTarget == sessionKey {
+			out = append(out, "check on "+label(item))
 		}
 	}
 	return out
@@ -327,26 +364,27 @@ func (e *Engine) AwaitingApproval(sessionKey string) []string {
 // re-registered (or asked, if it never reached a chat) and its move
 // re-timed, and a report not yet delivered is delivered.
 func (e *Engine) Restore() {
-	all, err := e.List()
+	all, err := e.d.Todos.ListChecks(e.d.AgentID)
 	if err != nil {
 		checkLog.Errorf("restore checks for %s: %v", e.d.AgentID, err)
 		return
 	}
-	for _, c := range all {
+	for _, item := range all {
+		c := item.Check
 		switch c.State {
 		case memory.CheckStateScheduled:
-			e.arm(c)
+			e.arm(item.ID, c.DueAt)
 		case memory.CheckStateApproval:
 			if c.ApprovalTarget == "" {
-				e.ask(c, c.SessionKey)
+				e.ask(item, c.Session)
 				continue
 			}
 			if c.ApprovalMsgID != "" {
-				e.d.Prompts.Restore(c, e.answer(c.ID))
+				e.d.Prompts.Restore(item, e.answer(item.ID))
 			}
-			e.armMove(c.ID, time.Until(c.ApprovalAskedAt.Add(e.d.ReparentAfter)))
-		case memory.CheckStateReporting:
-			e.deliver(c)
+			e.armMove(item.ID, time.Until(c.ApprovalAskedAt.Add(e.d.ReparentAfter)))
+		case memory.CheckStateRed, memory.CheckStateFailed:
+			e.deliver(item)
 		}
 	}
 	if len(all) > 0 {
@@ -354,61 +392,62 @@ func (e *Engine) Restore() {
 	}
 }
 
-// arm starts c's due timer.
-func (e *Engine) arm(c memory.Check) {
-	delay := max(time.Until(c.DueAt), 0)
+// arm starts todo id's due timer.
+func (e *Engine) arm(id int64, due time.Time) {
+	delay := max(time.Until(due), 0)
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if old, ok := e.due[c.ID]; ok {
+	if old, ok := e.due[id]; ok {
 		old.Stop()
 	}
 	var t *time.Timer
 	t = time.AfterFunc(delay, func() {
 		e.mu.Lock()
-		if e.due[c.ID] != t {
+		if e.due[id] != t {
 			e.mu.Unlock()
 			return // cancelled, or re-armed by a later call
 		}
-		delete(e.due, c.ID)
-		e.running[c.ID] = true
+		delete(e.due, id)
+		e.running[id] = true
 		e.mu.Unlock()
 		defer func() {
 			e.mu.Lock()
-			delete(e.running, c.ID)
+			delete(e.running, id)
 			e.mu.Unlock()
 		}()
-		e.fire(c.ID)
+		e.fire(id)
 	})
-	e.due[c.ID] = t
+	e.due[id] = t
 }
 
 // --- approval ---
 
-// ask posts c's approval request in target's chat (the owner's first, the
-// default chat on a move) and times its move. A request no chat could show
-// is tried again at the next move: it is never dropped.
-func (e *Engine) ask(c memory.Check, target string) {
-	shownIn, msgID, err := e.d.Prompts.Ask(c, target, e.answer(c.ID))
+// ask posts the approval request of item's check in target's chat (the
+// owner's first, the default chat on a move) and times its move. A request
+// no chat could show is tried again at the next move: it is never dropped.
+func (e *Engine) ask(item memory.TodoItem, target string) {
+	id := item.ID
+	shownIn, msgID, err := e.d.Prompts.Ask(item, target, e.answer(id))
 	now := time.Now()
 	if err != nil {
-		checkLog.Warnf("check #%d: approval request could not be shown in %s: %v", c.ID, target, err)
+		checkLog.Warnf("check on todo #%d: approval request could not be shown in %s: %v", id, target, err)
 		if def := e.defaultSession(); def != "" && def != target {
-			shownIn, msgID, err = e.d.Prompts.Ask(c, def, e.answer(c.ID))
+			shownIn, msgID, err = e.d.Prompts.Ask(item, def, e.answer(id))
 		}
 	}
 	if err != nil {
-		checkLog.Errorf("check #%d: approval request could not be shown in any chat (%v) — asking again in %s", c.ID, err, e.d.ReparentAfter)
-		e.armMove(c.ID, e.d.ReparentAfter)
+		checkLog.Errorf("check on todo #%d: approval request could not be shown in any chat (%v) — asking again in %s", id, err, e.d.ReparentAfter)
+		e.armMove(id, e.d.ReparentAfter)
 		return
 	}
-	if serr := e.d.Store.SetApprovalPrompt(c.ID, shownIn, now, msgID); serr != nil {
-		checkLog.Errorf("check #%d: record where its approval request is: %v", c.ID, serr)
+	if serr := e.d.Todos.SetCheckApprovalPrompt(e.d.AgentID, id, shownIn, now, msgID); serr != nil {
+		checkLog.Errorf("check on todo #%d: record where its approval request is: %v", id, serr)
 	}
-	checkLog.Infof("check #%d: approval asked in %s", c.ID, shownIn)
-	e.armMove(c.ID, e.d.ReparentAfter)
+	checkLog.Infof("check on todo #%d: approval asked in %s", id, shownIn)
+	e.armMove(id, e.d.ReparentAfter)
 }
 
-// armMove times the move of check id's approval request.
+// armMove times the move of todo id's approval request.
 func (e *Engine) armMove(id int64, after time.Duration) {
 	after = max(after, 0)
 	e.mu.Lock()
@@ -437,22 +476,23 @@ func (e *Engine) armMove(id int64, after time.Duration) {
 // agent's default chat (Dick 2026-12-21: "re-parent it into the agent's
 // default session, and again every 24 h until it is answered").
 func (e *Engine) move(id int64) {
-	c, err := e.d.Store.Get(e.d.AgentID, id)
-	if err != nil || c.State != memory.CheckStateApproval {
+	item, err := e.d.Todos.Get(e.d.AgentID, id)
+	if err != nil || item.Check == nil || item.Check.State != memory.CheckStateApproval {
 		return
 	}
+	c := item.Check
 	def := e.defaultSession()
 	if def == "" {
-		def = c.SessionKey
+		def = c.Session
 	}
 	if c.ApprovalTarget != "" {
-		e.d.Prompts.Withdraw(id, fmt.Sprintf("⏩ Check #%d %q: unanswered for %s, so the request was moved to session %s.", id, c.Title, e.d.ReparentAfter, def))
+		e.d.Prompts.Withdraw(id, fmt.Sprintf("⏩ Check on %s: unanswered for %s, so the request was moved to session %s.", label(*item), e.d.ReparentAfter, def))
 	}
-	checkLog.Infof("check #%d: approval request unanswered in %s for %s — moving it to %s", id, c.ApprovalTarget, e.d.ReparentAfter, def)
-	e.ask(c, def)
+	checkLog.Infof("check on todo #%d: approval request unanswered in %s for %s — moving it to %s", id, c.ApprovalTarget, e.d.ReparentAfter, def)
+	e.ask(*item, def)
 }
 
-// answer is the callback of check id's approval request.
+// answer is the callback of todo id's approval request.
 func (e *Engine) answer(id int64) func(approved bool) {
 	var once sync.Once
 	return func(approved bool) {
@@ -467,28 +507,29 @@ func (e *Engine) answered(id int64, approved bool) {
 		delete(e.moves, id)
 	}
 	e.mu.Unlock()
-	c, err := e.d.Store.Get(e.d.AgentID, id)
-	if err != nil || c.State != memory.CheckStateApproval {
+	item, err := e.d.Todos.Get(e.d.AgentID, id)
+	if err != nil || item.Check == nil || item.Check.State != memory.CheckStateApproval {
 		return
 	}
+	c := item.Check
 	if !approved {
-		if _, err := e.d.Store.Delete(id); err != nil {
-			checkLog.Errorf("check #%d: delete after the user denied it: %v", id, err)
+		if err := e.d.Todos.DenyCheck(e.d.AgentID, id); err != nil {
+			checkLog.Errorf("check on todo #%d: record the denial: %v", id, err)
+			return
 		}
-		checkLog.Infof("check #%d %q denied by the user — removed", id, c.Title)
+		checkLog.Infof("check on %s denied by the user", label(*item))
 		if e.d.Notify != nil {
-			e.d.Notify(c.SessionKey, fmt.Sprintf("Your check #%d %q was DENIED by the user, so it was removed and will not run.\nCommands:\n%s",
-				id, c.Title, strings.Join(AllCommands(c), "\n")))
+			e.d.Notify(c.Session, fmt.Sprintf("The check on your todo #%d %q was DENIED by the user, so it will not run. The todo is back in your open list.\nCommands:\n%s",
+				id, todoTitle(*item), strings.Join(tools.TodoCheckCommands(*c), "\n")))
 		}
 		return
 	}
-	if err := e.d.Store.Approve(id); err != nil {
-		checkLog.Errorf("check #%d: record the approval: %v", id, err)
+	if err := e.d.Todos.ApproveCheck(e.d.AgentID, id); err != nil {
+		checkLog.Errorf("check on todo #%d: record the approval: %v", id, err)
 		return
 	}
-	c.State, c.Approved = memory.CheckStateScheduled, true
-	checkLog.Infof("check #%d %q approved by the user — armed for %s", id, c.Title, timeutil.Format(c.DueAt))
-	e.arm(c)
+	checkLog.Infof("check on %s approved by the user — armed for %s", label(*item), timeutil.Format(c.DueAt))
+	e.arm(id, c.DueAt)
 }
 
 func (e *Engine) defaultSession() string {
@@ -540,64 +581,69 @@ func (r cmdResult) output() string {
 	return strings.TrimRight(out, "\n")
 }
 
-// fire runs check id now.
+// fire runs todo id's check now.
 func (e *Engine) fire(id int64) {
 	if e.ctx.Err() != nil {
 		return
 	}
-	c, err := e.d.Store.Get(e.d.AgentID, id)
+	item, err := e.d.Todos.Get(e.d.AgentID, id)
 	if err != nil {
-		if !errors.Is(err, memory.ErrCheckNotFound) {
-			checkLog.Errorf("check #%d: load: %v", id, err)
-		}
+		checkLog.Infof("check on todo #%d: not run: %v", id, err)
 		return
 	}
-	if c.State != memory.CheckStateScheduled {
+	c := item.Check
+	if c == nil || c.State != memory.CheckStateScheduled || item.Status == "done" || item.Status == "dropped" {
 		return
 	}
 	ran := time.Now()
-	results := e.runAll(c)
+	results := e.runAll(*c)
 	if e.ctx.Err() != nil {
-		// foci is stopping: the row stays armed and runs at the next start.
-		checkLog.Infof("check #%d cut short by shutdown — it runs again at the next start", id)
+		// foci is stopping: the check stays armed and runs at the next start.
+		checkLog.Infof("check on todo #%d cut short by shutdown — it runs again at the next start", id)
 		return
 	}
 	outcome := outcomeOf(results)
 	if outcome == Green {
-		e.green(c, ran, results)
+		e.green(*item, ran, results)
 		return
 	}
-	name := reportSessionName(c, outcome)
+	name := reportSessionName(*item, outcome)
 	sk, err := session.NamedIndependentSessionKey(e.d.AgentID, name)
 	if err != nil {
-		checkLog.Errorf("check #%d: report session name %q: %v", id, name, err)
+		checkLog.Errorf("check on todo #%d: report session name %q: %v", id, name, err)
 		return
 	}
-	c.Report = brief(c, ran, outcome, results)
-	c.ReportSession = sk
-	c.State = memory.CheckStateReporting
-	if err := e.d.Store.SetReporting(id, sk, c.Report); err != nil {
-		checkLog.Errorf("check #%d: store its report: %v", id, err)
+	state := memory.CheckStateRed
+	if outcome == Failed {
+		state = memory.CheckStateFailed
 	}
-	checkLog.Infof("check #%d %q is %s — opening %s", id, c.Title, outcome, sk)
-	e.deliver(c)
+	report := brief(*item, ran, outcome, results)
+	if err := e.d.Todos.CheckRan(e.d.AgentID, id, state, ran, sk, report); err != nil {
+		// The todo was closed, or its check changed, while it ran: what it
+		// was meant to confirm is no longer asked.
+		checkLog.Infof("check on %s was %s, but the todo or its check changed while it ran — not reported: %v", label(*item), outcome, err)
+		return
+	}
+	c.State, c.RanAt, c.ReportSession, c.Report = state, ran, sk, report
+	checkLog.Infof("check on %s is %s — todo back in the open list, opening %s", label(*item), outcome, sk)
+	e.deliver(*item)
 }
 
 // runAll runs every command of c in order, whatever the others exit with,
 // so the report names every failure (Dick: "every failed test, not only the
 // first").
-func (e *Engine) runAll(c memory.Check) []cmdResult {
-	cmds := AllCommands(c)
+func (e *Engine) runAll(c memory.TodoCheck) []cmdResult {
+	cmds := tools.TodoCheckCommands(c)
 	out := make([]cmdResult, 0, len(cmds))
-	ctx := tools.WithSessionKey(e.ctx, c.SessionKey)
+	ctx := tools.WithSessionKey(e.ctx, c.Session)
 	for i, cmd := range cmds {
 		r := cmdResult{Command: cmd}
 		isScript := c.Script != "" && i == len(cmds)-1
 		switch {
-		case isScript && !e.scriptUnchanged(c, &r):
+		case isScript && !scriptUnchanged(c, &r):
 		case !c.Approved && !e.inRules(c, cmd, &r):
 		default:
-			r.Res = e.d.Run(ctx, c.SessionKey, cmd, c.Timeout)
+			r.Res = e.d.Run(ctx, c.Session, cmd, c.Timeout)
 		}
 		out = append(out, r)
 		if e.ctx.Err() != nil {
@@ -608,14 +654,14 @@ func (e *Engine) runAll(c memory.Check) []cmdResult {
 }
 
 // scriptUnchanged reports whether c's script still has the content it was
-// created with; when not, it records the refusal on r.
-func (e *Engine) scriptUnchanged(c memory.Check, r *cmdResult) bool {
+// set with; when not, it records the refusal on r.
+func scriptUnchanged(c memory.TodoCheck, r *cmdResult) bool {
 	h, err := hashFile(c.Script)
 	switch {
 	case err != nil:
 		r.Refused = "the script cannot be read: " + err.Error()
 	case h != c.ScriptHash:
-		r.Refused = fmt.Sprintf("the script changed after the check was created (sha256 %s, created as %s), so it was not run", h, c.ScriptHash)
+		r.Refused = fmt.Sprintf("the script changed after the check was set (sha256 %s, set as %s), so it was not run", h, c.ScriptHash)
 	default:
 		return true
 	}
@@ -624,8 +670,8 @@ func (e *Engine) scriptUnchanged(c memory.Check, r *cmdResult) bool {
 
 // inRules reports whether the agent's rules still allow cmd (a check the
 // user never had to approve); when not, it records the refusal on r.
-func (e *Engine) inRules(c memory.Check, cmd string, r *cmdResult) bool {
-	v := e.d.Judge(c.SessionKey, cmd)
+func (e *Engine) inRules(c memory.TodoCheck, cmd string, r *cmdResult) bool {
+	v := e.d.Judge(c.Session, cmd)
 	if v.Verdict == tools.ShellJobAllow {
 		return true
 	}
@@ -646,9 +692,9 @@ func outcomeOf(results []cmdResult) Outcome {
 	return outcome
 }
 
-// green closes a green check: one log line, the todo closed, the row gone.
-// Nothing reaches the user.
-func (e *Engine) green(c memory.Check, ran time.Time, results []cmdResult) {
+// green closes the todo of a green check, with the output as its close
+// reason, and logs one line. Nothing reaches the user.
+func (e *Engine) green(item memory.TodoItem, ran time.Time, results []cmdResult) {
 	var line strings.Builder
 	for i, r := range results {
 		if i > 0 {
@@ -656,32 +702,28 @@ func (e *Engine) green(c memory.Check, ran time.Time, results []cmdResult) {
 		}
 		fmt.Fprintf(&line, "[%s] %q → %q", r.status(), r.Command, r.output())
 	}
-	checkLog.Infof("check #%d %q GREEN at %s: %s", c.ID, c.Title, timeutil.Format(ran), line.String())
-	if c.TodoID != 0 && e.d.CloseTodo != nil {
-		reason := fmt.Sprintf("foci_check #%d %q went green at %s.\n%s", c.ID, c.Title, timeutil.Format(ran), evidence(results))
-		if err := e.d.CloseTodo(c.TodoID, reason); err != nil {
-			checkLog.Errorf("check #%d: close todo #%d: %v", c.ID, c.TodoID, err)
-		}
-	}
-	if _, err := e.d.Store.Delete(c.ID); err != nil {
-		checkLog.Errorf("check #%d: delete after green: %v — it runs again at the next start", c.ID, err)
+	checkLog.Infof("check on %s GREEN at %s: %s", label(item), timeutil.Format(ran), line.String())
+	reason := fmt.Sprintf("Its check went green at %s.\n%s", timeutil.Format(ran), evidence(results))
+	if err := e.d.Todos.CheckGreen(e.d.AgentID, item.ID, ran, reason); err != nil {
+		checkLog.Infof("check on %s: green, but the todo or its check changed while it ran — left as it is: %v", label(item), err)
 	}
 }
 
-// deliver opens c's report chat and runs its brief there; the row goes once
-// the turn has run.
-func (e *Engine) deliver(c memory.Check) {
+// deliver opens the report chat of item's red or failed check and runs its
+// brief there; the report is dropped from the row once the turn has run.
+func (e *Engine) deliver(item memory.TodoItem) {
+	c := item.Check
 	if e.d.Report == nil {
-		checkLog.Errorf("check #%d: no report delivery — its report waits in the store", c.ID)
+		checkLog.Errorf("check on todo #%d: no report delivery — its report waits in the store", item.ID)
 		return
 	}
-	e.d.Report(c, c.ReportSession, c.Report, func(ran bool) {
+	e.d.Report(item, c.ReportSession, c.Report, func(ran bool) {
 		if !ran {
-			checkLog.Infof("check #%d: report not delivered now — kept for the next start", c.ID)
+			checkLog.Infof("check on todo #%d: report not delivered now — kept for the next start", item.ID)
 			return
 		}
-		if _, err := e.d.Store.Delete(c.ID); err != nil {
-			checkLog.Errorf("check #%d: delete after its report ran: %v — the report goes again at the next start", c.ID, err)
+		if err := e.d.Todos.CheckReported(e.d.AgentID, item.ID); err != nil {
+			checkLog.Errorf("check on todo #%d: record its report delivered: %v — the report goes again at the next start", item.ID, err)
 		}
 	})
 }
@@ -699,14 +741,14 @@ func evidence(results []cmdResult) string {
 	return strings.TrimLeft(b.String(), "\n")
 }
 
-// reportSessionName is the name of a red or failed check's chat: its title,
-// marked with the outcome, unique by the check's id.
-func reportSessionName(c memory.Check, o Outcome) string {
+// reportSessionName is the name of a red or failed check's chat: the todo's
+// title, marked with the outcome, unique by the todo's id.
+func reportSessionName(item memory.TodoItem, o Outcome) string {
 	mark := "🔴 check"
 	if o == Failed {
 		mark = "⚠️ check failed"
 	}
-	suffix := fmt.Sprintf(" #%d", c.ID)
+	suffix := fmt.Sprintf(" #%d", item.ID)
 	title := strings.Map(func(r rune) rune {
 		switch {
 		case r == '/' || r == '\\':
@@ -715,7 +757,7 @@ func reportSessionName(c memory.Check, o Outcome) string {
 			return ' '
 		}
 		return r
-	}, c.Title)
+	}, todoTitle(item))
 	name := mark + ": " + title
 	for len(name)+len(suffix) > session.MaxSessionNameBytes {
 		rs := []rune(name)
@@ -725,22 +767,21 @@ func reportSessionName(c memory.Check, o Outcome) string {
 }
 
 // brief is the first message of a red or failed check's chat.
-func brief(c memory.Check, ran time.Time, o Outcome, results []cmdResult) string {
+func brief(item memory.TodoItem, ran time.Time, o Outcome, results []cmdResult) string {
+	c := item.Check
 	var b strings.Builder
 	switch o {
 	case Red:
-		fmt.Fprintf(&b, "Your scheduled check #%d %q is RED: every command ran, and one or more exited non-zero.\n", c.ID, c.Title)
+		fmt.Fprintf(&b, "The scheduled check on your todo #%d is RED: every command ran, and one or more exited non-zero.\n", item.ID)
 	default:
-		fmt.Fprintf(&b, "Your scheduled check #%d %q FAILED: one or more commands could not run to their end (an error, a timeout or a refusal).\n", c.ID, c.Title)
+		fmt.Fprintf(&b, "The scheduled check on your todo #%d FAILED: one or more commands could not run to their end (an error, a timeout or a refusal).\n", item.ID)
 	}
-	fmt.Fprintf(&b, "Why it exists: %s\n", c.Why)
-	fmt.Fprintf(&b, "Created by session %s at %s; due %s; ran %s.\n", c.SessionKey, timeutil.Format(c.Created), timeutil.Format(c.DueAt), timeutil.Format(ran))
-	if c.TodoID != 0 {
-		fmt.Fprintf(&b, "Todo #%d was NOT closed (the check closes it only when green).\n", c.TodoID)
-	}
+	fmt.Fprintf(&b, "Todo #%d is back in your open list (foci_todo get %d). Its text, which says why the check exists:\n\n%s\n\n", item.ID, item.ID, item.Text)
+	fmt.Fprintf(&b, "Check set by session %s; due %s; ran %s.\n", c.Session, timeutil.Format(c.DueAt), timeutil.Format(ran))
 	b.WriteString("\nCommands and results:\n\n")
 	b.WriteString(evidence(results))
-	b.WriteString("\nThis chat was opened for this check alone. Investigate with your normal tools; the user can talk to you here.")
+	fmt.Fprintf(&b, "\nThis chat was opened for this check alone. Investigate with your normal tools; the user can talk to you here. "+
+		"To run the check again later with the same commands: foci_todo edit %d --check-due <when>. Close the todo when the matter is settled.", item.ID)
 	tag := "CHECK RED"
 	if o == Failed {
 		tag = "CHECK FAILED"
@@ -750,5 +791,5 @@ func brief(c memory.Check, ran time.Time, o Outcome, results []cmdResult) string
 
 // reportNote heads a check's report in place of the default injection note:
 // the chat exists for this report, so the agent works on it there.
-const reportNote = "[SYSTEM INJECTION — foci opened this chat for one of your scheduled checks (foci_check) that did not pass. " +
+const reportNote = "[SYSTEM INJECTION — foci opened this chat for the scheduled check of one of your todos, which did not pass. " +
 	"The user can see this chat, but has not read these results. Investigate, then tell the user here what you found and what you did.]"

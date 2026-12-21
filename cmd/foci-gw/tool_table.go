@@ -302,7 +302,7 @@ var toolTable = []toolEntry{
 		build: func(d *toolDeps) *tools.Tool { return tools.NewScratchpadTool(d.p.scratchpadStore, d.p.acfg.ID) }},
 
 	{name: "todo", paths: pathBoth, enabled: func(d *toolDeps) bool { return d.p.todoStore != nil },
-		build: func(d *toolDeps) *tools.Tool { return tools.NewTodoTool(d.p.todoStore, d.p.acfg.ID) }},
+		build: todoTool},
 
 	{name: "task_list", paths: pathAPI, enabled: func(d *toolDeps) bool { return d.p.taskListStore != nil },
 		build: func(d *toolDeps) *tools.Tool {
@@ -515,14 +515,6 @@ var toolTable = []toolEntry{
 	{name: "depth_status", paths: pathBoth, enabled: depthEnabled, build: func(d *toolDeps) *tools.Tool {
 		return d.getDepth().Tools()[3]
 	}},
-
-	// check (foci_check, #3504): scheduled model-free checks. Delegated
-	// agents only (pathExec), as shell_job: their commands are judged and
-	// run by the agent's shell-job rules and runner (Agent.Checks, set in
-	// configureDelegated, read per call).
-	{name: "check", paths: pathExec,
-		enabled: func(d *toolDeps) bool { return d.p.reminderStore != nil },
-		build:   checkTool},
 
 	{name: "remind", paths: pathBoth,
 		enabled: func(d *toolDeps) bool { return d.p.reminderStore != nil && d.wakeFn != nil },

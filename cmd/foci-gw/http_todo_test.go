@@ -83,7 +83,7 @@ func TestTodoDone_ClosesLikeTheTool(t *testing.T) {
 	idB, _ := store.Add(testAgentID, "closed by the route", "medium", "")
 
 	// A: the agent todo tool's complete action with the reason.
-	tool := tools.NewTodoTool(store, testAgentID)
+	tool := tools.NewTodoTool(store, testAgentID, nil)
 	toolParams, _ := json.Marshal(map[string]any{"action": "complete", "id": idA, "reason": reason})
 	if _, err := tool.Execute(context.Background(), toolParams); err != nil {
 		t.Fatalf("todo tool complete: %v", err)

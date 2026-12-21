@@ -1148,7 +1148,7 @@ func (m *DepthManager) report(caller, text string) (string, error) {
 		// user to answer; reporting would close the chat it is in.
 		m.mu.Unlock()
 		return "", fmt.Errorf("depth_report: NOT reported: a request of your own (a shell job or a scheduled check) is waiting for the user's approval in this chat (%s). "+
-			"End your turn now. Report after the user has answered it: a shell job's [SPAWN RESULT] tells you; for a check, foci_check list shows it armed (or you are told it was denied)", strings.Join(waiting, ", "))
+			"End your turn now. Report after the user has answered it: a shell job's [SPAWN RESULT] tells you; for a check, foci_todo get <id> shows it armed (or you are told it was denied)", strings.Join(waiting, ", "))
 	}
 	m.finishLocked(n, depthReported, text)
 	rec := snap(n)

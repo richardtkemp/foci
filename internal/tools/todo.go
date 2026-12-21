@@ -14,14 +14,26 @@ import (
 	"foci/internal/memory"
 )
 
-// NewTodoTool creates the todo management tool.
-func NewTodoTool(store *memory.TodoStore, agentID string) *Tool {
+// NewTodoTool creates the todo management tool. checks returns the agent's
+// check engine (#3505), read at each call because the gateway builds it after
+// the tool; nil, or a nil result, means this agent's todos cannot carry
+// checks.
+func NewTodoTool(store *memory.TodoStore, agentID string, checks func() TodoChecks) *Tool {
+	engine := func() TodoChecks {
+		if checks == nil {
+			return nil
+		}
+		return checks()
+	}
 	return &Tool{
-		Name:        "todo",
-		ExecExport:  true,
-		Positional:  []string{"action"},
-		JSONOutput:  `list, list-all, search and get: JSONL, exactly as --format jsonl (see below). Other actions: {"result": "<the text output>"}.`,
-		Description: "Manage a persistent todo list. Supports adding, listing, searching, getting, completing, dropping, reopening, starting, editing, and removing items. Items have priority (high/medium/low) and optional tags. Items survive restarts.",
+		Name:       "todo",
+		ExecExport: true,
+		Positional: []string{"action"},
+		JSONOutput: `list, list-all, search and get: JSONL, exactly as --format jsonl (see below). Other actions: {"result": "<the text output>"}.`,
+		Description: "Manage a persistent todo list. Supports adding, listing, searching, getting, completing, dropping, reopening, starting, editing, and removing items. Items have priority (high/medium/low) and optional tags. Items survive restarts. " +
+			"A todo can carry a scheduled check (add or edit with --check and --check-due): shell commands foci runs at that time with no model, for \"confirm this later\" work. " +
+			"Until it runs the todo is hidden from your open list. All commands exit 0 = green: the todo closes itself with the output as its reason, silently. " +
+			"A non-zero exit (red) or a command that cannot run to its end (failed) puts the todo back in your list and opens a new chat with the results.",
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
@@ -70,7 +82,7 @@ func NewTodoTool(store *memory.TodoStore, agentID string) *Tool {
 				},
 				"status": {
 					"type": "string",
-					"description": "Filter by status. Values: 'active' (open or started), 'open', 'started', 'closed' (done or dropped), 'done', 'dropped', 'all'. Default: active for list, all for search. An unknown value is rejected. On edit (alias update) it changes the item's status instead, by the same path as the verb: done = complete, dropped = drop, open = reopen, started = start"
+					"description": "Filter by status. Values: 'active' (open or started), 'open', 'started', 'closed' (done or dropped), 'done', 'dropped', 'checking' (open todos hidden by a check that has not run yet), 'all'. active, open and started leave out the todos a pending check hides. Default: active for list, all for search. An unknown value is rejected. On edit (alias update) it changes the item's status instead, by the same path as the verb: done = complete, dropped = drop, open = reopen, started = start"
 				},
 				"query": {
 					"type": "string",
@@ -86,8 +98,8 @@ func NewTodoTool(store *memory.TodoStore, agentID string) *Tool {
 				},
 				"sort": {
 					"type": "string",
-					"enum": ["priority", "created", "updated", "closed", "id", "relevance"],
-					"description": "Sort order. Default 'created' when listing, 'relevance' when searching ('relevance' is search-only and is REJECTED by list). 'id' is issue order, which is not the same as 'created' once an item is edited. An unrecognised value is rejected, not silently defaulted. All sort descending (newest/highest first) unless reversed"
+					"enum": ["priority", "created", "updated", "closed", "id", "due", "relevance"],
+					"description": "Sort order. Default 'created' when listing ('due' for --status checking), 'relevance' when searching ('relevance' is search-only and is REJECTED by list; 'due', a check's due time, soonest first, is list-only). 'id' is issue order, which is not the same as 'created' once an item is edited. An unrecognised value is rejected, not silently defaulted. All sort descending (newest/highest first) unless reversed"
 				},
 				"reverse": {
 					"type": "boolean",
@@ -96,6 +108,26 @@ func NewTodoTool(store *memory.TodoStore, agentID string) *Tool {
 				"truncate": {
 					"type": "integer",
 					"description": "list/search: show at most this many characters of each item's text; a cut item ends with a marker naming the id to get. Default 300, or no truncation when stdout is piped. 0 = no truncation"
+				},
+				"check": {
+					"type": "string",
+					"description": "add/edit: give the todo a scheduled check: shell commands, one per line (bash), all run in order at check_due whatever each exits with. One check per issue: put every test of it here. They run as you, in your workspace, under your permission rules; a command no rule allows is put to the user for approval now, in this chat. On edit it replaces the commands (and needs approval again if they leave your rules); editing the todo's text never touches the check"
+				},
+				"check_script": {
+					"type": "string",
+					"description": "add/edit: an executable script the check runs after its commands (absolute, or relative to your workspace), for a check too complex for a few commands. Its content is pinned by hash now: a changed script is refused at run time. An empty value on edit removes it"
+				},
+				"check_due": {
+					"type": "string",
+					"description": "add/edit: when the check runs: a duration (30m, 2h, 3d, 1w), a local date and time in foci's timezone (2026-12-22 09:00), a date (midnight) or an ISO timestamp with a zone. Required for a new check; on edit alone it re-times the check (or re-arms one that already ran, with the same commands and approval)"
+				},
+				"check_timeout": {
+					"type": "string",
+					"description": "add/edit: time limit for each check command: a duration (90s, 5m). Default 10m, at most 1h"
+				},
+				"check_cancel": {
+					"type": "boolean",
+					"description": "edit: remove the todo's check (it shows in your open list again). Closing or removing the todo also cancels a check that has not run"
 				}
 			},
 			"required": ["action"]
@@ -120,6 +152,7 @@ func NewTodoTool(store *memory.TodoStore, agentID string) *Tool {
 				Reverse  bool    `json:"reverse"`
 				Limit    int     `json:"limit"`
 				Truncate *int    `json:"truncate"`
+				todoCheckParams
 			}](params)
 			if err != nil {
 				return ToolResult{}, err
@@ -132,8 +165,15 @@ func NewTodoTool(store *memory.TodoStore, agentID string) *Tool {
 			// execbridge.go.
 			p.Action = resolveTodoAction(p.Action)
 
+			if p.todoCheckParams.given() && p.Action != "add" && p.Action != "edit" {
+				return ToolResult{}, fmt.Errorf("the check fields (check, check_script, check_due, check_timeout, check_cancel) go with add or edit, not %s", p.Action)
+			}
+
 			switch p.Action {
 			case "add":
+				if p.todoCheckParams.given() {
+					return todoAddWithCheck(ctx, store, engine(), agentID, p.Text, p.Title, p.Priority, p.Tag, p.todoCheckParams)
+				}
 				return todoAdd(store, agentID, p.Text, p.Title, p.Priority, p.Tag)
 			case "list":
 				jsonl, err := todoWantsJSONL(ctx)
@@ -173,6 +213,15 @@ func NewTodoTool(store *memory.TodoStore, agentID string) *Tool {
 				// New callers should use 'complete' or 'drop'.
 				return todoTransition(store, agentID, p.ID, p.IDs, p.State, p.Reason)
 			case "edit":
+				if p.todoCheckParams.given() {
+					if p.Status != "" {
+						return ToolResult{}, fmt.Errorf("edit: the check fields cannot be combined with status; change them in separate edits")
+					}
+					otherFields := p.Text != "" || p.Title != "" || p.Priority != "" || p.Tag != "" || p.AddTag != "" || p.RmTag != ""
+					return todoEditWithCheck(ctx, engine(), p.ID, p.IDs, p.todoCheckParams, otherFields, func() (ToolResult, error) {
+						return todoEdit(store, agentID, p.ID, p.IDs, p.Text, p.Title, p.Append, p.Priority, p.Tag, p.AddTag, p.RmTag, params)
+					})
+				}
 				if p.Status != "" {
 					return todoEditStatus(store, agentID, p.ID, p.IDs, p.Status, p.Reason, p.Text, p.Title, p.Append, p.Priority, p.Tag, p.AddTag, p.RmTag, params)
 				}
@@ -223,6 +272,9 @@ func formatTodoLineOpts(item memory.TodoItem, showMarker bool) string {
 		if len(tags) > 0 {
 			meta = append(meta, fmt.Sprintf("`%s`", strings.Join(tags, ", ")))
 		}
+	}
+	if badge := todoCheckBadge(item.Check); badge != "" {
+		meta = append(meta, "`"+badge+"`")
 	}
 	line := strings.Join(meta, " ")
 	ts := formatTodoAge(item)
@@ -294,6 +346,9 @@ func FormatTodoTable(items []memory.TodoItem) string {
 			marker = "[-]"
 		}
 		text := item.Text
+		if badge := todoCheckBadge(item.Check); badge != "" {
+			text = "[" + badge + "] " + text
+		}
 		if (item.Status == "done" || item.Status == "dropped") && item.CloseReason != "" {
 			text += " — " + item.CloseReason
 		}
@@ -338,8 +393,17 @@ func formatCompactAge(item memory.TodoItem) string {
 }
 
 func todoAdd(store *memory.TodoStore, agentID, text, title, priority, tag string) (ToolResult, error) {
+	id, pri, err := addTodoItem(store, agentID, text, title, priority, tag)
+	if err != nil {
+		return ToolResult{}, err
+	}
+	return TextResult(fmt.Sprintf("Added #%d (%s)", id, pri)), nil
+}
+
+// addTodoItem stores a new item and returns its id and stored priority.
+func addTodoItem(store *memory.TodoStore, agentID, text, title, priority, tag string) (int64, string, error) {
 	if text == "" && title == "" {
-		return ToolResult{}, fmt.Errorf("text (or title) is required for add")
+		return 0, "", fmt.Errorf("text (or title) is required for add")
 	}
 	// #2075: title used to be composed in the foci_todo bash only, so a direct
 	// tool call's title was dropped. Composing here serves every caller.
@@ -350,16 +414,16 @@ func todoAdd(store *memory.TodoStore, agentID, text, title, priority, tag string
 	// stored — "Added #N (medium)", not the caller's "med".
 	pri, err := memory.NormalizePriority(priority)
 	if err != nil {
-		return ToolResult{}, err
+		return 0, "", err
 	}
 	id, err := store.Add(agentID, text, pri, tag)
 	if err != nil {
-		return ToolResult{}, fmt.Errorf("add todo: %w", err)
+		return 0, "", fmt.Errorf("add todo: %w", err)
 	}
 	if pri == "" {
 		pri = "medium"
 	}
-	return TextResult(fmt.Sprintf("Added #%d (%s)", id, pri)), nil
+	return id, pri, nil
 }
 
 // Sort orders each action accepts. Kept as explicit lists rather than derived from
@@ -372,7 +436,7 @@ func todoAdd(store *memory.TodoStore, agentID, text, title, priority, tag string
 // worse than a hard failure, because the caller gets a well-formed, plausibly-ordered
 // list that answers a different question than the one they asked.
 var (
-	listSortOrders   = []string{"created", "updated", "closed", "priority", "id"}
+	listSortOrders   = []string{"created", "updated", "closed", "priority", "id", "due"}
 	searchSortOrders = []string{"relevance", "created", "updated", "closed", "priority", "id"}
 )
 
@@ -394,9 +458,13 @@ func todoList(store *memory.TodoStore, agentID, status, tag, priority, sort stri
 	if err := checkSort("list", sort, listSortOrders); err != nil {
 		return ToolResult{}, err
 	}
-	// Defaults: 10 most recently created active todos.
+	// Defaults: 10 most recently created active todos; for the todos a
+	// pending check hides, the order their checks run in.
 	if sort == "" {
 		sort = "created"
+		if status == memory.StatusChecking {
+			sort = "due"
+		}
 	}
 	if limit == 0 {
 		limit = 10
@@ -425,6 +493,8 @@ func todoList(store *memory.TodoStore, agentID, status, tag, priority, sort stri
 			return TextResult("No todos."), nil
 		case "active":
 			return TextResult("No active todos."), nil
+		case memory.StatusChecking:
+			return TextResult("No todos waiting on a check."), nil
 		default:
 			return TextResult(fmt.Sprintf("No %s todos.", status)), nil
 		}
@@ -506,7 +576,11 @@ func todoGet(store *memory.TodoStore, agentID string, id int64, jsonl bool) (Too
 	if jsonl {
 		return TextResult(jsonLine(todoJSONRecordFor(*item, 0))), nil
 	}
-	return TextResult(FormatTodoLine(*item)), nil
+	out := FormatTodoLine(*item)
+	if item.Check != nil {
+		out += "\n\n" + TodoCheckSummary(item.Check)
+	}
+	return TextResult(out), nil
 }
 
 // searchEffectiveLimit is the cap store.Search applies for a given --limit.
@@ -602,6 +676,8 @@ type todoJSONRecord struct {
 	ClosedAt    string   `json:"closed_at,omitempty"`
 	CloseReason string   `json:"close_reason,omitempty"`
 	Body        string   `json:"body"`
+	// Check is the todo's scheduled check (#3505), absent when it has none.
+	Check *todoCheckJSON `json:"check,omitempty"`
 }
 
 // todoJSONRecordFor builds the record for item. excerpt > 0 (list/search
@@ -629,6 +705,7 @@ func todoJSONRecordFor(item memory.TodoItem, excerpt int) todoJSONRecord {
 		UpdatedAt:   item.UpdatedAt.UTC().Format(time.RFC3339),
 		CloseReason: item.CloseReason,
 		Body:        body,
+		Check:       todoCheckJSONFor(item.Check),
 	}
 	if item.CompletedAt != nil {
 		rec.ClosedAt = item.CompletedAt.UTC().Format(time.RFC3339)
@@ -692,10 +769,12 @@ func normalizeStatusFilter(s string) (string, error) {
 		return "done", nil
 	case "dropped", "drop", "cancelled", "canceled":
 		return "dropped", nil
+	case memory.StatusChecking, "checks", "checked":
+		return memory.StatusChecking, nil
 	case "":
 		return "active", nil
 	default:
-		return "", fmt.Errorf("unknown status %q; valid: active, open, started, closed, done, dropped, all", s)
+		return "", fmt.Errorf("unknown status %q; valid: active, open, started, closed, done, dropped, checking, all", s)
 	}
 }
 

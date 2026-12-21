@@ -52,7 +52,7 @@ var pipedHints = OutputHints{StdoutPiped: true}
 func TestTodoJSONL_ListShape(t *testing.T) {
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	longBody := strings.Repeat("word ", 200) // 1000 chars: piped, so kept whole
 	id1, _ := store.Add("agent1", "*Ship the thing*\n\n"+longBody, "high", "foci,tools")
@@ -114,7 +114,7 @@ func TestTodoJSONL_ListShape(t *testing.T) {
 func TestTodoJSONL_UnpipedOutputUnchanged(t *testing.T) {
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 	id, _ := store.Add("agent1", "*T*\n\nbody", "high", "x")
 
 	for _, params := range []map[string]interface{}{
@@ -142,7 +142,7 @@ func TestTodoJSONL_UnpipedOutputUnchanged(t *testing.T) {
 func TestTodoJSONL_FormatOverride(t *testing.T) {
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 	store.Add("agent1", "one", "medium", "")
 
 	out, err := execTodoWithHints(t, tool, OutputHints{Format: "jsonl"}, map[string]interface{}{"action": "list"})
@@ -164,7 +164,7 @@ func TestTodoJSONL_FormatOverride(t *testing.T) {
 func TestTodoJSONL_GetIsOneObject(t *testing.T) {
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 	longBody := strings.Repeat("abc ", 300)
 	id, _ := store.Add("agent1", "*Title here*\n\n"+longBody, "low", "a")
 	if err := store.Transition("agent1", id, "done", "landed abc123"); err != nil {
@@ -193,7 +193,7 @@ func TestTodoJSONL_GetIsOneObject(t *testing.T) {
 func TestTodoJSONL_ListAllAndEmpty(t *testing.T) {
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 
 	out, err := execTodoWithHints(t, tool, pipedHints, map[string]interface{}{"action": "list"})
 	if err != nil {
@@ -236,7 +236,7 @@ func TestTodoJSONL_ListAllAndEmpty(t *testing.T) {
 func TestTodoJSONL_TruncationIsItsOwnObject(t *testing.T) {
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 	for i := 0; i < 5; i++ {
 		store.Add("agent1", "Task", "medium", "")
 	}
@@ -274,7 +274,7 @@ func TestTodoJSONL_Search(t *testing.T) {
 	defer idx.Close()
 	store := newTestTodoStore(t)
 	store.SetSearchIndex(idx)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 	store.Add("agent1", "Deploy the new release", "medium", "ops")
 	store.Add("agent1", "Deploy docs", "low", "")
 
@@ -300,7 +300,7 @@ func TestTodoJSONL_Search(t *testing.T) {
 func TestTodoJSONL_MutationsIgnoreHint(t *testing.T) {
 	t.Parallel()
 	store := newTestTodoStore(t)
-	tool := NewTodoTool(store, "agent1")
+	tool := NewTodoTool(store, "agent1", nil)
 	out, err := execTodoWithHints(t, tool, pipedHints, map[string]interface{}{"action": "add", "text": "x"})
 	if err != nil {
 		t.Fatalf("add: %v", err)
