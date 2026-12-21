@@ -145,7 +145,7 @@ func Init(ctx context.Context, o Options) error {
 		return fmt.Errorf("otlp exporter: %w", err)
 	}
 
-	return initWith(exp, o)
+	return initWith(retryExporter{SpanExporter: exp, delays: retryDelays}, o)
 }
 
 // initWith builds the tracer provider around an already-constructed exporter

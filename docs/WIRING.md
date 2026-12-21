@@ -2523,6 +2523,13 @@ self-hosted Langfuse, whose OTel endpoint reads the `langfuse.*` span attributes
 package sets; any OTLP collector accepts the same spans. Off by default; when off,
 every entry point is one atomic load and no span is ever allocated.
 
+**Export retries:** `Init` wraps the otlptracehttp exporter in `retryExporter`
+(`retry.go`). otlptracehttp itself retries only 429/502/503/504 and Temporary
+url.Errors; the wrapper re-sends a batch whose connection dropped (EOF, reset,
+broken pipe) after 1 s, 2 s and 4 s, inside the batch processor's export
+deadline. Other errors return at once; a batch that still fails is dropped and
+logged by the debounced `otel.SetErrorHandler`.
+
 **Two producers, both already shared by all four backends — no per-backend hooks:**
 
 | Producer | Hooked at | Yields |
