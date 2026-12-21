@@ -156,7 +156,8 @@ type DepthDeps struct {
 	TakeHeld func(fanParent string) (held []HeldFanInResult, commit func())
 	// AwaitingApproval returns the labels of the shell jobs sessionKey
 	// started that wait for the user's approval (#3417,
-	// Spawner.ShellJobsAwaitingApproval): depth_report is refused while
+	// Spawner.ShellJobsAwaitingApproval), and of the scheduled checks whose
+	// approval request is in its chat (#3504): depth_report is refused while
 	// there are any, as their prompt is in the leaf's chat, which reporting
 	// closes. Nil = none.
 	AwaitingApproval func(sessionKey string) []string
@@ -1146,8 +1147,8 @@ func (m *DepthManager) report(caller, text string) (string, error) {
 		// #3417 (Dick 2026-12-19): the prompt stays in this leaf for the
 		// user to answer; reporting would close the chat it is in.
 		m.mu.Unlock()
-		return "", fmt.Errorf("depth_report: NOT reported: a shell job of your own is waiting for the user's approval in this chat (%s). "+
-			"End your turn now. Report after the user has answered it: its [SPAWN RESULT] tells you", strings.Join(waiting, ", "))
+		return "", fmt.Errorf("depth_report: NOT reported: a request of your own (a shell job or a scheduled check) is waiting for the user's approval in this chat (%s). "+
+			"End your turn now. Report after the user has answered it: a shell job's [SPAWN RESULT] tells you; for a check, foci_check list shows it armed (or you are told it was denied)", strings.Join(waiting, ", "))
 	}
 	m.finishLocked(n, depthReported, text)
 	rec := snap(n)

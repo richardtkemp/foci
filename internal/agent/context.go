@@ -286,11 +286,12 @@ func typingAllowedFor(ctx context.Context, trigger string) bool {
 // is captured for the caller, stays protected, or a message folded into it
 // would be answered to the caller instead of the user.
 var workTurnTriggers = map[string]bool{
-	"async_notify":      true,
-	"depth_results":     true,
-	"scheduled_wake":    true,
-	"compaction-resume": true,
-	TriggerJITMemory:    true,
+	"async_notify":        true,
+	"depth_results":       true,
+	"scheduled_wake":      true,
+	TriggerScheduledCheck: true,
+	"compaction-resume":   true,
+	TriggerJITMemory:      true,
 }
 
 // isWorkTurn reports whether ts is a work turn (workTurnTriggers): a system
@@ -379,11 +380,12 @@ var backgroundCallTriggers = map[string]bool{
 // key: it is never dropped or replaced while it waits, unlike a chat-name or
 // section check.
 var mediumCallTriggers = map[string]bool{
-	"user":           true,
-	"branch":         true,
-	"webhook":        true,
-	"session_notify": true,
-	"scheduled_wake": true,
+	"user":                true,
+	"branch":              true,
+	"webhook":             true,
+	"session_notify":      true,
+	"scheduled_wake":      true,
+	TriggerScheduledCheck: true,
 }
 
 // CallTier is the dispatch tier of a model call made under ctx on a local
@@ -562,6 +564,7 @@ func nudgesAllowed(ts *TurnState) bool {
 //   - webhook: an inbound webhook POST
 //   - branch: an external branch turn (foci branch CLI / HTTP /branch)
 //   - wake: a self-scheduled wakeup (remind wake=true)
+//   - check: the report of a scheduled check that went red or failed (foci_check, #3504)
 //   - background: a periodic self-maintenance tick (keepalive/reflection/consolidation)
 //   - memory: a memory-maintenance write (post-compaction, session-end)
 //   - jit-memory: memory notes foci found for a chat message (#3175)
@@ -597,6 +600,8 @@ func triggerToPlatform(trigger string) string {
 		return "branch"
 	case "scheduled_wake":
 		return "wake"
+	case TriggerScheduledCheck:
+		return "check"
 	case "depth", "depth_ack", "depth_results":
 		return "depth"
 	case "keepalive", "reflection", "consolidation", "background":

@@ -71,6 +71,14 @@ func (a *Agent) RunUserCommand(ctx context.Context, sessionKey, script string, p
 			res.File = path
 		}
 	}
+	return a.GuardCommandOutput(ctx, sessionKey, res)
+}
+
+// GuardCommandOutput sets res.ForAgent, the output as the agent gets it, by
+// the shell tool's output rules (guardToolResult): the whole output when it
+// was not saved to a file, else a summary and the saved file's path. A chat
+// "!" command and a scheduled check's commands (#3504) share it.
+func (a *Agent) GuardCommandOutput(ctx context.Context, sessionKey string, res usercmd.Result) usercmd.Result {
 	res.ForAgent = res.Output
 	if res.File != "" {
 		// A cancel must not also cancel the summary of what ran before it.

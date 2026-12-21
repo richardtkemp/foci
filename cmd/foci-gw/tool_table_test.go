@@ -50,7 +50,7 @@ func TestToolTable_PerPathSets(t *testing.T) {
 		"memory_search", "todo", "send_to_chat", "send_to_session", "broadcast",
 		"ask", "spawn", "spawn_send", "spawn_status", "spawn_stop", "spawn_kill", "shell_job", "send_to_spawner",
 		"depth_fanout", "depth_report", "depth_claims", "depth_status",
-		"remind", "client",
+		"check", "remind", "client",
 		"set_session_alias", "secrets", "close_session", "compact_session", "whoami",
 	}
 
@@ -166,6 +166,7 @@ func TestToolTable_ExecSet(t *testing.T) {
 		"web_fetch": true, "memory_search": true, "todo": true,
 		"send_to_chat": true, "send_to_session": true, "ask": true,
 		"remind": true, "set_session_alias": true, "whoami": true, "compact_session": true,
+		"check": true,
 	}
 	assertRegistrySet(t, registry, want)
 }

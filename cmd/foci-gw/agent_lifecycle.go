@@ -310,6 +310,15 @@ var agentRestorePhases = []func(*agentInstance){
 			r()
 		}
 	},
+	// Re-arm the scheduled checks (#3504): an overdue one runs at once, an
+	// open approval request is re-registered, and a red or failed check's
+	// report not yet delivered opens its chat. After StartAll for the same
+	// reason as the wakes: a report's turn needs the app's chat bindings.
+	func(inst *agentInstance) {
+		if c := inst.ag.Checks; c != nil {
+			c.Restore()
+		}
+	},
 	// Put back the input a usage hold had parked (#2491): it waits for the
 	// lift again, or runs now if the hold lifted while foci was down. After
 	// RestoreUndelivered, so input the backend already had runs first.

@@ -170,11 +170,19 @@ func (d *toolDeps) getDepth() *tools.DepthManager {
 		},
 		// #3417: a leaf may not report while a shell job of its own waits
 		// for the user's approval in its chat.
+		// #3504 rule 9: nor while a scheduled check it created waits
+		// for approval there.
 		AwaitingApproval: func(sk string) []string {
+			var waiting []string
 			if sp := d.spawner; sp != nil {
-				return sp.ShellJobsAwaitingApproval(sk)
+				waiting = sp.ShellJobsAwaitingApproval(sk)
 			}
-			return nil
+			if d.agLazy != nil {
+				if ag := d.agLazy(); ag != nil && ag.Checks != nil {
+					waiting = append(waiting, ag.Checks.AwaitingApproval(sk)...)
+				}
+			}
+			return waiting
 		},
 	})
 	app.SetDepthController(tools.DepthDispatch{})

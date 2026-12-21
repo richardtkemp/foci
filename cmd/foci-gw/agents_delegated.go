@@ -391,6 +391,9 @@ func configureDelegated(ag *agent.Agent, p setupParams, shared *sharedAgentSetup
 		preTool:     preToolRules,
 		workDir:     p.acfg.Workspace,
 	}, shellJobApprover{d: promptDeps})
+	// #3504: scheduled checks run like shell jobs (the same rules and
+	// runner), and ask the user from the owning session's chat.
+	ag.Checks = newCheckEngine(ag, p, promptDeps)
 
 	ag.DelegatedManager = &agent.DelegatedManager{
 		SessionIndex: p.sessionIndex,

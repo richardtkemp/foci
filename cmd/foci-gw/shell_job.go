@@ -129,35 +129,15 @@ func (a shellJobApprover) approve(ctx context.Context, req tools.ShellJobApprova
 	buttons := []platform.ButtonChoice{{Label: "Allow", Data: shellJobAllowData}, {Label: "Deny", Data: shellJobDenyData}}
 	body := shellJobPromptText(req)
 
-	var failures []string
-	delivered := false
-	for _, target := range promptTargets(a.d, req.SessionKey) {
-		chatAgent := chatAgentID(target, a.d.agentID)
-		resolve := connResolver(a.d.connMgr, target, chatAgent)
-		conn := resolve()
-		if conn == nil {
-			failures = append(failures, target+": no connection")
-			continue
-		}
-		if refuseApproval(logger, conn, req.SessionKey, reqID, summary) {
-			return false, "this chat's platform cannot show approval prompts"
-		}
-		text := prependRequestOrigin(a.d.sessionIdx, chatAgent, conn, req.SessionKey, body)
-		if target != req.SessionKey {
-			text = "From session " + req.SessionKey + " (its own chat cannot show this request).\n\n" + text
-		}
-		if _, err := platform.SendInteractiveMessageWithID(resolve, reqID, summary, text, buttons, onClick, onExpire); err != nil {
-			failures = append(failures, fmt.Sprintf("%s: %v", target, err))
-			continue
-		}
-		logger.Infof("shell job=%s session=%s: approval asked in %s", req.ID, req.SessionKey, target)
-		delivered = true
-		break
+	_, _, refused, err := postApprovalPrompt(a.d, logger, req.SessionKey, reqID, summary, body, buttons, onClick, onExpire)
+	if refused {
+		return false, "this chat's platform cannot show approval prompts"
 	}
-	if !delivered {
-		logger.Warnf("shell job=%s session=%s: approval could not be shown in any chat (%s) — not run", req.ID, req.SessionKey, strings.Join(failures, "; "))
-		return false, "foci could not show the request to the user in any chat (" + strings.Join(failures, "; ") + ")"
+	if err != nil {
+		logger.Warnf("shell job=%s session=%s: approval could not be shown in any chat (%v) — not run", req.ID, req.SessionKey, err)
+		return false, "foci could not show the request to the user in any chat (" + err.Error() + ")"
 	}
+	logger.Infof("shell job=%s session=%s: approval asked", req.ID, req.SessionKey)
 	select {
 	case r := <-answered:
 		return r.ok, r.why
@@ -171,6 +151,46 @@ func (a shellJobApprover) approve(ctx context.Context, req tools.ShellJobApprova
 		}
 		return false, why
 	}
+}
+
+// postApprovalPrompt shows an Allow / Deny request from sessionKey: in its
+// own chat, or, when that chat cannot show it, the next chat up
+// (promptTargets, as a backend's approval prompt goes). It returns the
+// session whose chat shows it and the prompt's platform message id. refused
+// is true when the first chat that has a connection is on a platform that
+// cannot show approval prompts (refuseApproval has told it so); err names
+// every chat that failed when none could show it. Shell jobs (#3286) and
+// scheduled checks (#3504) ask through it.
+func postApprovalPrompt(d backendPromptDeps, logger *log.ComponentLogger, sessionKey, reqID, summary, body string,
+	buttons []platform.ButtonChoice, onClick platform.ButtonCallback, onExpire func()) (shownIn, msgID string, refused bool, err error) {
+	var failures []string
+	for _, target := range promptTargets(d, sessionKey) {
+		chatAgent := chatAgentID(target, d.agentID)
+		resolve := connResolver(d.connMgr, target, chatAgent)
+		conn := resolve()
+		if conn == nil {
+			failures = append(failures, target+": no connection")
+			continue
+		}
+		if refuseApproval(logger, conn, sessionKey, reqID, summary) {
+			return "", "", true, nil
+		}
+		text := prependRequestOrigin(d.sessionIdx, chatAgent, conn, sessionKey, body)
+		if target != sessionKey {
+			text = "From session " + sessionKey + " (its own chat cannot show this request).\n\n" + text
+		}
+		id, serr := platform.SendInteractiveMessageWithID(resolve, reqID, summary, text, buttons, onClick, onExpire)
+		if serr != nil {
+			failures = append(failures, fmt.Sprintf("%s: %v", target, serr))
+			continue
+		}
+		logger.Infof("approval request %s from session %s shown in %s", reqID, sessionKey, target)
+		return target, id, false, nil
+	}
+	if len(failures) == 0 {
+		failures = append(failures, "no chat to show it in")
+	}
+	return "", "", false, errors.New(strings.Join(failures, "; "))
 }
 
 // shellJobPromptText is the body of a shell job's approval prompt.

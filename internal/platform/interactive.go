@@ -37,6 +37,9 @@ type interactiveMsg struct {
 	callback ButtonCallback
 	onExpire func() // resolves the upstream waiter on expiry (e.g. deny to CC); nil = no-op
 	created  time.Time
+	// keep exempts the prompt from the expiry sweep (KeepInteractive): its
+	// owner moves or withdraws it itself.
+	keep bool
 }
 
 // buttonSender resolves the current connection and returns it as a ButtonSender,
@@ -281,6 +284,21 @@ func CancelInteractiveMessage(id string, finalText string) error {
 	return bs.EditMessageText(msg.msgID, finalText)
 }
 
+// KeepInteractive exempts the prompt id from the expiry sweep
+// (CleanupExpiredInteractive): it stays answerable until it is answered or
+// cancelled. For a request that must never be lost, whose owner moves it on
+// its own schedule (a scheduled check's approval, #3504). Reports whether id
+// was found.
+func KeepInteractive(id string) bool {
+	imMu.Lock()
+	defer imMu.Unlock()
+	m, ok := imStore[id]
+	if ok {
+		m.keep = true
+	}
+	return ok
+}
+
 // HandleInteractiveCallback processes a button press for an interactive message.
 // callbackData is the full callback data string (with "im:" prefix already stripped).
 // Returns the edit text, the chosen button's Data, and whether the callback was found.
@@ -355,7 +373,7 @@ func CleanupExpiredInteractive(maxAge time.Duration) {
 	imMu.Lock()
 	var expired []*interactiveMsg
 	for id, msg := range imStore {
-		if msg.created.Before(cutoff) {
+		if !msg.keep && msg.created.Before(cutoff) {
 			expired = append(expired, msg)
 			delete(imStore, id)
 		}

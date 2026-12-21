@@ -25,7 +25,7 @@ foci keeps state in SQLite. Your tools (`foci_todo`, `foci_remind`, `foci_memory
 | `todo.db` | `todos` | Todo items (`foci_todo`). One content column, `text` — there is NO title or body column. |
 | `tasklist.db` | `tasks` | Task-list items (the Task* tools). |
 | `scratchpad.db` | `scratchpad` | Working notes. |
-| `reminders.db` | `reminders` | Scheduled reminders (`foci_remind`). |
+| `reminders.db` | `reminders`, `checks` | Scheduled reminders (`foci_remind`) and scheduled checks (`foci_check`: commands, due time, approval state, a pending report). |
 | `tool_details.db` | `tool_call_details` | Tool-call display data for inline buttons. |
 | `memory.db` | `memory_fts`, `memory_meta` | FTS5 full-text index over your memory sources (powers `foci_memory_search`). |
 | `search.bleve/` | — | Bleve search index (alternative search backend). |

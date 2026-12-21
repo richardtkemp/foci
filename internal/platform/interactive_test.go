@@ -755,3 +755,32 @@ func (m *mockConnectionCapture) SendText(text string) error {
 	m.lastText = text
 	return nil
 }
+
+// TestKeepInteractiveSurvivesExpiry: a prompt marked with KeepInteractive is
+// never expired by the sweep (#3504: a scheduled check's approval request
+// does not time out; its owner moves it).
+func TestKeepInteractiveSurvivesExpiry(t *testing.T) {
+	clearIMStore(t)
+	expired := false
+	imMu.Lock()
+	imStore["kept"] = &interactiveMsg{buttons: []ButtonChoice{{Label: "A"}}, onExpire: func() { expired = true }, created: time.Now().Add(-48 * time.Hour)}
+	imStore["other"] = &interactiveMsg{buttons: []ButtonChoice{{Label: "B"}}, created: time.Now().Add(-48 * time.Hour)}
+	imMu.Unlock()
+	if !KeepInteractive("kept") {
+		t.Fatal("KeepInteractive did not find the prompt")
+	}
+	if KeepInteractive("missing") {
+		t.Fatal("KeepInteractive found a prompt that does not exist")
+	}
+	CleanupExpiredInteractive(24 * time.Hour)
+	imMu.Lock()
+	_, hasKept := imStore["kept"]
+	_, hasOther := imStore["other"]
+	imMu.Unlock()
+	if !hasKept || expired {
+		t.Error("a kept prompt was expired")
+	}
+	if hasOther {
+		t.Error("an unkept old prompt survived the sweep")
+	}
+}
