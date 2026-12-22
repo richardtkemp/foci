@@ -102,6 +102,7 @@ var spec = delegator.Spec{
 		delegator.CapUsageReports:             delegator.Yes(),
 		delegator.CapLimitReset:               delegator.Yes(),
 		delegator.CapLimitResetNotice:         delegator.No("keeps no record of a closed gate: the host's lift is all there is"),
+		delegator.CapUsageResets:              delegator.No("Claude Code offers its resets only in its interactive screen; the app links to claude.ai (Spec.UsageManageURL, #3519)"),
 		delegator.CapAccounts:                 delegator.Yes(),
 	},
 
@@ -128,6 +129,7 @@ var spec = delegator.Spec{
 	ResumeRetention:   CleanupPeriod,
 	PlanDelivery:      planDelivery,
 	UsageQuery:        QueryUsage,
+	UsageManageURL:    "https://claude.ai/settings/usage",
 	Account:           Account,
 	UsageReadNotices:  AnnounceUsageRead,
 }

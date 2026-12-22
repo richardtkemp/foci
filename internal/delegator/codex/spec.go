@@ -99,6 +99,7 @@ var spec = delegator.Spec{
 		delegator.CapUsageReports:             delegator.Yes(),
 		delegator.CapLimitReset:               delegator.Yes(),
 		delegator.CapLimitResetNotice:         delegator.Yes(),
+		delegator.CapUsageResets:              delegator.Yes(),
 		delegator.CapAccounts:                 delegator.No("one login for all the backend's agents"),
 	},
 
@@ -111,6 +112,7 @@ var spec = delegator.Spec{
 	UsageQuery: func(ctx context.Context, t delegator.UsageTarget) (*delegator.UsageInfo, error) {
 		return QueryUsage(ctx, t.AgentID)
 	},
+	RedeemReset: RedeemReset,
 	// api_key is read but no config path supplies it
 	// (docs/BACKENDS.md footnote 48). foci_version is added by the gateway.
 	ConfigKeys: []string{"binary", "model", "sandbox", delegator.WritableRootsConfigKey, "approvals_reviewer", "api_key", delegator.FociVersionConfigKey},

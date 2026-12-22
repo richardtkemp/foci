@@ -66,6 +66,10 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := addResets(db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	return &Store{db: db}, nil
 }
 
@@ -84,8 +88,12 @@ func (s *Store) Save(r delegator.UsageReport) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 	at := r.ReceivedAt.UnixNano()
-	res, err := tx.Exec(`INSERT INTO usage_reports (received_at, backend, account, agent_id, source, payload) VALUES (?, ?, ?, ?, ?, ?)`,
-		at, r.Backend, r.Account, r.AgentID, r.Source, string(r.Payload))
+	resets, err := resetsColumn(r.Resets)
+	if err != nil {
+		return err
+	}
+	res, err := tx.Exec(`INSERT INTO usage_reports (received_at, backend, account, agent_id, source, payload, resets) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		at, r.Backend, r.Account, r.AgentID, r.Source, string(r.Payload), resets)
 	if err != nil {
 		return fmt.Errorf("usagelog: insert report: %w", err)
 	}
@@ -131,6 +139,9 @@ type Current struct {
 	Account string
 	Backend string // the newest report's backend; "" when none is stored
 	Windows []CurrentWindow
+	// Resets are the banked resets left now (#3519), from the newest report
+	// that carried them; one that has expired since is not among them.
+	Resets delegator.UsageResets
 }
 
 // CurrentWindow is the newest stored state of one window.
@@ -203,6 +214,11 @@ func (s *Store) Current(account string, now time.Time) (Current, error) {
 		}
 		cur.Windows = append(cur.Windows, cw)
 	}
+	resets, err := s.newestResets(account)
+	if err != nil {
+		return cur, err
+	}
+	cur.Resets = resets.At(now)
 	sort.SliceStable(cur.Windows, func(i, j int) bool {
 		a, b := cur.Windows[i], cur.Windows[j]
 		if (a.Length == 0) != (b.Length == 0) {
@@ -338,7 +354,7 @@ func ReportFromRead(info *delegator.UsageInfo, source string) (delegator.UsageRe
 	if !info.FreshRead() {
 		return delegator.UsageReport{}, false
 	}
-	return delegator.UsageReport{Source: source, Windows: info.ReportWindows(), Payload: info.Raw}, true
+	return delegator.UsageReport{Source: source, Windows: info.ReportWindows(), Resets: info.Resets, Payload: info.Raw}, true
 }
 
 // Binding is one agent's view of one account in the store: the account the

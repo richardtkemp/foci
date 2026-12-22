@@ -188,6 +188,7 @@ Every delegated backend declares every capability in its `delegator.Spec` (`inte
 | `usage_reports` | hands every usage figure it receives to the host's usage store (UsageReporter, #3103); usage_query requires it | ✓ | ✓ | ✗ |
 | `limit_reset` | /limit_reset force-lifts the rate-limit gate and usage hold, and a /usage read that finds usage available lifts them (its UsageQuery reports availability: UsageInfo.Available) | ✓ | ✓ | ✗ |
 | `limit_reset_notice` | is told when the host force-lifts the limit gate (LimitResetAcceptor, #3379), to forget its own record of the gate it closed; without it the host's lift is all there is | ✗ | ✓ | ✗ |
+| `usage_resets` | reports the account's banked usage resets (UsageInfo.Resets) and uses one on request (Spec.RedeemReset, /usage_reset, #3519) | ✗ | ✓ | ✗ |
 | `accounts` | an instance runs on one of several logins, each with its own folder (AccountAcceptor, Spec.Account, backend_config.accounts, #3186); without it every agent of the backend shares one login | ✓ | ✗ | ✗ |
 
 Why not:
@@ -233,6 +234,7 @@ Why not:
 - `usage_reports`: opencode: no usage figures to report.
 - `limit_reset`: opencode: no usage hold or plan usage to reset.
 - `limit_reset_notice`: claude-code: keeps no record of a closed gate: the host's lift is all there is; opencode: no limit reset.
+- `usage_resets`: claude-code: Claude Code offers its resets only in its interactive screen; the app links to claude.ai (Spec.UsageManageURL, #3519); opencode: no plan usage to reset.
 - `accounts`: codex: one login for all the backend's agents; opencode: one login for all the backend's agents.
 
 <!-- END GENERATED CAPABILITIES -->
@@ -338,6 +340,7 @@ grepped for each ✗. Row IDs are not renumbered, so the gaps are the removed ro
 | U7 | Limit gate | Usage/session limit engages `Agent.EngageRateLimit` | ✓ [49] | ✓ [49] | ✓ [34] |
 | U9 | Turn usage | Token usage on `TurnResult` | ✓ | ✓ | ✓ |
 | U10 | Forced lift | `/limit_reset`, and `/usage` when it finds usage available, lift the limit gate and usage hold (`CapLimitReset`, #3043, codex #3379) | ✓ [49] | ✓ [49] | ✗ [49] |
+| U11 | Banked resets | Show the provider's banked usage resets and use one: `/usage_reset`, the app's Usage dialog, an expiry warning (`CapUsageResets`, #3519) | ✗ (link to claude.ai only) | ✗ | ✓ |
 
 ### 8. Models and effort
 

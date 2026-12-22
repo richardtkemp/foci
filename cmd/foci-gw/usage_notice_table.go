@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"foci/internal/command"
 	"foci/internal/delegator"
 	"foci/internal/timeutil"
 	"foci/internal/usagelog"
@@ -95,7 +96,7 @@ func usageNoticeTable(cur usagelog.Current, now time.Time) string {
 		at, in := "unknown", "unknown"
 		if !w.ResetsAt.IsZero() {
 			at = w.ResetsAt.In(timeutil.Location()).Format("Mon 2 Jan 15:04")
-			in = untilReset(w.ResetsAt.Sub(now))
+			in = command.UntilPhrase(w.ResetsAt.Sub(now))
 		}
 		cells := []string{delegator.UsageWindowLabel(w.Window), pct, at, in}
 		if severe {
@@ -109,22 +110,4 @@ func usageNoticeTable(cur usagelog.Current, now time.Time) string {
 		return ""
 	}
 	return "| Window | Percent | Reset at | Reset in |\n|---|---|---|---|\n" + strings.Join(rows, "\n")
-}
-
-// untilReset renders a positive duration compactly: "2d 5h", "3h 12m",
-// "42m", "<1m".
-func untilReset(d time.Duration) string {
-	days := int(d.Hours()) / 24
-	hrs := int(d.Hours()) % 24
-	mins := int(d.Minutes()) % 60
-	switch {
-	case days > 0:
-		return fmt.Sprintf("%dd %dh", days, hrs)
-	case hrs > 0:
-		return fmt.Sprintf("%dh %dm", hrs, mins)
-	case mins > 0:
-		return fmt.Sprintf("%dm", mins)
-	default:
-		return "<1m"
-	}
 }

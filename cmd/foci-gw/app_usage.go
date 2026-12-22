@@ -58,10 +58,32 @@ func appUsageFrom(cur usagelog.Current, now time.Time) *fap.AgentUsage {
 		}
 		ws = append(ws, uw)
 	}
+	resets := appResetsFrom(cur.Resets)
 	if len(ws) == 0 {
+		if resets == nil {
+			return nil
+		}
+		// Never nil: "windows":null fails the app's decode of the hello.
+		ws = []fap.UsageWindow{}
+	}
+	return &fap.AgentUsage{Windows: ws, Resets: resets}
+}
+
+// appResetsFrom is the wire form of an account's banked resets (#3519); nil
+// when it holds none.
+func appResetsFrom(r delegator.UsageResets) *fap.UsageResets {
+	if r.Available <= 0 {
 		return nil
 	}
-	return &fap.AgentUsage{Windows: ws}
+	out := &fap.UsageResets{Available: r.Available}
+	for _, c := range r.Credits {
+		item := fap.UsageReset{ID: c.ID}
+		if !c.ExpiresAt.IsZero() {
+			item.ExpiresMs = c.ExpiresAt.UnixMilli()
+		}
+		out.Items = append(out.Items, item)
+	}
+	return out
 }
 
 // usageLogin is one login of an agent's pool as the app's usage source sees

@@ -92,6 +92,9 @@ func collectGlobalConfigRows(cfg *Config) []configRow {
 	if cfg.Notify.RateLimitNotifyTo != nil {
 		add("notify", "rate_limit_notify_to", *cfg.Notify.RateLimitNotifyTo)
 	}
+	if cfg.Notify.UsageResetWarnHours != nil {
+		add("notify", "usage_reset_warning_hours", *cfg.Notify.UsageResetWarnHours)
+	}
 	if cfg.Notify.UsageWarningLevels != nil {
 		add("notify", "usage_warning_levels", *cfg.Notify.UsageWarningLevels)
 	}
@@ -429,6 +432,9 @@ func collectAgentRows(agent AgentConfig) []configRow {
 	}
 	if agent.Notify.RateLimitNotifyTo != nil {
 		add("rate_limit_notify_to", *agent.Notify.RateLimitNotifyTo)
+	}
+	if agent.Notify.UsageResetWarnHours != nil {
+		add("usage_reset_warning_hours", *agent.Notify.UsageResetWarnHours)
 	}
 	if agent.Notify.UsageWarningLevels != nil {
 		add("usage_warning_levels", *agent.Notify.UsageWarningLevels)

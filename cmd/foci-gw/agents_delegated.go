@@ -1271,12 +1271,7 @@ func firstLine(s string) string {
 // that draws usage warnings (platform.UsageNoticeSender, the app's pill,
 // #3249) gets it with the text.
 func deliverRateLimitNotice(connMgr platform.ConnectionManager, agentID, sessionKey, notice string, usage *platform.UsageSnapshot, target string, openSessions func(agentID string) []string, onAccount func(sessionKey string) bool) {
-	logger := log.NewComponentLogger("agent:" + agentID)
-
-	send := func(conn platform.Connection, outcome route.DeliveryOutcome) bool {
-		if conn == nil {
-			return false
-		}
+	deliverAccountNotice(connMgr, agentID, sessionKey, notice, target, openSessions, onAccount, func(conn platform.Connection, notice string) {
 		// Only the newest usage notice stays visible in a chat where the
 		// transport supports it (the app, #3248), drawn as a pill where it
 		// can be (#3249); elsewhere a plain notice.
@@ -1288,6 +1283,19 @@ func deliverRateLimitNotice(connMgr platform.ConnectionManager, agentID, session
 		default:
 			conn.SendNotification(notice)
 		}
+	})
+}
+
+// deliverAccountNotice is the routing of deliverRateLimitNotice for any
+// notice about an account's usage; show puts it in one chat.
+func deliverAccountNotice(connMgr platform.ConnectionManager, agentID, sessionKey, notice, target string, openSessions func(agentID string) []string, onAccount func(sessionKey string) bool, show func(conn platform.Connection, notice string)) {
+	logger := log.NewComponentLogger("agent:" + agentID)
+
+	send := func(conn platform.Connection, outcome route.DeliveryOutcome) bool {
+		if conn == nil {
+			return false
+		}
+		show(conn, notice)
 		if platform.DropsAgentWideSends(conn) {
 			// The connection has no conversation of its own to address
 			// (Slack's unbound conn), so SendNotification has dropped the

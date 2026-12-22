@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"foci/internal/delegator/pretool"
 	"foci/internal/delegator/stoprule"
@@ -780,6 +781,7 @@ type NotifyConfig struct {
 	WarningMaxPerWindow *int            `toml:"warning_max_per_window"   default:"3"    hot:"event" scope:"global,agent" desc:"Maximum identical warning notifications sent within a time window before further repeats are suppressed, to avoid spamming chat (default 3)"`                                                                                                                                                                                                                                                                                                                              // max identical warnings per window before suppression (default 3)
 	RateLimitNotifyTo   *string         `toml:"rate_limit_notify_to" default:"all" hot:"event" scope:"global,agent" choices:"all,session,default,both" desc:"Where a usage-limit warning goes: all sends it once to every open chat of the agent on the login the warning is about, and to the chat that hit the limit; session only to the chat that hit it (else the default chat); default only to the default chat; both to the session chat and the default chat. all and both never copy it into or out of a chat whose platform confines replies (Slack)"`                                         // #1857, #3137
 	CacheBustNotify     *bool           `toml:"cache_bust_notify"    default:"true" hot:"event" scope:"global,agent" desc:"Send a chat notification when a model call reads less of the prompt cache than it should have (a cache bust), naming the session, the tokens lost, the likely cause and the cost. Sent to the session's chat, else the nearest visible chat above it, else the agent's default chat. A cache that expired after its time-to-live is not reported"`                                                                                                                             // #2933
+	UsageResetWarnHours *int            `toml:"usage_reset_warning_hours" default:"48" hot:"event" scope:"global,agent" desc:"How many hours before a banked usage reset expires a warning is sent, once for each reset. A usage reset is a free refill of the plan's limits that the provider keeps for you until you use it (Codex). It goes where rate_limit_notify_to sends usage warnings. 0 sends no such warning"`                                                                                                                                                                                 // #3519
 	UsageWarningLevels  *string         `toml:"usage_warning_levels" default:"50,60,70,80,90,95,96,97,98,99" hot:"event" scope:"global,agent" desc:"The usage levels, in percent of a usage window (Claude Code's 5-hour and weekly windows, Codex's windows), at which a usage warning is sent: comma-separated whole numbers from 1 to 99, each sent once per window, and only while the window's use is greater than the share of the window already gone (50% used with 82% of the window gone is not sent). none sends no level warnings. A reached limit is always announced, whatever the levels"` // #3145
 }
 
@@ -886,6 +888,19 @@ func (n NotifyConfig) UsageWarningLevelList() []int {
 	}
 	l, _ := ParseUsageWarningLevels(DefaultUsageWarningLevels)
 	return l
+}
+
+// DefaultUsageResetWarnHours is the default [notify] usage_reset_warning_hours.
+const DefaultUsageResetWarnHours = 48
+
+// UsageResetWarnBefore is how long before a banked usage reset expires its
+// warning is sent; 0 = never (#3519).
+func (n NotifyConfig) UsageResetWarnBefore() time.Duration {
+	h := DefaultUsageResetWarnHours
+	if n.UsageResetWarnHours != nil {
+		h = max(*n.UsageResetWarnHours, 0)
+	}
+	return time.Duration(h) * time.Hour
 }
 
 // CacheBustNotifyEnabled returns the resolved value (default: true, #2933).

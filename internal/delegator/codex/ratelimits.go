@@ -66,6 +66,9 @@ type rateLimitState struct {
 	// updatedAt is when codex last reported any bucket (zero = never, in this
 	// foci process). /usage shows it when it cannot read fresh numbers.
 	updatedAt time.Time
+	// resets are the account's banked resets as last read (#3519); nil = never
+	// reported to this process.
+	resets *delegator.UsageResets
 }
 
 // rlNewWindowSlack is how far resetsAt must move before it is a new window.
@@ -537,7 +540,7 @@ func (b *Backend) onRateLimitsUpdated(params json.RawMessage) {
 	b.reportUsageWindows(p.RateLimits)
 	// Stored before the notice is raised: the gateway puts the stored
 	// windows in a table under it (#3154).
-	b.reportUsage(delegator.UsageSourceCodexUpdate, snapshotReportWindows(p.RateLimits), params)
+	b.reportUsage(delegator.UsageSourceCodexUpdate, snapshotReportWindows(p.RateLimits), nil, params)
 	b.deliverRateLimitNotices(notices)
 	// The startup read (seedRateLimits) never closes the gate: the gate's
 	// deadline survives a foci restart on its own, and re-closing it would
@@ -626,33 +629,24 @@ func (b *Backend) readRateLimits(source string) (json.RawMessage, error) {
 	if err != nil {
 		return nil, fmt.Errorf("account/rateLimits/read failed: %w", err)
 	}
-	var r struct {
-		RateLimits          *rateLimitSnapshot           `json:"rateLimits"`
-		RateLimitsByLimitID map[string]rateLimitSnapshot `json:"rateLimitsByLimitId"`
-	}
-	if err := json.Unmarshal(raw, &r); err != nil {
-		b.logWarnf("malformed account/rateLimits/read response: %v", err)
-		return nil, fmt.Errorf("malformed account/rateLimits/read response: %w", err)
+	r, err := parseRateLimitsRead(raw)
+	if err != nil {
+		b.logWarnf("%v", err)
+		return nil, err
 	}
 	st := b.rateLimits()
 	now := timeutil.Now()
 	levels := b.usageWarningLevels()
 	var notices []string
 	var windows []delegator.UsageReportWindow
-	if len(r.RateLimitsByLimitID) > 0 {
-		for id, sn := range r.RateLimitsByLimitID {
-			if sn.LimitID == "" {
-				sn.LimitID = id
-			}
-			notices = append(notices, st.apply(sn, levels, now)...)
-			windows = append(windows, snapshotReportWindows(sn)...)
-		}
-	} else if r.RateLimits != nil {
-		notices = st.apply(*r.RateLimits, levels, now)
-		windows = snapshotReportWindows(*r.RateLimits)
+	for _, sn := range r.snapshots() {
+		notices = append(notices, st.apply(sn, levels, now)...)
+		windows = append(windows, snapshotReportWindows(sn)...)
 	}
+	resets := r.ResetCredits.usageResets()
+	st.setResets(resets)
 	if source != "" {
-		b.reportUsage(source, windows, raw)
+		b.reportUsage(source, windows, resets, raw)
 	}
 	// Only a second process of an agent that already saw these buckets can
 	// get notices here, and only for a real change since then. Delivered
@@ -671,7 +665,8 @@ func (b *Backend) SetUsageSink(sink delegator.UsageSink) {
 }
 
 // reportUsage hands one report to the usage store, when one is set.
-func (b *Backend) reportUsage(source string, windows []delegator.UsageReportWindow, payload json.RawMessage) {
+// resets is nil when the report carries none.
+func (b *Backend) reportUsage(source string, windows []delegator.UsageReportWindow, resets *delegator.UsageResets, payload json.RawMessage) {
 	b.mu.Lock()
 	sink := b.usageSink
 	b.mu.Unlock()
@@ -681,6 +676,7 @@ func (b *Backend) reportUsage(source string, windows []delegator.UsageReportWind
 	sink(delegator.UsageReport{
 		Source:  source,
 		Windows: windows,
+		Resets:  resets,
 		Payload: append(json.RawMessage(nil), payload...),
 	})
 }
@@ -774,5 +770,5 @@ func QueryUsage(_ context.Context, agentID string) (*delegator.UsageInfo, error)
 	if !fresh {
 		a.Note = note
 	}
-	return &delegator.UsageInfo{Backend: usageDisplayName, Allowance: a, Raw: raw}, nil
+	return &delegator.UsageInfo{Backend: usageDisplayName, Allowance: a, Resets: st.usageResets(), Raw: raw}, nil
 }

@@ -89,6 +89,9 @@ type (
 // account's name, and the #3043 lift when the read shows usage available.
 func manaFreshReply(info *delegator.UsageInfo, cc CommandContext, sessionKey string, liftOnAvailable bool) Response {
 	text := formatUsage(info)
+	if r := formatResets(info.Resets.At(time.Now()), time.Now()); r != "" {
+		text += "\n\n" + r + "\nTo use one: /usage_reset"
+	}
 	if cc.Agent != nil {
 		if name := cc.Agent.AccountFor(sessionKey).Name(); name != "" {
 			text += "\n\nAccount: " + name

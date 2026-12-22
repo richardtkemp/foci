@@ -103,6 +103,7 @@ const (
 	CapUsageReports
 	CapLimitReset
 	CapLimitResetNotice
+	CapUsageResets
 	CapAccounts
 
 	numCapabilities // sentinel: MUST stay last
@@ -203,6 +204,7 @@ var capabilityTable = [numCapabilities]CapabilityInfo{
 	CapUsageReports:             {Name: "usage_reports", Kind: KindInterface, Iface: ifaceOf[UsageReporter](), Doc: "hands every usage figure it receives to the host's usage store (UsageReporter, #3103); usage_query requires it"},
 	CapLimitReset:               {Name: "limit_reset", Kind: KindBehaviour, Requires: []Capability{CapUsageQuery}, Doc: "/limit_reset force-lifts the rate-limit gate and usage hold, and a /usage read that finds usage available lifts them (its UsageQuery reports availability: UsageInfo.Available)"},
 	CapLimitResetNotice:         {Name: "limit_reset_notice", Kind: KindInterface, Iface: ifaceOf[LimitResetAcceptor](), Requires: []Capability{CapLimitReset}, Doc: "is told when the host force-lifts the limit gate (LimitResetAcceptor, #3379), to forget its own record of the gate it closed; without it the host's lift is all there is"},
+	CapUsageResets:              {Name: "usage_resets", Kind: KindData, Requires: []Capability{CapUsageQuery}, Doc: "reports the account's banked usage resets (UsageInfo.Resets) and uses one on request (Spec.RedeemReset, /usage_reset, #3519)"},
 	CapAccounts:                 {Name: "accounts", Kind: KindInterface, Iface: ifaceOf[AccountAcceptor](), Doc: "an instance runs on one of several logins, each with its own folder (AccountAcceptor, Spec.Account, backend_config.accounts, #3186); without it every agent of the backend shares one login"},
 }
 
@@ -338,6 +340,13 @@ type Spec struct {
 	ResumeRetention func(launchEnv map[string]string) time.Duration
 	PlanDelivery    PlanDelivery // required iff CapPlanMode
 	UsageQuery      UsageQuery   // required iff CapUsageQuery
+	// RedeemReset uses one of the account's banked usage resets; required iff
+	// CapUsageResets (#3519).
+	RedeemReset ResetRedeemer
+	// UsageManageURL is the provider's page where the user sees and manages
+	// the plan's usage, resets included; "" = none. The app's usage dialog
+	// links to it (#3519).
+	UsageManageURL string
 	// Account describes the login whose folder is folder (one
 	// backend_config.accounts entry; "" = the host's login), #3186. Sessions
 	// on equal accounts (AccountSpec.Key) share everything a login owns: one
@@ -476,6 +485,7 @@ func (s Spec) Validate() error {
 	coupled(CapDeliveryTracking, s.TranscriptChecker != nil, "TranscriptChecker")
 	coupled(CapPlanMode, s.PlanDelivery != nil, "PlanDelivery")
 	coupled(CapUsageQuery, s.UsageQuery != nil, "UsageQuery")
+	coupled(CapUsageResets, s.RedeemReset != nil, "RedeemReset")
 	coupled(CapAccounts, s.Account != nil, "Account")
 	if s.ForkNeedsRunning && !s.Supports(CapBranch) {
 		bad("ForkNeedsRunning without %s", CapBranch)

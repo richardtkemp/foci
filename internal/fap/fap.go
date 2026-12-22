@@ -415,6 +415,27 @@ type AgentUsage struct {
 	// accent colours red while the open chat's agent has it. Omitted when the
 	// agent is not over pace, when no pace is known, and by an older server.
 	OverPace bool `json:"overPace,omitempty"`
+	// Resets are the account's banked usage resets that can be used now, for
+	// a backend that can use one (codex, #3519); the app redeems one with the
+	// command "usage_reset use <id>". Omitted when the account holds none.
+	Resets *UsageResets `json:"resets,omitempty"`
+	// ManageURL is the provider's page where the user manages the plan's
+	// usage and its resets (Claude, #3519). Omitted when there is none.
+	ManageURL string `json:"manageUrl,omitempty"`
+}
+
+// UsageResets are the banked usage resets an account holds (#3519). Available
+// can be more than len(Items): the backend may name only some, or none.
+// Items come soonest expiry first.
+type UsageResets struct {
+	Available int          `json:"available"`
+	Items     []UsageReset `json:"items,omitempty"`
+}
+
+// UsageReset is one banked reset. ExpiresMs is unix ms, 0 = not known.
+type UsageReset struct {
+	ID        string `json:"id"`
+	ExpiresMs int64  `json:"expiresMs,omitempty"`
 }
 
 // AccountUsage is one login's allowance, for an agent on two or more logins

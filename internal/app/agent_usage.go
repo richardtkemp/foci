@@ -60,7 +60,7 @@ func agentUsageFor(ids []string) map[string]*fap.AgentUsage {
 	agentUsage.mu.RUnlock()
 	out := make(map[string]*fap.AgentUsage, len(fns))
 	for id, fn := range fns {
-		if u := fn(); u != nil && (len(u.Windows) > 0 || len(u.Accounts) > 0) {
+		if u := fn(); u != nil && (len(u.Windows) > 0 || len(u.Accounts) > 0 || u.Resets != nil) {
 			out[id] = u
 		}
 	}
@@ -140,7 +140,8 @@ func (h *Hub) agentUsageChanged() {
 // sameShownUsage reports whether a and b show the same figures: AsOfMs is
 // ignored, since every read moves it and a re-sent roster for it alone would
 // change nothing the app shows. Each login's figures, name and pick mark
-// (#3253) count, and so does the over-pace mark (#3267).
+// (#3253) count, and so do the over-pace mark (#3267) and the banked resets
+// (#3519).
 func sameShownUsage(a, b map[string]*fap.AgentUsage) bool {
 	stripWindows := func(in []fap.UsageWindow) []fap.UsageWindow {
 		ws := make([]fap.UsageWindow, len(in))
@@ -153,7 +154,7 @@ func sameShownUsage(a, b map[string]*fap.AgentUsage) bool {
 	strip := func(m map[string]*fap.AgentUsage) map[string]fap.AgentUsage {
 		out := make(map[string]fap.AgentUsage, len(m))
 		for id, u := range m {
-			s := fap.AgentUsage{Windows: stripWindows(u.Windows), OverPace: u.OverPace}
+			s := fap.AgentUsage{Windows: stripWindows(u.Windows), OverPace: u.OverPace, Resets: u.Resets, ManageURL: u.ManageURL}
 			for _, a := range u.Accounts {
 				a.Windows = stripWindows(a.Windows)
 				s.Accounts = append(s.Accounts, a)

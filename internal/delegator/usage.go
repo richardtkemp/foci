@@ -38,6 +38,7 @@ type UsageInfo struct {
 	SessionCostUSD      float64
 	Day                 UsageBehaviorWindow
 	Week                UsageBehaviorWindow
+	Resets              *UsageResets    // the account's banked resets (#3519); nil = not reported
 	Raw                 json.RawMessage // the full response as received (CC get_usage; codex account/rateLimits/read on a fresh /usage), for anything not modeled above and the usage history
 }
 
@@ -206,6 +207,9 @@ const (
 type UsageReport struct {
 	Source  string
 	Windows []UsageReportWindow
+	// Resets are the account's banked resets; nil when the report says
+	// nothing about them (#3519).
+	Resets *UsageResets
 	// Payload is the report as received (the event's JSON line, the read's
 	// response), so no reported field is lost.
 	Payload json.RawMessage

@@ -719,6 +719,7 @@ type ResolvedNotify struct {
 	RateLimitNotifyTo   string         // default "all" (#3137; #1857)
 	CacheBustNotify     bool           // default true (#2933)
 	UsageWarningLevels  []int          // sorted; default 50..90,95..99 (#3145)
+	UsageResetWarn      time.Duration  // before a banked reset expires; default 48h, 0 = never (#3519)
 }
 
 func resolveNotify(m NotifyConfig) ResolvedNotify {
@@ -733,6 +734,7 @@ func resolveNotify(m NotifyConfig) ResolvedNotify {
 		RateLimitNotifyTo:   m.RateLimitNotifyTarget(),
 		CacheBustNotify:     m.CacheBustNotifyEnabled(),
 		UsageWarningLevels:  m.UsageWarningLevelList(),
+		UsageResetWarn:      m.UsageResetWarnBefore(),
 	}
 }
 

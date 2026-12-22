@@ -943,6 +943,21 @@ func (d *toolDeps) getSpawner() *tools.Spawner {
 							func() []int { return live.Load().Notify.UsageWarningLevels },
 							app.OpenSessionsForAgent, hist))
 				}
+				// #3519: a banked reset about to expire unused is announced.
+				if spec.Supports(delegator.CapUsageResets) && hist != nil {
+					tools.OnSpawnUsageRead(acct.Key(), acfg.ID+"/resets",
+						usageResetWarner(d.connMgr, acfg.ID, acct, func() *account.Pool {
+							if d.agLazy != nil {
+								if ag := d.agLazy(); ag != nil {
+									return ag.Accounts()
+								}
+							}
+							return nil
+						},
+							func() time.Duration { return live.Load().Notify.UsageResetWarn },
+							func() string { return live.Load().Notify.RateLimitNotifyTo },
+							app.OpenSessionsForAgent, hist))
+				}
 			}
 			// The check reads the account the spawn runs on (#3292, #3296):
 			// see tools.AccountUsageReader.
@@ -979,7 +994,11 @@ func (d *toolDeps) getSpawner() *tools.Spawner {
 						read:   appUsageFromBinding(acct.Readings(acfg.ID)),
 					}
 				}
-				return appUsageOfLogins(logins, overPace)
+				u := appUsageOfLogins(logins, overPace)
+				if u != nil {
+					u.ManageURL = spec.UsageManageURL // #3519
+				}
+				return u
 			})
 		}
 		spawnDeps.Delegated = &tools.DelegatedSpawn{

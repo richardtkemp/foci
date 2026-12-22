@@ -369,6 +369,8 @@ var (
 		// #3145: read live per usage event by HostHooks.UsageWarningLevels
 		// and the usage-read alerter off LiveConfig().
 		"notify.usage_warning_levels", "agent.notify.usage_warning_levels",
+		// #3519: read live by the reset-expiry warner off LiveConfig().
+		"notify.usage_reset_warning_hours", "agent.notify.usage_reset_warning_hours",
 		// #2933: read live by the cache-bust alert off LiveConfig().
 		"notify.cache_bust_notify", "agent.notify.cache_bust_notify",
 		"display.stream_output", "agent.display.stream_output", "platforms.display.stream_output",

@@ -297,20 +297,26 @@ func registerAgentCommands(p cmdRegParams, lastMsgStore *command.LastMessageStor
 	if spec, ok := delegator.SpecFor(p.acfg.Backend); ok {
 		limitReset = spec.Supports(delegator.CapLimitReset)
 	}
+	usageTargetOf := func(cc command.CommandContext, sessionKey string) delegator.UsageTarget {
+		return usageTarget(p.cfg, p.acfg, cc.Agent.AccountFor(sessionKey))
+	}
+	usageHistoryOf := func(cc command.CommandContext, sessionKey string) *usagelog.Binding {
+		return cc.Agent.AccountFor(sessionKey).Readings(p.acfg.ID)
+	}
 	if query, ok := delegator.UsageQueryFor(p.acfg.Backend); ok {
 		// The usage history (#3103): a fresh read is stored, and /mana
 		// cached answers from the stored figures of this agent's account.
 		// Both are asked per request: /mana in a chat reads and shows the
 		// account of that chat's session (#3186, Dick 2026-11-19: "Only
 		// this chat's account").
-		cmds.Register(command.ManaCommand(query, func(cc command.CommandContext, sessionKey string) delegator.UsageTarget {
-			return usageTarget(p.cfg, p.acfg, cc.Agent.AccountFor(sessionKey))
-		}, limitReset, func(cc command.CommandContext, sessionKey string) *usagelog.Binding {
-			return cc.Agent.AccountFor(sessionKey).Readings(p.acfg.ID)
-		}))
+		cmds.Register(command.ManaCommand(query, usageTargetOf, limitReset, usageHistoryOf))
 	}
 	if limitReset {
 		cmds.Register(command.LimitResetCommand())
+	}
+	// /usage_reset uses one of the account's banked resets (#3519).
+	if spec, ok := delegator.SpecFor(p.acfg.Backend); ok && spec.Supports(delegator.CapUsageResets) {
+		cmds.Register(command.UsageResetCommand(spec.RedeemReset, spec.UsageQuery, usageTargetOf, usageHistoryOf, app.AgentUsageChanged))
 	}
 	// /limit_break (alias /lb, #3128) forces one message past the usage
 	// hold: registered for a backend that reports usage (Claude Code and
