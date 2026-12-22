@@ -12,7 +12,6 @@ import (
 	"foci/internal/delegator"
 	"foci/internal/delegator/hookbin"
 	"foci/internal/delegator/pretool"
-	"foci/internal/log"
 )
 
 // depthLaunch is what one Start handed the CC process: its environment and
@@ -34,7 +33,6 @@ func launchDepth(t *testing.T, leaf bool, agentEnv map[string]string, agentRules
 // launchWith is launchDepth with the StartOptions set by set.
 func launchWith(t *testing.T, set func(*delegator.StartOptions), agentEnv map[string]string, agentRules []pretool.Rule) depthLaunch {
 	t.Helper()
-	log.SetWarnHook(func(log.Level, string, string) {})
 	dir := t.TempDir()
 	hook := filepath.Join(dir, "foci-cc-hook")
 	if err := os.WriteFile(hook, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
@@ -68,7 +66,6 @@ func launchWith(t *testing.T, set func(*delegator.StartOptions), agentEnv map[st
 			time.Sleep(20 * time.Millisecond)
 		}
 		_ = be.Close()
-		log.SetWarnHook(nil)
 	})
 	read := func(path string) []string {
 		var data []byte

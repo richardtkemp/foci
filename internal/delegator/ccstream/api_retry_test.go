@@ -17,6 +17,11 @@ import (
 // are logged only (Dick 2026-10-23). Fixtures are the CC 2.1.306 wire lines
 // captured against a stub API (notes/2260.md).
 
+// Drop WARNs logged while no hook is set, once, before any test runs. Without
+// this the log package holds them for the first hook, so the first test here to
+// install one is handed the WARNs of the tests that ran before it (#3467).
+func init() { log.SetWarnHook(nil) }
+
 // captureLogs sends the process log to a buffer and records WARN/ERROR lines.
 // Not parallel-safe: the log output and warn hook are process-global.
 func captureLogs(t *testing.T) (out *bytes.Buffer, warned func() []string) {

@@ -12,18 +12,12 @@ import (
 	"time"
 
 	"foci/internal/delegator"
-	"foci/internal/log"
 	"foci/internal/procx"
 )
 
 // launchArgs starts a real Backend through Start with the binary pointed at a
 // recorder script, and returns the arguments that process was given, one per
 // element — the launch flags as Claude Code would see them.
-//
-// The backend's own warnings (no hook binary under test, the recorder's EOF)
-// go to a discarding warn hook, cleared once the process is gone: left in the
-// log package's startup buffer they would be replayed into the next test that
-// captures warnings.
 func launchArgs(t *testing.T, cfg map[string]any, batch bool, access delegator.BatchAccess) []string {
 	t.Helper()
 	return launchArgsWithHooks(t, cfg, batch, access, nil)
@@ -33,7 +27,6 @@ func launchArgs(t *testing.T, cfg map[string]any, batch bool, access delegator.B
 // (nil = none).
 func launchArgsWithHooks(t *testing.T, cfg map[string]any, batch bool, access delegator.BatchAccess, hooks *delegator.HostHooks) []string {
 	t.Helper()
-	log.SetWarnHook(func(log.Level, string, string) {})
 	dir := t.TempDir()
 	out := filepath.Join(dir, "args.txt")
 	script := filepath.Join(dir, "fake-claude")
@@ -62,7 +55,6 @@ func launchArgsWithHooks(t *testing.T, cfg map[string]any, batch bool, access de
 			time.Sleep(20 * time.Millisecond)
 		}
 		_ = be.Close()
-		log.SetWarnHook(nil)
 	})
 	var data []byte
 	deadline := time.Now().Add(10 * time.Second)
