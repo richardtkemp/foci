@@ -131,7 +131,7 @@ func agentWorkspace(h *testharness.Harness, agentID string) string {
 // the integration test package — it's an internal contract between
 // cc-stub and the L2 tests, not a public API.
 //
-// Seven kinds:
+// The kinds the tests read:
 //
 //	"invocation"          — one per process spawn (workdir, resume_id, flags)
 //	"user_message"        — one per user message processed (session_id, workdir, text_prefix)
@@ -146,6 +146,8 @@ func agentWorkspace(h *testharness.Harness, agentID string) string {
 //	                        control_request (prompt length + sha256 + head)
 //	"bash_tool_use"       — one per Bash tool_use cc-stub ran inline
 //	                        (tool_use_id, bash_command, bash_output, is_error)
+//	"set_model"           — one per set_model control_request (model), with
+//	                        CCSTUB_MODEL_NAMES set
 type recorderEntry struct {
 	Kind      string   `json:"kind"`
 	Timestamp string   `json:"ts"`

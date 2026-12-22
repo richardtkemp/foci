@@ -355,3 +355,67 @@ func TestLatestCallFill(t *testing.T) {
 		})
 	}
 }
+
+// TestLastModel (#3508): the model a session's own thread last ran on, for a
+// conversation foci kept no record of. Calls of subagents, CC's overhead and
+// the <synthetic> sentinel say nothing about it; a compaction after the last
+// call leaves none; a model CC fell back to after a refusal is not the
+// session's, whenever the refused attempt was booked.
+func TestLastModel(t *testing.T) {
+	type row struct {
+		model, kind, actor, source, fallback string
+	}
+	call := func(model string) row { return row{model: model, kind: KindCall} }
+	for _, tc := range []struct {
+		name string
+		rows []row
+		want string
+	}{
+		{"never ran", nil, ""},
+		{"last call", []row{call("claude-opus-5"), call("claude-opus-5-5")}, "claude-opus-5-5"},
+		{"not the subagent's, the overhead's or the sentinel's", []row{call("claude-opus-5-5"),
+			{model: "claude-haiku-5-5", kind: KindCall, actor: "sub1"}, {model: "claude-haiku-5-5", kind: KindOverhead}, call("<synthetic>")}, "claude-opus-5-5"},
+		{"compacted since", []row{call("claude-opus-5-5"), {model: "claude-opus-5-5", kind: KindCompaction}}, ""},
+		{"compacted since, on a compaction turn", []row{call("claude-opus-5-5"), {model: "claude-opus-5-5", kind: KindCall, source: SourceCompaction}}, ""},
+		{"ran after the compaction", []row{{model: "claude-opus-5", kind: KindCompaction}, call("claude-opus-5-5")}, "claude-opus-5-5"},
+		{"refusal fallback", []row{call("claude-opus-5-5"), call("claude-opus-4-8"),
+			{model: "claude-opus-5-5", kind: KindCall, fallback: "claude-opus-4-8"}}, "claude-opus-5-5"},
+		{"back from a fallback", []row{call("claude-opus-5-5"), call("claude-opus-4-8"),
+			{model: "claude-opus-5-5", kind: KindCall, fallback: "claude-opus-4-8"}, call("claude-sonnet-5-5")}, "claude-sonnet-5-5"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l, _ := openLedger(t)
+			for i, r := range tc.rows {
+				at := t0.Add(time.Duration(i) * time.Minute)
+				turnID, source := fmt.Sprintf("T%d", i), r.source
+				if source == "" {
+					source = SourceUser
+				}
+				c := Call{Key: fmt.Sprintf("k%d", i), Backend: BackendCCStream, Provider: "anthropic", Model: r.model,
+					Session: "gil/c9", AgentID: "gil", TurnID: turnID, Actor: r.actor, Kind: r.kind,
+					Finality: FinalityCompleted, ClassMethod: ClassMethodObserved, BilledAt: at,
+					Tokens: modelinfo.Tokens{modelinfo.ClassInput: 5}}
+				if r.kind == KindOverhead {
+					c.TurnID = ""
+				}
+				if r.fallback != "" {
+					c.Detail = map[string]any{"fallback_model": r.fallback}
+				}
+				mustUpdate(t, l, func(tx *Tx) error {
+					if err := tx.RecordTurn(Turn{TurnID: turnID, Session: "gil/c9", AgentID: "gil", Backend: BackendCCStream, Source: source, StartedAt: at}); err != nil {
+						return err
+					}
+					_, err := tx.Book(c)
+					return err
+				})
+			}
+			got, err := l.LastModel(BackendCCStream, "gil/c9")
+			if err != nil || got != tc.want {
+				t.Errorf("LastModel = %q, %v; want %q", got, err, tc.want)
+			}
+			if other, err := l.LastModel(BackendCodex, "gil/c9"); err != nil || other != "" {
+				t.Errorf("LastModel of another backend = %q, %v; want none", other, err)
+			}
+		})
+	}
+}

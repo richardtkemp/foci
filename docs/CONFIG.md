@@ -1841,6 +1841,17 @@ foci config set 'agents[restricted].sandbox.writable_roots' '[]'
 
 Codex launches in **Approve for me** mode by default: the `workspace-write` sandbox with `on-request` approvals routed to Codex automatic review. `backend_config.approvals_reviewer` accepts `auto_review` (the default when unset or empty) or `user` (human review). The same resolved reviewer is explicitly sent on app-server launch, thread creation and resume, so saved thread settings cannot override it. Foci refuses to start/resume if Codex returns a different or missing reviewer. `backend_config.sandbox` can override the sandbox; read-only exploration still forces `read-only`, independently of reviewer selection. These per-agent backend settings require a Foci restart to rebuild the shared backend instances; they do not modify `~/.codex/config.toml`.
 
+For `backend = "claude-code"`, `backend_config.model` is a Claude Code model
+name (`"opus"`, `"sonnet"`) or an exact id (`"claude-opus-5-5"`). A name follows
+the installed Claude Code release: an upgrade can make `opus` mean a newer
+model. New chats, and chats after `/reset`, start on what the name means then.
+An open chat stays on the exact model it last ran on, also across a foci
+restart, because its prompt cache is per model; it moves to what the name means
+at its next compaction (#3508). If that model is no longer available, the chat
+goes on under the name with its history. Changing `backend_config.model` moves
+open chats at their next launch. To keep every chat on one model, set its exact
+id.
+
 For `backend = "codex"`, `model` may be either an exact app-server catalogue
 ID or a case-insensitive substring alias:
 

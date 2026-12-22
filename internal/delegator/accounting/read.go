@@ -2,6 +2,7 @@ package accounting
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -389,4 +390,46 @@ func (n nullInt) Scan(v any) error {
 	}
 	*n.p = int(x.Int64)
 	return nil
+}
+
+// LastModel returns the model session's own thread last ran on, for a
+// conversation nothing else remembers it of (#3508), or "" when there is none
+// to hold it to: it made no call, or it was compacted after its last one.
+//
+// A model the backend fell back to by itself after a refusal is not the
+// session's: the model that refused is returned. The refusal row names both
+// (ccbook's bookRefusal); it is booked late, so it never counts as the last
+// call itself.
+func (l *Ledger) LastModel(backend, session string) (string, error) {
+	var model, kind, source string
+	err := l.db.QueryRow(`SELECT c.model, c.kind, COALESCE(t.source, '')
+		FROM api_calls c LEFT JOIN turns t ON t.turn_id = c.turn_id
+		WHERE c.session = ? AND c.backend = ? AND c.actor = ''
+		  AND c.kind IN (?, ?, ?) AND c.model <> '' AND c.model NOT LIKE '<%'
+		  AND json_extract(c.detail, '$.fallback_model') IS NULL
+		ORDER BY c.billed_at DESC, c.id DESC LIMIT 1`,
+		session, backend, KindCall, KindCompaction, KindLegacy).Scan(&model, &kind, &source)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return "", nil
+	case err != nil:
+		return "", err
+	case kind == KindCompaction || source == SourceCompaction:
+		return "", nil
+	}
+	for seen := map[string]bool{}; !seen[model]; {
+		seen[model] = true
+		var refused string
+		err := l.db.QueryRow(`SELECT model FROM api_calls
+			WHERE session = ? AND backend = ? AND actor = '' AND json_extract(detail, '$.fallback_model') = ?
+			ORDER BY billed_at DESC, id DESC LIMIT 1`, session, backend, model).Scan(&refused)
+		if errors.Is(err, sql.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return "", err
+		}
+		model = refused
+	}
+	return model, nil
 }

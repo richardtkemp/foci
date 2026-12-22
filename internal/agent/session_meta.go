@@ -50,6 +50,7 @@ type sessionMeta struct {
 	modelFormat     string                 // per-session format override, read only when this session owns the tuple (empty = agent default)
 	permissionMode  string                 // per-session CC permission mode (empty = ccstream default "default")
 	client          provider.Client        // per-session client override, read only when this session owns the tuple (nil = a.Client)
+	reportedModel   string                 // the exact model the backend last reported running (delegated); shown and launched as the session's model, but no override (empty = none reported since the model was last set)
 	modelGen        uint64                 // counts SetSessionModel writes; a turn loaded under an older value reports a model chosen before the latest write (see TurnState.modelGenAtLoad)
 	contextLimit    int                    // override from backend get_context_usage; 0 = use model default
 	noCompact       bool                   // per-session no_compact flag (sticky across async operations)
@@ -279,7 +280,7 @@ func (a *Agent) SetSessionSpeed(sessionKey, value string) {
 
 // SyntheticModel is Claude Code's sentinel model name on results served
 // without an API call (error turns, no-op replies). It is never a launchable
-// model: UpdateSessionMeta refuses to record it, and SessionModel filters any
+// model: nothing records it as a session's model, and SessionModel filters any
 // value persisted before that guard existed.
 const SyntheticModel = "<synthetic>"
 
@@ -315,16 +316,36 @@ type ModelTuple struct {
 // TurnState (TurnModel/TurnClient/TurnEndpoint/TurnFormat), a call site once
 // in ResolveCallSite; the leg methods (SessionModel, SessionFormat,
 // SessionClient, resolveEndpoint) are thin wrappers for one-leg callers.
+//
+// Model is the exact model where one is known: a delegated backend reports
+// what the owner's name resolved to (sessionMeta.reportedModel), and a
+// conversation's model outlives the process (conversation_model.go, #3508).
 func (a *Agent) SessionModelTuple(sessionKey string) ModelTuple {
-	t := a.readModelTuple(sessionKey)
+	t, reported, rootReported := a.namedModelTuple(sessionKey)
+	if reported != "" {
+		t.Model = reported
+	} else if m := a.DelegatedManager.conversationModelFor(sessionKey, t.Model); m != "" {
+		t.Model = m
+	} else if rootReported != "" {
+		t.Model = rootReported
+	}
+	return t
+}
+
+// namedModelTuple is SessionModelTuple with the model as it was named (the
+// override, else the agent default), beside the exact model the session's
+// backend last reported and, for a child with no override of its own, its
+// root's.
+func (a *Agent) namedModelTuple(sessionKey string) (t ModelTuple, reported, rootReported string) {
+	t, reported = a.readModelTuple(sessionKey)
 	if t.Model == "" {
 		if rootKey, ok := rootKeyIfChild(sessionKey); ok {
-			t = a.readModelTuple(rootKey)
+			t, rootReported = a.readModelTuple(rootKey)
 		}
 	}
 	def := a.defaultModelTuple()
 	if t.Model == "" || t.Model == SyntheticModel {
-		return def
+		return def, reported, rootReported
 	}
 	if t.Endpoint == "" {
 		t.Endpoint = def.Endpoint
@@ -335,16 +356,16 @@ func (a *Agent) SessionModelTuple(sessionKey string) ModelTuple {
 	if t.Client == nil {
 		t.Client = def.Client
 	}
-	return t
+	return t, reported, rootReported
 }
 
-// readModelTuple snapshots one session's own model-tuple fields under the
-// meta lock.
-func (a *Agent) readModelTuple(sessionKey string) ModelTuple {
+// readModelTuple snapshots one session's own model-tuple fields, and the
+// model its backend last reported, under the meta lock.
+func (a *Agent) readModelTuple(sessionKey string) (t ModelTuple, reported string) {
 	sm := a.getSessionMeta(sessionKey)
 	a.metaMu.Lock()
 	defer a.metaMu.Unlock()
-	return ModelTuple{Model: sm.model, Endpoint: sm.modelEndpoint, Format: sm.modelFormat, Client: sm.client}
+	return ModelTuple{Model: sm.model, Endpoint: sm.modelEndpoint, Format: sm.modelFormat, Client: sm.client}, sm.reportedModel
 }
 
 // SessionModel returns the effective model for the session: the model leg of
@@ -640,7 +661,9 @@ func (a *Agent) CompactionLimitTokens(sessionKey string) int64 {
 func (a *Agent) SetSessionModel(sessionKey, value, endpoint, format string, client provider.Client) {
 	sm := a.getSessionMeta(sessionKey)
 	a.metaMu.Lock()
+	changed := value != "" || sm.model != ""
 	sm.model = value
+	sm.reportedModel = ""
 	sm.modelEndpoint = endpoint
 	sm.modelFormat = format
 	sm.client = client
@@ -649,6 +672,11 @@ func (a *Agent) SetSessionModel(sessionKey, value, endpoint, format string, clie
 	// Any change of model ends a model block (#3106): the block is on the
 	// model the session had.
 	a.liftModelBlock(sessionKey)
+	if changed {
+		// The next launch uses the name just set, even one that means the
+		// model the conversation is held to (/model opus on an older opus).
+		a.DelegatedManager.followModelName(sessionKey)
+	}
 
 	if a.SessionIndex == nil {
 		return
@@ -717,6 +745,9 @@ func (a *Agent) SetModel(ctx context.Context, sessionKey string, model, endpoint
 	// The backend confirmed the switch (or there was none to confirm with,
 	// e.g. plain API-mode agents) — safe to record foci's own tracking now.
 	a.SetSessionModel(sessionKey, trackedModel, endpoint, format, client)
+	if handled {
+		a.DelegatedManager.noteModelSwitched(sessionKey)
+	}
 
 	// Query context usage to get the real context window size and resolved
 	// model name. This is zero-cost (no API call) and resolves aliases
@@ -815,8 +846,9 @@ func (a *Agent) refreshContextFromBackendAfter(ctx context.Context, sessionKey, 
 	}
 
 	// The model the session asked for, read before the report overwrites it
-	// below: after a restart SessionModel is this name again (the resolved
-	// one is not persisted), so the stored window is keyed by it too.
+	// below: after a restart SessionModel can be this name again (only a
+	// conversation's own model is persisted, #3508), so the stored window is
+	// keyed by it too.
 	requested := a.SessionModel(sessionKey)
 
 	sm := a.getSessionMeta(sessionKey)
@@ -831,8 +863,8 @@ func (a *Agent) refreshContextFromBackendAfter(ctx context.Context, sessionKey, 
 		sm.contextLimit = wnd.MaxTokens
 	}
 	// Resolve the model alias immediately (e.g. "sonnet" → "claude-sonnet-4-6").
-	if wnd.Model != "" {
-		sm.model = wnd.Model
+	if wnd.Model != "" && wnd.Model != SyntheticModel {
+		sm.reportedModel = wnd.Model
 	}
 	a.metaMu.Unlock()
 
@@ -1015,6 +1047,11 @@ func (a *Agent) SessionOverrides(sessionKey string) map[string]string {
 
 // ClearAllSessionOverrides removes all per-session overrides (string settings + no_compact).
 func (a *Agent) ClearAllSessionOverrides(sessionKey string) {
+	// The model goes first, whole: what the backend reported for it and the
+	// conversation's record go with an override, and stay without one.
+	if _, set := a.SessionOverrides(sessionKey)[session.MetaKeyModel]; set {
+		a.SetSessionModel(sessionKey, "", "", "", nil)
+	}
 	for _, s := range allSessionStringSettings {
 		a.setStringSetting(sessionKey, "", s)
 	}
@@ -1131,6 +1168,7 @@ func (a *Agent) persistSessionString(sessionKey, prefix, value string) {
 // from a clean slate.
 func (a *Agent) ClearSessionState(sessionKey string) {
 	accounting.NoteCacheReset(sessionKey) // a deliberate reset starts a new cache lineage (#2930)
+	a.DelegatedManager.forgetConversationModel(sessionKey)
 	a.metaMu.Lock()
 	delete(a.meta, sessionKey)
 	a.metaMu.Unlock()

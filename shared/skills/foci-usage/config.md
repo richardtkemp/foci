@@ -43,7 +43,7 @@ foci does not watch `foci.toml`. **A hand edit to the file (yours, with Edit/sed
 ## Backends & models
 
 - `backend`: empty or `"api"` = foci's own API loop; `"claude-code"` (Claude Code), `"codex"` or `"opencode"` = delegate turns to that coding agent. See **tools-backend.md** (and its per-tool siblings `tools-backend-*.md`).
-- `backend_config.model`: a model alias or `developer/model_id`. Per-agent overrides the global default. **Changing the model requires a restart to apply.**
+- `backend_config.model`: a model alias or `developer/model_id`. Per-agent overrides the global default. **Changing the model requires a restart to apply.** On Claude Code a name like `opus` follows CC upgrades for new chats; an open chat keeps its exact model until its next compaction.
 - **Model groups** (used by the `spawn` tool and internal tasks): `powerful` (chat, clone, background, compaction, memory), `fast` (spawn raw/character), `cheap` (explore, summarise). Named models live in `[models.<alias>]` with fields like `model`, `thinking`, `effort`, `context`, `cache_ttl`.
 
 ## Secrets

@@ -881,6 +881,7 @@ func (t *DelegatedTransport) buildTurnEvents(ts *TurnState, be delegator.Delegat
 		OnModelUsage: func(u delegator.TurnUsage) {
 			ts.sawModelUsage.Store(true)
 			a.recordCacheEvidence(ts.SessionKey, u.CacheReadInputTokens, u.CacheCreationInputTokens)
+			a.DelegatedManager.noteModelInUse(ts.SessionKey, be)
 		},
 	}
 	// The backend books its own calls and names this turn on each of them, so
@@ -925,6 +926,9 @@ func (t *DelegatedTransport) buildTurnEvents(ts *TurnState, be delegator.Delegat
 					// per-call usage (#2509).
 					if !ts.sawModelUsage.Load() {
 						a.recordCacheEvidence(ts.SessionKey, result.Usage.CacheReadInputTokens, result.Usage.CacheCreationInputTokens)
+						if *ts.FinalUsage != (provider.Usage{}) { // a turn with no usage called no model
+							a.DelegatedManager.noteModelInUse(ts.SessionKey, be)
+						}
 					}
 				}
 			}
@@ -1029,7 +1033,7 @@ func (t *DelegatedTransport) UpdateSessionMeta(ts *TurnState) {
 	// `--model <synthetic>` → CC model error → another synthetic result,
 	// self-perpetuating (broke keepalive overnight 2026-07-13).
 	if ts.FinalModel != "" && ts.FinalModel != SyntheticModel && ts.SessionMeta.modelGen == ts.modelGenAtLoad {
-		ts.SessionMeta.model = ts.FinalModel
+		ts.SessionMeta.reportedModel = ts.FinalModel
 	}
 }
 

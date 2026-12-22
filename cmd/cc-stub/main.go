@@ -44,6 +44,13 @@
 //	                        the #828 Part B reload-on-compact bounce.
 //	CCSTUB_COMPACT_PRE_TOKENS — pre_tokens reported in compact_boundary
 //	                        (default 50000); only meaningful with the above.
+//	CCSTUB_MODEL_NAMES    — path to a JSON object, model name → exact model
+//	                        ({"opus":"claude-opus-5-5"}): what this release's
+//	                        aliases mean (#3508). Read once per process, as a
+//	                        real CC keeps its own release's meaning while it
+//	                        runs. With it the stub names the resolved model in
+//	                        init, assistant messages and get_context_usage, and
+//	                        answers set_model.
 //	CCSTUB_RESPONSE       — assistant reply text; default echoes the user prompt
 //	CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS — read as real CC reads it: when
 //	                        truthy (foci sets it at every launch), each run is
@@ -303,6 +310,8 @@ type stubScript struct {
 //	  observable in foci's stdout).
 //	Kind="get_usage" — for each get_usage control_request (foci's /usage
 //	  read, #3104); captures the binary and CLAUDE_CONFIG_DIR.
+//	Kind="set_model" — for each set_model control_request, with
+//	  CCSTUB_MODEL_NAMES set; captures the requested model.
 //	Kind="argv_error" — the stub rejected its argv (an undeclared flag or an
 //	  unexpected argument, #2925) and exited 1; captures flags + error.
 //
@@ -447,6 +456,8 @@ func main() {
 	// observe that a respawn with --resume <id> was attempted (rather
 	// than infer it from the absence of a fresh invocation entry).
 	recordInvocation(resume, model)
+	names := loadModelNames()
+	model = names.exact(model)
 
 	if isTruthy(os.Getenv("CCSTUB_FAIL_ON_RESUME")) && resume != "" {
 		// Simulates a CC that received --resume but couldn't find the
@@ -940,6 +951,9 @@ func main() {
 				"role":    "assistant",
 				"content": content,
 			}
+			if names != nil {
+				assistantMsg["model"] = model
+			}
 			// OmitContent: drop the content key entirely (foci should
 			// treat as empty rather than panicking on a missing/null
 			// content array).
@@ -1202,8 +1216,25 @@ func main() {
 							"totalTokens": 1000,
 							"maxTokens":   200000,
 							"percentage":  0,
-							"model":       "stub",
+							"model":       names.reported(model),
 						},
+					},
+				})
+			case "set_model":
+				if names == nil {
+					emitControlAck(out, reqID)
+					break
+				}
+				req, _ := env["request"].(map[string]any)
+				name, _ := req["model"].(string)
+				recordSetModel(name)
+				model = names.exact(name)
+				emit(out, map[string]any{
+					"type":       "control_response",
+					"request_id": reqID,
+					"response": map[string]any{
+						"subtype": "success", "request_id": reqID,
+						"response": map[string]any{"model": model},
 					},
 				})
 			case "get_usage":
@@ -1225,13 +1256,7 @@ func main() {
 				})
 			default:
 				// e.g. interrupt — ack with a control_response.
-				if reqID != "" {
-					emit(out, map[string]any{
-						"type":       "control_response",
-						"request_id": reqID,
-						"response":   map[string]any{"subtype": "ack"},
-					})
-				}
+				emitControlAck(out, reqID)
 			}
 			_ = out.Flush()
 		case "control_response":
@@ -1775,6 +1800,66 @@ func recordInvocation(resume, model string) {
 		Flags:     os.Args[1:],
 		PID:       os.Getpid(),
 		Binary:    os.Args[0],
+	})
+}
+
+// emitControlAck answers a control_request the stub does nothing for.
+func emitControlAck(out *bufio.Writer, reqID string) {
+	if reqID == "" {
+		return
+	}
+	emit(out, map[string]any{
+		"type":       "control_response",
+		"request_id": reqID,
+		"response":   map[string]any{"subtype": "ack"},
+	})
+}
+
+// modelNames is CCSTUB_MODEL_NAMES: model name → exact model; nil when unset.
+type modelNames map[string]string
+
+func loadModelNames() modelNames {
+	path := os.Getenv("CCSTUB_MODEL_NAMES")
+	if path == "" {
+		return nil
+	}
+	names := modelNames{}
+	b, err := os.ReadFile(path)
+	if err == nil {
+		err = json.Unmarshal(b, &names)
+	}
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "cc-stub: CCSTUB_MODEL_NAMES: %v\n", err)
+		os.Exit(1)
+	}
+	return names
+}
+
+func (n modelNames) exact(name string) string {
+	if m, ok := n[name]; ok {
+		return m
+	}
+	return name
+}
+
+// reported is the model get_context_usage names: a canned one without a
+// name table.
+func (n modelNames) reported(model string) string {
+	if n == nil {
+		return "stub"
+	}
+	return model
+}
+
+// recordSetModel appends one JSONL line tagged kind="set_model".
+func recordSetModel(model string) {
+	wd, _ := os.Getwd()
+	writeRecorder(recorderEntry{
+		Kind:      "set_model",
+		Timestamp: time.Now().UTC().Format(time.RFC3339Nano),
+		Workdir:   wd,
+		Model:     model,
+		PID:       os.Getpid(),
 	})
 }
 

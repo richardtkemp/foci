@@ -171,6 +171,7 @@ Every delegated backend declares every capability in its `delegator.Spec` (`inte
 | `thread_naming` | names its own sessions (ThreadNameConsumer) | ✗ | ✓ | ✗ |
 | `context_window` | reports the model's context window and usage (ContextWindowQuerier) | ✓ | ✓ | ✓ |
 | `live_model` | reports the model its live process last named, without a turn result (LiveModelReporter) | ✓ | ✓ | ✗ |
+| `conversation_model` | keeps a conversation on the exact model it last ran on across a restart, and moves it to what its model name means now at its next compaction (ConversationModeler, #3508); without it a restart launches on the configured name | ✓ | ✗ | ✗ |
 | `branch` | forks and deletes its own sessions (BackendBrancher) | ✓ | ✓ | ✓ |
 | `ephemeral_sessions` | supports non-resumable in-memory threads and live fork adoption | ✗ | ✓ | ✗ |
 | `scoped_cleanup` | needs a live server to delete sessions and opens it once per sweep (RunningBackendCleaner) | ✗ | ✓ | ✓ |
@@ -219,6 +220,7 @@ Why not:
 - `delivery_tracking`: codex: inputs are fire-and-forget: no proof of consumption; opencode: inputs are fire-and-forget: no proof of consumption.
 - `thread_naming`: claude-code: CC does not name its sessions; agents get the set_session_alias tool instead; opencode: foci does not take opencode's session titles.
 - `live_model`: opencode: its model is reported only at session idle.
+- `conversation_model`: codex: after a restart a chat launches on its /model id, else on the configured name as codex's catalogue resolves it then (#3508 covers Claude Code); opencode: after a restart a chat launches on its /model id, else on the configured one, else on opencode.json's (#3508 covers Claude Code).
 - `ephemeral_sessions`: claude-code: backend keeps its own transcripts; opencode: backend keeps its own transcripts.
 - `scoped_cleanup`: claude-code: fork and cleanup are local transcript file operations, no server needed.
 - `isolated_batch`: codex: its sandbox confines writes, never reads: a session can read the whole disk; opencode: one opencode server per agent runs in the agent workspace: a session cannot be confined to another directory.
@@ -342,6 +344,7 @@ grepped for each ✗. Row IDs are not renumbered, so the gaps are the removed ro
 | ID | Feature | What | ccstream | opencode | codex |
 |---|---|---|---|---|---|
 | M1 | Launch model | Model ladder (override, config, default) applied at Start | ✓ | ✓ | ✓ |
+| M2 | Conversation model | A resumed chat launches on the exact model it last ran on; its next compaction moves it to what the model name means now (#3508) | ✓ | ✗ [50] | ✗ [50] |
 | M4 | Live catalogue | `modelcaps` live model list | ✓ [37] | ✗ | ✓ |
 | M5 | Effort | Launch `EffortFunc` + runtime `ApplyFlagSettingsRequest` | ✓ | n/a [38] | [35] |
 | M7 | Batch models | `backend_config` `batch_model` (gateway-read, passed as written) | ✓ | ✓ | ✓ |
@@ -444,6 +447,7 @@ Generated from each backend's `Spec.ConfigKeys` / `Spec.StartFields` (`internal/
 | `Effort` | ✓ | ✓ | ✗ |
 | `EffortFunc` | manager | manager | manager |
 | `ModelFunc` | manager | manager | manager |
+| `FallbackModel` | ✓ | ✗ | ✗ |
 | `CompactionPromptFunc` | ✗ | ✓ | ✓ |
 
 manager = resolved by the DelegatedManager before Start; no backend reads it.
@@ -655,6 +659,10 @@ Notes:
     (#3044; codex reports no such retry). On codex the lift also tells the backend
     (`delegator.LimitResetAcceptor`), which forgets the deadline of the gate it closed, so a limit
     that still holds closes the gate again at its next update (Dick 2026-12-06: "Please extend to codex").
+50. As before #3508: while the gateway runs, a relaunch uses the model the backend last reported. After a
+    gateway restart the chat launches on its `/model` id, else on the configured name. codex resolves that
+    name against its catalogue at that moment (`cx/lifecycle.go:prepareConfiguredModel`); opencode with no
+    model configured takes the one in `opencode.json`. A compaction changes no model.
 
 
 ### Parity evidence
@@ -749,6 +757,7 @@ Each line is `ID: ccstream | opencode | codex`. A ✗ names the grep run in that
 
 **Models**
 - M1: `cc/lifecycle.go:Start` (`--model`) | `oc/backend_lifecycle.go:Start` (`resolveModelFn`) | `cx/lifecycle.go:prepareConfiguredModel`
+- M2: `ag/conversation_model.go` (`launchModel`, `noteModelInUse`, `moveToNamedModel`), `cc/conversation_model.go` (`OwnModel`, `ModelNameCovers`, `ResolveModelName`, `leaveGoneModel`) | ✗ | ✗
 - `control_model`: `cc/control.go:sendSetModel` | `oc/control.go:SendControl` | `cx/control.go:SendControl`
 - `model_resolve`: n/a | `oc/model_validate.go:resolveModel` (not the interface) | `cx/model_resolver.go:ResolveModel`
 - `live_model`: `cc/livemodel.go:LiveModel` (reads `lastModel`, set by `OnSystem` init, top-level `OnAssistant` and `get_context_usage` responses; a confirmed `set_model` clears it until one of those restates the new id) | ✗ grep `LiveModel` | `cx/livemodel.go:LiveModel` (reads `model`, set by thread start, resume, fork and `model/rerouted`; a chosen model clears it until the turn/start that sends it)

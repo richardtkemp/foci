@@ -604,6 +604,32 @@ type LiveModelReporter interface {
 	LiveModel() string
 }
 
+// ConversationModeler is optionally implemented by a backend whose model names
+// move: "opus" is whatever model the installed release says it is. foci then
+// keeps each conversation on the exact model it runs on across restarts, and
+// moves it to what its name means now at its next compaction (#3508), because
+// the prompt cache is per model. All model ids it returns are spelled as
+// LiveModel spells them.
+type ConversationModeler interface {
+	// OwnModel returns the model foci put the live process on (the launch
+	// model, or the last confirmed SetModelRequest) as the process resolved
+	// it, "" while unknown. LiveModel differs from it only when the backend
+	// moved the session to another model by itself (Claude Code's refusal
+	// fallback). No I/O, never blocks on a turn.
+	OwnModel() string
+
+	// ModelNameCovers reports whether name, a configured or user-given model
+	// name, can stand for the exact model: "opus" covers claude-opus-5-5, not
+	// claude-fable-5-1. False for a name that is a mode rather than a model
+	// (opusplan), whose conversations are never held to one model.
+	ModelNameCovers(name, model string) bool
+
+	// ResolveModelName returns the exact model a process launched now on name
+	// would run. It works on an unstarted instance, makes no model call and
+	// touches no running session.
+	ResolveModelName(ctx context.Context, name string) (string, error)
+}
+
 // HumanReadableBackendName returns the display name for a delegated backend
 // type (the config `[agents].backend` value), e.g. "claude-code" ->
 // "Claude Code", from its Spec.DisplayName. Used anywhere a command's help
@@ -945,7 +971,16 @@ type StartOptions struct {
 	// uses the static agent-default Model, which forces a session that switched
 	// models — or a branch inheriting its root's model — back onto the default
 	// and misses the per-model prompt cache. Non-empty result populates Model.
+	// For a backend with CapConversationModel it is the model NAME (the /model
+	// override, else the configured one): the manager then replaces it by the
+	// exact model the conversation runs on, if one is recorded (#3508).
 	ModelFunc func(sessionKey string) string
+
+	// FallbackModel is the model name Model was remembered for, set by the
+	// manager only when Model is the exact model a conversation last ran on
+	// (#3508). A backend that finds Model gone (retired) moves the session to
+	// it and goes on with the turn. "" = Model is what was asked for.
+	FallbackModel string
 
 	// CompactionPromptFunc, when non-nil, is called at each session Start to
 	// resolve the compaction summary prompt fresh from disk (mirroring

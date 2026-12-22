@@ -224,7 +224,8 @@ type Backend struct {
 	// the first Start.
 	ledger atomic.Pointer[ccLedger]
 
-	redispatchInFlight bool // pre-answer follow-up sent at idle; hold the turn open until its result arrives
+	redispatchInFlight bool // a follow-up is being sent at idle (pre-answer, or leaveGoneModel's retry); hold the turn open until its result arrives
+	modelGone          bool // the ask failed because the remembered model is gone; leaveGoneModel acts on it at idle (#3508)
 	stateEventsSeen    bool // CC emitted ≥1 session_state_changed this session; gates the legacy complete-on-result fallback
 	fallbackWarned     bool // one-shot Warnf when falling back to complete-on-result
 	// ccRunning is CC's run loop state, from its last session_state_changed
@@ -258,6 +259,15 @@ type Backend struct {
 	// it (the old id is stale) until one of those restates the new one. Read
 	// for TurnResult.Model and LiveModel.
 	lastModel string
+	// ownModel is the model foci put this process on, as CC resolved it: the
+	// first one CC named after the launch or after a confirmed set_model. It
+	// keeps its value when CC moves the session to another model by itself
+	// (a refusal fallback), which lastModel follows (OwnModel, #3508).
+	ownModel string
+	// modelFallback is StartOptions.FallbackModel until a set_model is
+	// confirmed: the model name to move to when CC reports that the
+	// remembered model it was launched on is gone (conversation_model.go).
+	modelFallback string
 	// autoCompactCeiling: this process runs with foci's own
 	// CLAUDE_CODE_AUTO_COMPACT_WINDOW (autoCompactWindowCeiling), so an
 	// autocompactSource of "env" is the model's own window, clamped (#3350).

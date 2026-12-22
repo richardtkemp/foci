@@ -237,6 +237,16 @@ type DelegatedManager struct {
 	// InheritParentPrompt, consumed once by getOrCreate. Guarded by mu.
 	forkPrompts map[string]string
 
+	// convModels caches the conversation models this process read or wrote
+	// (conversation_model.go, #3508); nil = known to have none. Guarded by
+	// convModelMu, which is taken inside m.mu, never around it.
+	convModelMu sync.Mutex
+	convModels  map[string]*conversationModel
+	// modeler answers questions about model names (modelNameCovers): a
+	// backend instance that is never started.
+	modelerOnce sync.Once
+	modeler     delegator.ConversationModeler
+
 	// Redeliver re-sends, as a fresh turn on sessionKey, an input a backend
 	// never consumed (#2050). The gateway wires it to its deliver-to-chat path
 	// with WithRedelivery on the context. Nil = inputs stay persisted and are
@@ -358,6 +368,15 @@ type managedBackend struct {
 	// systemPrompt is the launch prompt itself, kept so a backend fork of this
 	// session can launch with the exact same prompt (InheritParentPrompt).
 	systemPrompt string
+
+	// modelName is the model name the process was last put on: its launch
+	// name, or a later /model. Guarded by the manager's mu.
+	modelName string
+
+	// leaveModel is set when a compaction could not move the process to the
+	// model its name means now (#3508): it restarts for that as soon as it is
+	// idle, and what it runs on until then is not recorded.
+	leaveModel atomic.Bool
 
 	// Permission prompt gating. When a permission prompt is outstanding,
 	// incoming messages and injections must wait — the backend cannot
@@ -778,6 +797,7 @@ func (m *DelegatedManager) getOrCreate(ctx context.Context, sessionKey string, u
 	// batch overrides are cleared so no backend re-resolves the agent's own
 	// values over these (opencode's Start calls SystemPromptFunc itself). A
 	// batch that names no model runs on the agent's own: foci never picks one.
+	ownModelName := false // the model name was given for this very session
 	if spec, ok := m.batchSpecFor(sessionKey); ok {
 		if !spec.agentPrompt {
 			opts.SystemPrompt = spec.systemPrompt
@@ -786,6 +806,7 @@ func (m *DelegatedManager) getOrCreate(ctx context.Context, sessionKey string, u
 		if spec.model != "" {
 			opts.Model = spec.model
 			opts.ModelFunc = nil
+			ownModelName = true
 		}
 		opts.Effort = spec.effort
 		opts.EffortFunc = nil
@@ -848,6 +869,13 @@ func (m *DelegatedManager) getOrCreate(ctx context.Context, sessionKey string, u
 		if m := opts.ModelFunc(sessionKey); m != "" {
 			opts.Model = m
 		}
+	}
+	// A conversation launches on the exact model it last ran on, not on what
+	// its model name means today: the prompt cache is per model (#3508).
+	modelName := opts.Model
+	if exact := m.launchModel(sessionKey, modelName, resumeID != "", ownModelName); exact != "" {
+		m.logger().Infof("session %s launches on %s, the model its conversation runs on (model name %q)", sessionKey, exact, modelName)
+		opts.Model, opts.FallbackModel = exact, modelName
 	}
 
 	// Expose the session key to the backend's shell environment as
@@ -913,46 +941,59 @@ func (m *DelegatedManager) getOrCreate(ctx context.Context, sessionKey string, u
 		sessionKey:       sessionKey,
 		systemPromptHash: promptHash,
 		systemPrompt:     opts.SystemPrompt,
+		modelName:        modelName,
 		place:            place,
 	}
 	mb.creating.Store(true)
 	m.setBackendCallbacks(mb)
 
-	// resumeFellBack becomes true if a requested resume ended up creating a
-	// fresh session (either retry path below), so we don't log a misleading
-	// "resumed session" for what was actually a fallback.
-	resumeFellBack := false
-
-	if err := be.Start(ctx, opts); err != nil {
-		// If resume failed (e.g. stale UUID), retry without resume.
-		if resumeID != "" && !opts.Ephemeral {
-			m.logger().Warnf("start with --resume %s failed for %s: %v — retrying without resume", resumeID, sessionKey, err)
-			_ = be.Close()
-			newBe, err := m.NewBackendFor(acct)
-			if err != nil {
-				if bridge != nil {
-					bridge.Close()
-				}
-				return nil, fmt.Errorf("create delegated backend for %s (retry): %w", sessionKey, err)
-			}
-			mb.be = newBe
-			m.setBackendCallbacks(mb)
+	// A launch that fails is tried again with less: first without the
+	// remembered model (it may be retired; the history is kept), then without
+	// the resume (a stale UUID). relaunch reports whether there was less to
+	// try, and starts a new instance if so. staleResume: the process took the
+	// resume id and died of it, so the id is forgotten with the resume.
+	resumeFellBack := false // a requested resume ended up as a fresh session
+	relaunch := func(why string, staleResume bool) (bool, error) {
+		switch {
+		case opts.FallbackModel != "":
+			m.logger().Warnf("%s for %s on its remembered model %s — retrying on %q", why, sessionKey, opts.Model, opts.FallbackModel)
+			opts.Model, opts.FallbackModel = opts.FallbackModel, ""
+		case opts.ResumeSessionID != "" && !opts.Ephemeral:
+			m.logger().Warnf("%s for %s with --resume %s — retrying without resume", why, sessionKey, resumeID)
 			opts.ResumeSessionID = ""
-			if err := newBe.Start(ctx, opts); err != nil {
-				if bridge != nil {
-					bridge.Close()
-				}
-				return nil, fmt.Errorf("start delegated backend for %s (no resume): %w", sessionKey, err)
-			}
-			// Fresh session started in place of the missing one — tell the user.
-			m.notifyResumeMissed(sessionKey, resumeID)
 			resumeFellBack = true
-		} else {
-			if bridge != nil {
-				bridge.Close()
+			if staleResume {
+				m.clearResumeID(sessionKey)
 			}
-			return nil, fmt.Errorf("start delegated backend for %s: %w", sessionKey, err)
+		default:
+			return false, nil
 		}
+		_ = mb.be.Close()
+		newBe, err := m.NewBackendFor(acct)
+		if err != nil {
+			return true, fmt.Errorf("create delegated backend for %s (retry): %w", sessionKey, err)
+		}
+		mb.be = newBe
+		m.setBackendCallbacks(mb)
+		return true, newBe.Start(ctx, opts)
+	}
+	giveUp := func(err error) error {
+		if bridge != nil {
+			bridge.Close()
+		}
+		return err
+	}
+
+	for err := be.Start(ctx, opts); err != nil; {
+		retried, rerr := relaunch(fmt.Sprintf("start failed (%v)", err), false)
+		if !retried {
+			return nil, giveUp(fmt.Errorf("start delegated backend for %s: %w", sessionKey, err))
+		}
+		err = rerr
+	}
+	if resumeFellBack {
+		// Fresh session started in place of the missing one — tell the user.
+		m.notifyResumeMissed(sessionKey, resumeID)
 	}
 
 	m.mu.Lock()
@@ -982,48 +1023,34 @@ func (m *DelegatedManager) getOrCreate(ctx context.Context, sessionKey string, u
 
 	// Wait for the coding agent to be ready to accept prompts.
 	// Without this, early SendToPane hits a CC that's still loading.
-	readyCtx, readyCancel := context.WithTimeout(ctx, backendReadyTimeout())
-	defer readyCancel()
-	if err := mb.be.WaitReady(readyCtx); err != nil {
+	for {
+		readyCtx, readyCancel := context.WithTimeout(ctx, backendReadyTimeout())
+		err := mb.be.WaitReady(readyCtx)
+		readyCancel()
+		if err == nil {
+			break
+		}
 		m.logger().Warnf("WaitReady for %s: %v", sessionKey, err)
-
-		// If the process is already dead, a stale --resume UUID may have
-		// caused CC to exit silently. Clear the resume ID and retry fresh.
-		if !mb.be.IsRunning() && resumeID != "" && !opts.Ephemeral {
-			m.logger().Warnf("backend for %s died during init with --resume %s — retrying without resume", sessionKey, resumeID)
-			_ = mb.be.Close()
-			m.clearResumeID(sessionKey)
-
-			newBe, err := m.NewBackendFor(acct)
-			if err != nil {
-				if bridge != nil {
-					bridge.Close()
-				}
-				return nil, fmt.Errorf("create delegated backend for %s (retry after init death): %w", sessionKey, err)
-			}
-			mb.be = newBe
-			m.setBackendCallbacks(mb)
-			opts.ResumeSessionID = ""
-			if err := newBe.Start(ctx, opts); err != nil {
-				if bridge != nil {
-					bridge.Close()
-				}
-				return nil, fmt.Errorf("start delegated backend for %s (retry after init death): %w", sessionKey, err)
-			}
+		// If the process is already dead, the remembered model or a stale
+		// --resume UUID may have made it exit silently: retry with less.
+		if mb.be.IsRunning() {
+			break
+		}
+		fellBackBefore := resumeFellBack
+		retried, rerr := relaunch("backend died during init", true)
+		if !retried {
+			break
+		}
+		if rerr != nil {
+			return nil, giveUp(fmt.Errorf("start delegated backend for %s (retry after init death): %w", sessionKey, rerr))
+		}
+		if resumeFellBack && !fellBackBefore {
 			// Fresh session started in place of the missing one — tell the user.
 			m.notifyResumeMissed(sessionKey, resumeID)
-			resumeFellBack = true
-
-			m.mu.Lock()
-			m.backends[sessionKey] = mb
-			m.mu.Unlock()
-
-			readyCtx2, readyCancel2 := context.WithTimeout(ctx, backendReadyTimeout())
-			defer readyCancel2()
-			if err := mb.be.WaitReady(readyCtx2); err != nil {
-				m.logger().Warnf("WaitReady for %s (retry): %v (proceeding anyway)", sessionKey, err)
-			}
 		}
+		m.mu.Lock()
+		m.backends[sessionKey] = mb
+		m.mu.Unlock()
 	}
 
 	// Log a genuine resume only once we know neither retry path fell back.
@@ -1471,7 +1498,8 @@ func (m *DelegatedManager) BounceSession(sessionKey string) {
 
 // BounceSessionIfPromptChanged bounces the session only when the system prompt
 // rebuilt from disk now differs from the one the running CC session launched
-// with. Returns true if it bounced. This is the optimisation over the
+// with, or the process must leave its model (reloadDue). Returns true if it
+// bounced. This is the optimisation over the
 // unconditional #828 post-compaction bounce: when character files are unchanged
 // and no skill has been added or removed, the running session's prompt is
 // already current, so the restart — and the flow interruption it causes — is
@@ -1495,7 +1523,7 @@ func (m *DelegatedManager) BounceSessionIfPromptChanged(sessionKey string) bool 
 		m.logger().Debugf("compaction reload gate: session=%s restart=no reason=no-live-backend", sessionKey)
 		return false // no live backend → nothing to reload
 	}
-	if !m.promptChanged(sessionKey, mb) {
+	if !m.reloadDue(sessionKey, mb) {
 		return false
 	}
 	m.BounceSession(sessionKey)
@@ -1523,6 +1551,17 @@ func (m *DelegatedManager) promptChanged(sessionKey string, mb *managedBackend) 
 	}
 	m.logger().Debugf("compaction reload gate: session=%s restart=yes reason=prompt-changed hash=%s->%s", sessionKey, mb.systemPromptHash, live)
 	return true
+}
+
+// reloadDue reports whether a compacted session's backend must restart: its
+// system prompt changed on disk, or it could not be moved off a model it must
+// leave (moveToNamedModel, #3508).
+func (m *DelegatedManager) reloadDue(sessionKey string, mb *managedBackend) bool {
+	if mb.leaveModel.Load() {
+		m.logger().Debugf("compaction reload gate: session=%s restart=yes reason=model-must-change", sessionKey)
+		return true
+	}
+	return m.promptChanged(sessionKey, mb)
 }
 
 // PromptChangedSinceLaunch reports whether the session's live backend would
@@ -1577,8 +1616,8 @@ func (m *DelegatedManager) BounceAfterCompaction(sessionKey string, force bool) 
 }
 
 // bounceWhenIdle waits until mb has no background work and no turn in flight,
-// then bounces it if the prompt changed. It gives up when mb is no longer the
-// session's backend (closed, reset, reaped or bounced: the next respawn
+// then bounces it if that is still due (reloadDue). It gives up when mb is no
+// longer the session's backend (closed, reset, reaped or bounced: the next respawn
 // rebuilds the prompt anyway). No resume nudge follows: the session is idle,
 // so the restart interrupts nothing (the #845 nudge exists for a restart that
 // cuts a flow short).
@@ -1601,10 +1640,10 @@ func (m *DelegatedManager) bounceWhenIdle(sessionKey string, mb *managedBackend)
 		if busy() {
 			continue
 		}
-		if !m.promptChanged(sessionKey, mb) {
+		if !m.reloadDue(sessionKey, mb) {
 			return
 		}
-		// promptChanged reads files; re-check right before closing so a turn
+		// reloadDue reads files; re-check right before closing so a turn
 		// that began meanwhile is not cut short.
 		if busy() {
 			continue
@@ -1899,6 +1938,7 @@ func (m *DelegatedManager) clearResumeID(sessionKey string) {
 	m.ephemeralMu.Lock()
 	delete(m.ephemeralIDs, sessionKey)
 	m.ephemeralMu.Unlock()
+	m.forgetConversationModel(sessionKey)
 	if m.SessionIndex == nil {
 		return
 	}
@@ -1960,6 +2000,7 @@ func (m *DelegatedManager) RemapSession(oldKey, newKey string) bool {
 		m.AttachDelivery(remapped.be, newKey)
 	}
 
+	m.moveConversationModel(oldKey, newKey)
 	if id := m.loadResumeID(oldKey); id != "" {
 		m.saveResumeID(newKey, id)
 		m.clearResumeID(oldKey)

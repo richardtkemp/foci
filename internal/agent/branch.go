@@ -187,6 +187,7 @@ func (a *Agent) ForkBackendBranch(ctx context.Context, parentKey string, opts se
 	}
 	a.DelegatedManager.saveResumeID(branchKey, forkedID)
 	a.DelegatedManager.InheritParentPrompt(parentKey, branchKey)
+	a.DelegatedManager.inheritConversationModel(parentKey, branchKey)
 	a.NoteBranchInheritsRoot(branchKey, parentKey) // its first evidenced call warms the root (#2509)
 	a.taggedLog(opts.BranchType).Infof("backend fork %s → %s (%s)", parentKey, branchKey, forkedID)
 	return branchKey, true

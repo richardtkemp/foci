@@ -41,6 +41,11 @@ const (
 	// MetaKeyCCResumeID holds delegated-backend resume ids, written by
 	// DelegatedManager.saveResumeID (agent/delegated_manager.go).
 	MetaKeyCCResumeID = "cc_resume_id"
+	// MetaKeyConversationModel holds the exact model the backend conversation
+	// of cc_resume_id runs on, as JSON, written by the DelegatedManager
+	// (agent/conversation_model.go, #3508). Not an override: that is
+	// MetaKeyModel.
+	MetaKeyConversationModel = "conversation_model"
 	// MetaKeyAccount holds the key of the account a session is on
 	// (account.Pool, #3186), on the session's root key: every descendant of
 	// the root is on the same account.
@@ -142,6 +147,7 @@ var SessionMetadataKeys = []SessionMetadataKey{
 	{Key: MetaKeyOrientationConsumed, Unset: "false", BranchOnly: true, Shown: true},
 
 	{Key: MetaKeyThinking},
+	{Key: MetaKeyConversationModel},
 	{Key: MetaKeyAccount},
 	{Key: MetaKeyAccountPin},
 	{Key: MetaKeySpeed},

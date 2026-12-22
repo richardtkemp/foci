@@ -2340,8 +2340,11 @@ func TestDelegatedTransport_UpdateSessionMeta_Tracking(t *testing.T) {
 	if sm.prevCacheWrite != 200 {
 		t.Errorf("prevCacheWrite = %d, want 200", sm.prevCacheWrite)
 	}
-	if sm.model != "claude-opus-4-20250514" {
-		t.Errorf("model = %q, want %q", sm.model, "claude-opus-4-20250514")
+	if sm.reportedModel != "claude-opus-4-20250514" {
+		t.Errorf("reportedModel = %q, want %q", sm.reportedModel, "claude-opus-4-20250514")
+	}
+	if sm.model != "" {
+		t.Errorf("the reported model was stored as an override: %q", sm.model)
 	}
 }
 
@@ -2385,14 +2388,14 @@ func TestDelegatedTransport_UpdateSessionMeta_EmptyModel(t *testing.T) {
 	tr := &DelegatedTransport{sharedTurnOps{agent: a}}
 	ts := NewTurnState(context.Background(), "test/s", []string{"hi"}, nil)
 	ts.SessionMeta = a.getSessionMeta(ts.SessionKey)
-	ts.SessionMeta.model = "existing-model"
+	ts.SessionMeta.reportedModel = "existing-model"
 	ts.FinalModel = "" // watcher didn't report a model
 	ts.FinalUsage = &provider.Usage{InputTokens: 100}
 
 	tr.UpdateSessionMeta(ts)
 
-	if ts.SessionMeta.model != "existing-model" {
-		t.Errorf("model should be unchanged, got: %q", ts.SessionMeta.model)
+	if ts.SessionMeta.reportedModel != "existing-model" {
+		t.Errorf("model should be unchanged, got: %q", ts.SessionMeta.reportedModel)
 	}
 }
 
@@ -2803,19 +2806,19 @@ func TestDelegatedUpdateSessionMeta_SyntheticModelNotRecorded(t *testing.T) {
 	tr := &DelegatedTransport{sharedTurnOps{agent: a}}
 
 	ts := NewTurnState(context.Background(), "bot/c100", []string{"hi"}, nil)
-	ts.SessionMeta = &sessionMeta{model: "claude-opus-4-8"}
+	ts.SessionMeta = &sessionMeta{reportedModel: "claude-opus-4-8"}
 	ts.FinalUsage = &provider.Usage{}
 
 	ts.FinalModel = SyntheticModel
 	tr.UpdateSessionMeta(ts)
-	if ts.SessionMeta.model != "claude-opus-4-8" {
-		t.Errorf("model = %q after synthetic result, want claude-opus-4-8 kept", ts.SessionMeta.model)
+	if ts.SessionMeta.reportedModel != "claude-opus-4-8" {
+		t.Errorf("model = %q after synthetic result, want claude-opus-4-8 kept", ts.SessionMeta.reportedModel)
 	}
 
 	ts.FinalModel = "claude-fable-5"
 	tr.UpdateSessionMeta(ts)
-	if ts.SessionMeta.model != "claude-fable-5" {
-		t.Errorf("model = %q after real result, want claude-fable-5 recorded", ts.SessionMeta.model)
+	if ts.SessionMeta.reportedModel != "claude-fable-5" {
+		t.Errorf("model = %q after real result, want claude-fable-5 recorded", ts.SessionMeta.reportedModel)
 	}
 }
 

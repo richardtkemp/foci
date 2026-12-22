@@ -458,7 +458,7 @@ func configureDelegated(ag *agent.Agent, p setupParams, shared *sharedAgentSetup
 			// set via /effort — apply_flag_settings is runtime-only. Returns
 			// "" when no override is set (CC uses the model default). (#840)
 			EffortFunc: func(sk string) string { return ag.SessionEffort(sk) },
-			ModelFunc:  func(sk string) string { return ag.SessionModel(sk) },
+			ModelFunc:  func(sk string) string { return ag.LaunchModelName(sk) },
 			// Drive opencode's internal compaction (/summarize) with foci's
 			// compaction-summary.md — the SAME resolution the CC backend uses
 			// (internal/agent/compaction.go) — instead of opencode's built-in
@@ -563,6 +563,7 @@ func configureDelegated(ag *agent.Agent, p setupParams, shared *sharedAgentSetup
 	// A session stored on an account the agent no longer lists starts fresh
 	// on the pick, and its chat is told (#3186).
 	ag.DelegatedManager.Accounts.OnLeft = ag.DelegatedManager.AccountLeft
+	backfillConversationModels(ag.DelegatedManager)
 	// The account-wide usage hold (#2491): this agent follows its usage
 	// account from now on (its Claude Code login, #3104).
 	wireUsageHeldRestore(ag, p.ctx, connMgr, agentID, p.agentResolverFn, app.DeliverAgentMessage)

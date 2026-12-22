@@ -25,6 +25,10 @@ import (
 func (b *Backend) onSessionIdle() {
 	b.sweepPendingAtIdle()
 
+	if b.leaveGoneModel() {
+		return
+	}
+
 	b.turnMu.Lock()
 	turn := b.turnEvents
 	active := b.turnActive

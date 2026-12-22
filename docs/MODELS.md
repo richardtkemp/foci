@@ -159,7 +159,7 @@ When a model value is provided (via config, command, or flag), resolution follow
 
 The named-model lookup runs *before* the `developer/model_id` string is parsed, so a `[models."anthropic/claude-haiku-4-5"]` entry can transparently reroute calls to a different underlying model without touching call sites.
 
-For `--model` flag and `/model` command, the override is per-session: it applies to the target session and persists across restarts (stored in SessionIndex). Group names (`powerful`, `fast`, `cheap`) are resolved to their configured model before applying.
+For `--model` flag and `/model` command, the override is per-session: it applies to the target session and persists across restarts (stored in SessionIndex). Group names (`powerful`, `fast`, `cheap`) are resolved to their configured model before applying. On a Claude Code agent an override given as a name (`sonnet`) stays that name; the chat keeps the exact model it stood for until its next compaction (CONFIG.md, `backend_config.model`).
 
 ---
 

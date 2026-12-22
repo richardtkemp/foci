@@ -77,12 +77,13 @@ var spec = delegator.Spec{
 		delegator.CapPlanPermission:     delegator.Yes(),
 		delegator.CapQuestionPrompt:     delegator.Yes(),
 
-		delegator.CapMidTurnSteer:     delegator.Yes(),
-		delegator.CapFoldAttachments:  delegator.Yes(),
-		delegator.CapDeliveryTracking: delegator.Yes(),
-		delegator.CapThreadNaming:     delegator.No("CC does not name its sessions; agents get the set_session_alias tool instead"),
-		delegator.CapContextWindow:    delegator.Yes(),
-		delegator.CapLiveModel:        delegator.Yes(),
+		delegator.CapMidTurnSteer:      delegator.Yes(),
+		delegator.CapFoldAttachments:   delegator.Yes(),
+		delegator.CapDeliveryTracking:  delegator.Yes(),
+		delegator.CapThreadNaming:      delegator.No("CC does not name its sessions; agents get the set_session_alias tool instead"),
+		delegator.CapContextWindow:     delegator.Yes(),
+		delegator.CapLiveModel:         delegator.Yes(),
+		delegator.CapConversationModel: delegator.Yes(),
 
 		delegator.CapEphemeralSessions: delegator.No("backend keeps its own transcripts"),
 		delegator.CapBranch:            delegator.Yes(),
@@ -120,7 +121,7 @@ var spec = delegator.Spec{
 	ConfigKeys: []string{"allowed_tools", "binary", "skip_permissions", "env"},
 	StartFields: []string{
 		"WorkDir", "SystemPrompt", "Model", "AgentID", "Label", "ResumeSessionID", "SessionKey",
-		"SkipPermissions", "BatchAccess", "DepthLeaf", "NoTools", "PromptSuggestions", "Env", "AutoApproveRules", "SubagentMaxAge", "Effort",
+		"SkipPermissions", "BatchAccess", "DepthLeaf", "NoTools", "PromptSuggestions", "Env", "AutoApproveRules", "SubagentMaxAge", "Effort", "FallbackModel",
 	},
 
 	TranscriptChecker: InputInTranscript,

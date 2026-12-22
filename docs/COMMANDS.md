@@ -122,6 +122,7 @@ Show or switch the model for the current session.
 - `/model` — shows a keyboard with one button per model the agent's backend advertises (live catalogue), the current model marked with a ✓. Cold catalogue (no models known) falls back to type-the-name.
 - `/model anthropic/claude-haiku-4-5` — switch to a specific model using `developer/model_id` format
 - `/model gemini:flash` — switch with explicit endpoint via `endpoint:name` syntax
+- On a Claude Code agent, `/model opus` also moves an open chat at once to the model `opus` means now; without it the chat keeps its exact model until its next compaction (see `backend_config.model` in CONFIG.md)
 
 ### `/effort [level]`
 Show or set the thinking effort level. Only visible when the current model supports effort. Levels are sourced live from the model catalogue, so e.g. opus-4-8 offers `low`/`medium`/`high`/`xhigh`/`max` rather than a fixed set; a cold/unknown catalogue falls back to the static `low`/`medium`/`high`. Numeric aliases follow catalogue order (`1` = first level).

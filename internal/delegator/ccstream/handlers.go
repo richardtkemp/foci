@@ -233,6 +233,9 @@ func (b *Backend) OnAssistant(msg *AssistantMessage) {
 			}
 			return
 		}
+		// The model is gone: the turn goes on at idle, on the model name the
+		// conversation was remembered for (#3508).
+		b.noteModelGone(msg)
 		// Any other text CC synthesised itself ("API Error: Can't reach the
 		// API server ...", after its retries) is CC's notice, not the
 		// agent's reply (#3352; Dick 2026-12-13: "catch every synthetic
@@ -277,7 +280,7 @@ func (b *Backend) OnAssistant(msg *AssistantMessage) {
 	synthetic := msg.Message.Model == syntheticModel
 	b.mu.Lock()
 	if isTopLevel && msg.Message.Model != "" && !synthetic {
-		b.lastModel = msg.Message.Model
+		b.learnModelLocked(msg.Message.Model)
 	}
 	realCall := isTopLevel && !synthetic && !usageIsZero(msg.Message.Usage)
 	if realCall {
@@ -665,7 +668,7 @@ func (b *Backend) OnResult(msg *ResultMessage) {
 		if !warned {
 			b.logger().Warnf("no session_state_changed events from CC (CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS unset or unsupported); falling back to complete-on-result — steers folded mid-turn may complete early")
 		}
-		if b.tryPreAnswerRedispatch(turn, result) {
+		if b.leaveGoneModel() || b.tryPreAnswerRedispatch(turn, result) {
 			return
 		}
 		b.completeTurn("result-fallback")
@@ -693,7 +696,7 @@ func (b *Backend) OnSystem(subtype string, raw json.RawMessage) {
 		b.sessionID = init.SessionID
 		b.initMsg = &init
 		b.permMode = init.PermissionMode
-		b.lastModel = init.Model
+		b.learnModelLocked(init.Model)
 		b.mu.Unlock()
 		b.checkPermissionMode(init.PermissionMode, init.Model)
 		// So an expectation violation can be tied to the CC update behind it.

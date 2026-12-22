@@ -2264,6 +2264,49 @@ func (idx *SessionIndex) BackfillSessionMetadata(agentID, having, key, value str
 	return res.RowsAffected()
 }
 
+// BackfillSessionMetadataFunc is BackfillSessionMetadata with a value per
+// session: it sets key to value(session) on every session of agentID that has
+// metadata `having` set and key unset, and returns how many it set. The first
+// error of value stops it with nothing set. value runs outside the index lock.
+func (idx *SessionIndex) BackfillSessionMetadataFunc(agentID, having, key string, value func(sessionKey string) (string, error)) (int, error) {
+	idx.mu.Lock()
+	keys, err := idx.querySessionKeysLocked(
+		`SELECT h.session_key FROM session_metadata h
+		 WHERE h.key = ? AND substr(h.session_key, 1, length(?) + 1) = ? || '/'
+		   AND NOT EXISTS (SELECT 1 FROM session_metadata k WHERE k.session_key = h.session_key AND k.key = ?)`,
+		having, agentID, agentID, key)
+	idx.mu.Unlock()
+	if err != nil || len(keys) == 0 {
+		return 0, err
+	}
+	values := make([]string, len(keys))
+	for i, sk := range keys {
+		if values[i], err = value(sk); err != nil {
+			return 0, fmt.Errorf("%s: %w", sk, err)
+		}
+	}
+
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	tx, err := idx.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	n := 0
+	for i, sk := range keys {
+		// OR IGNORE: a value written meanwhile is newer than the backfill's.
+		res, err := tx.Exec(`INSERT OR IGNORE INTO session_metadata (session_key, key, value) VALUES (?, ?, ?)`, sk, key, values[i])
+		if err != nil {
+			return 0, err
+		}
+		if c, err := res.RowsAffected(); err == nil {
+			n += int(c)
+		}
+	}
+	return n, tx.Commit()
+}
+
 // SessionKeysWithMetadata returns all session keys that have a given metadata key set.
 // Used for cleanup of stale session metadata (e.g. no_compact entries for defunct sessions).
 func (idx *SessionIndex) SessionKeysWithMetadata(key string) ([]string, error) {

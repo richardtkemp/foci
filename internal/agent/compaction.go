@@ -211,6 +211,9 @@ func (a *Agent) runDelegatedCompact(ctx context.Context, be delegator.Delegator,
 	// summary shares with the old prefix, which is no bust (#2930).
 	accounting.NoteCacheReset(sessionKey)
 	a.noteJITCompaction(sessionKey)
+	// From here every launch uses the model name, also after a gateway
+	// restart that comes before the next turn (#3508).
+	a.DelegatedManager.followModelName(sessionKey)
 
 	// The backend compacted internally; recover its summary where it can so
 	// the notice gets a tappable summary chit (#1390). A missing summary only
@@ -243,10 +246,12 @@ func (a *Agent) runDelegatedCompact(ctx context.Context, be delegator.Delegator,
 	// The restart kills background subagents running inside CC, so unless
 	// forced it is deferred until they finish (#1539); a deferred bounce
 	// returns false here and sends no nudge (the session is idle by then).
-	if a.reloadOnCompact() && a.DelegatedManager != nil {
-		if a.DelegatedManager.BounceAfterCompaction(sessionKey, force) {
-			a.maybeInjectCompactionResume(ctx, sessionKey)
-		}
+	bounced := a.reloadOnCompact() && a.DelegatedManager != nil && a.DelegatedManager.BounceAfterCompaction(sessionKey, force)
+	// A process that stays goes to the model its name means now (#3508),
+	// without a restart; one whose restart is deferred goes there meanwhile.
+	bounced = a.followNamedModelAfterCompaction(ctx, sessionKey, bounced) || bounced
+	if bounced {
+		a.maybeInjectCompactionResume(ctx, sessionKey)
 	}
 	return nil
 }

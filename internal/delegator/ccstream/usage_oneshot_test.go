@@ -193,7 +193,7 @@ func TestOneshotRoundTrip_TransportGoneReportsTheDeath(t *testing.T) {
 
 	_, err = oneshotRoundTrip(context.Background(), NewWriter(wp),
 		make(chan json.RawMessage), readerDone,
-		"initialize", &InitializeRequest{Subtype: "initialize"})
+		"usage", "initialize", &InitializeRequest{Subtype: "initialize"})
 	if err == nil {
 		t.Fatal("want an error when the subprocess is gone, got nil")
 	}
@@ -216,7 +216,7 @@ func TestOneshotRoundTrip_RealWriteErrorStillFails(t *testing.T) {
 	_, err := oneshotRoundTrip(context.Background(),
 		NewWriter(errWriteCloser{}),
 		make(chan json.RawMessage), readerDone,
-		"get_usage", &GetUsageRequest{Subtype: "get_usage"})
+		"usage", "get_usage", &GetUsageRequest{Subtype: "get_usage"})
 	if err == nil {
 		t.Fatal("want an error, got nil")
 	}
@@ -248,7 +248,7 @@ func TestOneshotRoundTrip_Success(t *testing.T) {
 	}()
 
 	raw, err := oneshotRoundTrip(context.Background(), NewWriter(wp), resCh,
-		make(chan struct{}), "get_usage", &GetUsageRequest{Subtype: "get_usage"})
+		make(chan struct{}), "usage", "get_usage", &GetUsageRequest{Subtype: "get_usage"})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

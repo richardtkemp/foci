@@ -199,7 +199,7 @@ func (b *Backend) sendSetModel(ctx context.Context, model string) error {
 
 	if err := b.writer.SendControl(reqID, &SetModelRequest{
 		Subtype: "set_model",
-		Model:   model,
+		Model:   launchModelArg(model, ""),
 	}); err != nil {
 		b.pendingControlMu.Lock()
 		delete(b.pendingControls, reqID)
@@ -227,6 +227,8 @@ func (b *Backend) sendSetModel(ctx context.Context, model string) error {
 		// this, or the next assistant message (#2252).
 		b.mu.Lock()
 		b.lastModel = ""
+		b.ownModel = setModelReply(env.Response.Response)
+		b.modelFallback = "" // the process left the model it was launched on
 		b.mu.Unlock()
 		return nil
 	case <-ctx.Done():
@@ -296,7 +298,7 @@ func (b *Backend) GetContextWindow(ctx context.Context) (*delegator.ContextWindo
 		// re-learn the id its confirmed set_model invalidated (#2252).
 		if payload.Model != "" && payload.Model != syntheticModel {
 			b.mu.Lock()
-			b.lastModel = payload.Model
+			b.learnModelLocked(payload.Model)
 			b.mu.Unlock()
 		}
 		cats := make([]delegator.ContextCategory, len(payload.Categories))
