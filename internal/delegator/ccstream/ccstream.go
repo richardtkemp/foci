@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"foci/internal/clock"
 	"foci/internal/delegator"
 	"foci/internal/delegator/pretool"
 	"foci/internal/delegator/stoprule"
@@ -74,6 +75,9 @@ type Backend struct {
 	model        string
 	systemPrompt string
 	startOpts    delegator.StartOptions // saved for Restart
+	// probeClock times the readiness probe's hard cap, so a test can fire the
+	// cap with a clock.Fake once its probe is running (#3475). Nil means real.
+	probeClock clock.Clock
 
 	// Process
 	cmd     *exec.Cmd

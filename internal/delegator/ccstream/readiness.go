@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"foci/internal/clock"
 	"foci/internal/procx"
 )
 
@@ -86,7 +87,12 @@ func (b *Backend) queryAuthStatus(ctx context.Context) (authStatus, error) {
 	claudeBin := b.resolveBinary()
 
 	// WithoutCancel: the probe's lifetime is the hard cap, not the caller's ctx.
-	pctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), authStatusHardCap)
+	pctx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	clk := b.probeClock
+	if clk == nil {
+		clk = clock.Real()
+	}
+	hardCap := clk.AfterFunc(authStatusHardCap, cancel)
 
 	// Operator: same binary and credentials as the session spawn.
 	cmd := procx.Spawn(pctx, procx.Operator, claudeBin, "auth", "status")
@@ -103,6 +109,7 @@ func (b *Backend) queryAuthStatus(ctx context.Context) (authStatus, error) {
 	done := make(chan probeResult, 1)
 	go func() {
 		defer cancel()
+		defer hardCap.Stop()
 		st, err := runAuthStatus(cmd, claudeBin)
 		done <- probeResult{st, err}
 	}()

@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"foci/internal/clock"
 )
 
 // writeStubClaude writes an executable stub that emulates `claude auth status`
@@ -224,8 +226,13 @@ func TestCheckReady_CtxAlreadyCancelled_NoSpawn(t *testing.T) {
 }
 
 // A wedged binary must not live for ever: the hard cap kills it after detach.
+//
+// The cap runs on a fake clock, fired only once the stub has written its pid. On
+// a real one it raced the stub's start: a cap that won killed the stub before it
+// wrote the file, and the test then waited for a pid that never came (#3475).
 func TestCheckReady_HardCapKillsWedgedProbe(t *testing.T) {
-	setAuthProbeLimits(t, 50*time.Millisecond, 300*time.Millisecond)
+	setAuthProbeLimits(t, 50*time.Millisecond, authStatusHardCap)
+	clk := clock.NewFake()
 	dir := t.TempDir()
 	stub := filepath.Join(dir, "claude-stub")
 	pidFile := filepath.Join(dir, "pid")
@@ -234,10 +241,11 @@ func TestCheckReady_HardCapKillsWedgedProbe(t *testing.T) {
 	if err := os.WriteFile(stub, []byte(script), 0o755); err != nil {
 		t.Fatalf("write stub: %v", err)
 	}
-	b := &Backend{cfg: map[string]any{"binary": stub}, onAuthFailure: func(string) {}}
+	b := &Backend{cfg: map[string]any{"binary": stub}, onAuthFailure: func(string) {}, probeClock: clk}
 
-	if _, err := b.CheckReady(context.Background()); err == nil {
-		t.Fatalf("CheckReady err = nil; want an indeterminate timeout error")
+	// A stub that could not be started is an error too, so check which one.
+	if _, err := b.CheckReady(context.Background()); err == nil || !strings.Contains(err.Error(), "still running") {
+		t.Fatalf("CheckReady err = %v; want it to say the probe is still running", err)
 	}
 	waitForFile(t, pidFile)
 	raw, err := os.ReadFile(pidFile)
@@ -249,6 +257,11 @@ func TestCheckReady_HardCapKillsWedgedProbe(t *testing.T) {
 		t.Fatalf("parse pid %q: %v", raw, err)
 	}
 	t.Cleanup(func() { _ = syscall.Kill(pid, syscall.SIGKILL) })
+
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("probe pid %d gone before the hard cap: %v", pid, err)
+	}
+	clk.Advance(authStatusHardCap)
 
 	deadline := time.Now().Add(30 * time.Second)
 	for syscall.Kill(pid, 0) == nil {
