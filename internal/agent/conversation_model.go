@@ -181,25 +181,13 @@ func (m *DelegatedManager) modelFor(rec conversationModel, name string, explicit
 }
 
 // conversationModelFor returns the exact model sessionKey's conversation runs
-// on when it asks for name: its own record's, else, for a child without one,
-// its root's (a fresh child shares the root's cached system prompt). "" = none
-// known, or the record is not for that name.
+// on when it asks for name: its own record's. "" = none known, or the record
+// is not for that name.
 func (m *DelegatedManager) conversationModelFor(sessionKey, name string) string {
 	if !m.keepsConversationModels() {
 		return ""
 	}
-	if rec, ok := m.conversationModelOf(sessionKey); ok {
-		return m.modelFor(rec, name, false)
-	}
-	return m.rootConversationModel(sessionKey, name)
-}
-
-func (m *DelegatedManager) rootConversationModel(sessionKey, name string) string {
-	root, child := rootKeyIfChild(sessionKey)
-	if !child {
-		return ""
-	}
-	rec, ok := m.conversationModelOf(root)
+	rec, ok := m.conversationModelOf(sessionKey)
 	if !ok {
 		return ""
 	}
@@ -208,20 +196,20 @@ func (m *DelegatedManager) rootConversationModel(sessionKey, name string) string
 
 // launchModel returns the exact model to launch sessionKey on instead of
 // name, or "" to launch on name. resuming: the launch resumes the session's
-// own conversation, the only one its own record speaks for. explicit: name
-// was given for this very session (batchSpec.model).
+// own conversation, the only one its own record speaks for. A conversation
+// that starts here is new, a spawn's included, so it launches on the name
+// whatever its parent chat runs on (Dick 2026-12-22: "only new sessions go to
+// 5.6"). A fork resumes its copy of the parent's history and has a record.
+// explicit: name was given for this very session (batchSpec.model).
 func (m *DelegatedManager) launchModel(sessionKey, name string, resuming, explicit bool) string {
-	if !m.keepsConversationModels() {
+	if !resuming || !m.keepsConversationModels() {
 		return ""
 	}
-	model := ""
 	rec, ok := m.conversationModelOf(sessionKey)
-	switch {
-	case ok && resuming:
-		model = m.modelFor(rec, name, explicit)
-	case !explicit:
-		model = m.rootConversationModel(sessionKey, name)
+	if !ok {
+		return ""
 	}
+	model := m.modelFor(rec, name, explicit)
 	if sameModel(model, name) {
 		return ""
 	}

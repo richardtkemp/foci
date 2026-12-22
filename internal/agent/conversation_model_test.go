@@ -324,9 +324,10 @@ func TestConversationModel_ResumesOnItsExactModel(t *testing.T) {
 }
 
 // Requirement 1, children: after a restart a fork of a chat that has not run
-// yet launches on the chat's model, whose prompt cache it reads, and so does a
-// fresh child; a fork keeps its model after the chat itself moved on.
-func TestConversationModel_ChildrenShareIt(t *testing.T) {
+// yet launches on the chat's model, whose prompt cache it reads, and keeps it
+// after the chat itself moved on. A spawn without the chat's history is a new
+// conversation, so it launches on the model name while the chat stays.
+func TestConversationModel_ForksShareItSpawnsDoNot(t *testing.T) {
 	r := newModelRig(t)
 	r.turn(modelChat)
 	r.rel.set("opus", opus56)
@@ -339,8 +340,17 @@ func TestConversationModel_ChildrenShareIt(t *testing.T) {
 	}
 	r.turn(fork)
 	r.wantLaunch(opus55, true)
-	r.turn(modelChat + "/b99")
-	r.wantLaunch(opus55, false)
+	const spawn = modelChat + "/b99"
+	r.turn(modelChat)
+	r.wantLaunch(opus55, true)
+	if got := r.ag.SessionModel(spawn); got != "opus" {
+		t.Errorf("SessionModel of a spawn that has not run = %q, want the name", got)
+	}
+	r.turn(spawn)
+	r.wantLaunch("opus", false)
+	if got := r.ag.SessionModel(spawn); got != opus56 {
+		t.Errorf("SessionModel of the spawn = %q, want %q", got, opus56)
+	}
 
 	r.turn(modelChat)
 	r.compact(modelChat)

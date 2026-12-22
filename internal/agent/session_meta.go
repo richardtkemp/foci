@@ -326,7 +326,9 @@ func (a *Agent) SessionModelTuple(sessionKey string) ModelTuple {
 		t.Model = reported
 	} else if m := a.DelegatedManager.conversationModelFor(sessionKey, t.Model); m != "" {
 		t.Model = m
-	} else if rootReported != "" {
+	} else if rootReported != "" && !a.DelegatedManager.keepsConversationModels() {
+		// Where conversations keep their own model, a child without one is a
+		// new conversation: it launches on the name, not on its root's model.
 		t.Model = rootReported
 	}
 	return t
