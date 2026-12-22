@@ -138,7 +138,7 @@ func jitFastModel(agentID string) jitmemory.ModelFunc {
 func jitFastAsk(agentID string, c jitmemory.ModelCall) app.FastAsk {
 	return app.FastAsk{What: c.What, Memory: true, Model: c.Model, System: c.System, User: c.User, MaxTokens: c.MaxTokens,
 		AgentID: agentID, Reasoning: c.Reasoning, Provider: c.Provider, NoFallbacks: c.NoFallbacks,
-		JSON: app.FastAskJSON(c.JSON)}
+		WholeInput: c.WholeInput, JSON: app.FastAskJSON(c.JSON)}
 }
 
 // ownToolIOGap reads a delegated backend's tool_io declaration (#3187

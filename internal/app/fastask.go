@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"foci/internal/modelinfo"
 	"foci/internal/provider"
@@ -38,10 +39,13 @@ type FastAsk struct {
 	System    string
 	User      string
 	MaxTokens int
-	MaxInput  int           // runes of User sent at most (0 = 8000)
-	Timeout   time.Duration // 0 = 15 s
-	Session   string        // the session the call is booked on
-	AgentID   string
+	MaxInput  int // runes of User sent at most (0 = 8000)
+	// WholeInput sends User (or JSON.User) uncut, whatever its length:
+	// MaxInput is not applied (#3512).
+	WholeInput bool
+	Timeout    time.Duration // 0 = 15 s
+	Session    string        // the session the call is booked on
+	AgentID    string
 	// Reasoning, when set, is the call's reasoning effort (#3304): one of
 	// off, none, minimal, low, medium, high, xhigh, max. On OpenRouter it
 	// is sent as reasoning.effort (off: reasoning.enabled false); on
@@ -145,6 +149,9 @@ func (a FastAsk) summaryAsk(rep *FastCallReport) summaryAsk {
 	maxInput := a.MaxInput
 	if maxInput <= 0 {
 		maxInput = fastAskDefaultMaxInput
+	}
+	if a.WholeInput {
+		maxInput = max(utf8.RuneCountInString(a.User), utf8.RuneCountInString(a.JSON.User))
 	}
 	timeout := a.Timeout
 	if timeout <= 0 {

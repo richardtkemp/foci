@@ -519,7 +519,7 @@ func TestRun_JudgeCallSettings(t *testing.T) {
 	f := newFixture(t)
 	f.results["*"] = []memory.Result{annaHit()}
 	f.engine.Run(context.Background(), Request{SessionKey: "clutch/c1", Role: RoleUser, Text: "Anna's archive link please", Settings: settings()})
-	want := ModelCall{What: "jit memory judge", System: judgeSystemPrompt, User: f.model.judged[0], MaxTokens: 40}
+	want := ModelCall{What: "jit memory judge", System: judgeSystemPrompt, User: f.model.judged[0], MaxTokens: 40, WholeInput: true}
 	want.JSON = f.model.judge[0].JSON // TestJudgeCall_JSONForm
 	if got := f.model.judge[0]; got != want {
 		t.Fatalf("unset judge call = %+v, want %+v", got, want)
@@ -528,7 +528,7 @@ func TestRun_JudgeCallSettings(t *testing.T) {
 	s.JudgeModel, s.JudgeReasoningEffort, s.JudgeMaxTokens, s.JudgeProvider, s.JudgeNoFallbacks = "~openai/gpt-luna-latest", "low", 2000, "any", true
 	f.engine.Run(context.Background(), Request{SessionKey: "clutch/c2", Role: RoleUser, Text: "Anna's archive link please", Settings: s})
 	want = ModelCall{What: "jit memory judge", Model: "~openai/gpt-luna-latest", System: judgeSystemPrompt, User: f.model.judged[1],
-		MaxTokens: 2000, Reasoning: "low", Provider: "any", NoFallbacks: true}
+		MaxTokens: 2000, Reasoning: "low", Provider: "any", NoFallbacks: true, WholeInput: true}
 	want.JSON = f.model.judge[1].JSON
 	if got := f.model.judge[1]; got != want {
 		t.Fatalf("set judge call = %+v, want %+v", got, want)

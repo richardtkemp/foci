@@ -158,6 +158,8 @@ type ModelCall struct {
 	Reasoning   string
 	Provider    string
 	NoFallbacks bool
+	// WholeInput: User must reach the model uncut, whatever its length.
+	WholeInput bool
 	// JSON, when set, is the call's structured-output form (#3459). It
 	// replaces System and User on a local endpoint; the ModelFunc, which
 	// knows the endpoint, picks the form and reports it (CallReport.JSON).
@@ -969,7 +971,10 @@ const MaxInjectedNotes = 2
 const judgeDefaultMaxTokens = 40
 
 // judgeCall is the judge's model call under s, with its JSON form for a local
-// endpoint; wiki adds the wiki clause to both.
+// endpoint; wiki adds the wiki clause to both. Its prompt is sent whole
+// (#3512, Dick 2026-12-22: "Send every note uncut"): the fast ask's default
+// 8000-rune cut took the last notes and the closing answer format, and the
+// judge then answered in prose, or none about notes it never saw.
 func judgeCall(s Settings, user string, wiki bool) ModelCall {
 	maxTokens := s.JudgeMaxTokens
 	if maxTokens <= 0 {
@@ -982,7 +987,8 @@ func judgeCall(s Settings, user string, wiki bool) ModelCall {
 	user = judgeUserOpening + user
 	return ModelCall{What: "jit memory judge", Model: s.JudgeModel, System: judgeSystemPrompt + clause, User: user + judgeUserClosing,
 		MaxTokens: maxTokens, Reasoning: s.JudgeReasoningEffort, Provider: s.JudgeProvider, NoFallbacks: s.JudgeNoFallbacks,
-		JSON: JSONForm{System: judgeJSONSystemPrompt + clause, User: user + judgeJSONUserClosing, Schema: judgeJSONSchema}}
+		WholeInput: true,
+		JSON:       JSONForm{System: judgeJSONSystemPrompt + clause, User: user + judgeJSONUserClosing, Schema: judgeJSONSchema}}
 }
 
 // messageBlock renders the message and its context for the models.
