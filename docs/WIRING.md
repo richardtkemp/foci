@@ -491,7 +491,7 @@ main
  ├── tools         → turnevent, account, clock, config, convo, delegator, delegator/accounting, delegator/sessionenv, delegator/autoapprove, display, fap, log, memory, mermaid, modelinfo, peercred, platform, procx, prompts, provider, question, ratelimit, secrets, secrets/bitwarden, secretsapprove, session, telemetry, tempdir, timeutil, tools/spill, usercmd, voice, memsearch (Registry, Tool, shared helpers, the exec-bridge generator, web, http, and most tool impls)
  │     ├── usercmd        → (stdlib only) the "!cmd" trigger, states and result texts, #2812
  │     ├── tools/spill    → (stdlib only) shared spill-to-disk writer: bounded in-RAM head + overflow to temp file, optional total cap; `ScrubFile` rewrites a spill file through a redact func in bounded memory; used by tools/shell (`!command` output) and the http tool
- │     ├── tools/shell    → tools, tools/spill, log, procx, secrets, secrets/bitwarden, usercmd (the exec/shell tool; execbridge generator stays at root)
+ │     ├── tools/shell    → tools, tools/spill, clock, log, procx, secrets, secrets/bitwarden, usercmd (the exec/shell tool; execbridge generator stays at root)
  │     ├── tools/tmux     → tools, log, display, procinfo, session, procx, prompts, tempdir (tmux session tool — 8 files)
  │     ├── tools/browser  → tools, config, log, procx, tempdir, tools/browserjs (browser automation — imports root for Tool/ToolResult)
  │     └── tools/browserjs (no foci deps — vendored go-rod JS snippets)

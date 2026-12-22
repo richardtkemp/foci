@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"foci/internal/clock"
 	"foci/internal/procx"
 	"foci/internal/secrets"
 	"foci/internal/tools"
@@ -146,11 +147,22 @@ func TestUserRunner_ScrubsSavedFile(t *testing.T) {
 	}
 }
 
+// hangGuard bounds a wait for something that must happen. It is no part of what a
+// test asserts: reaching it means a hang.
+const hangGuard = time.Minute
+
+// groupScript prints "before", starts a child, writes the child's pid to pidFile
+// and waits for the child. The child outlives hangGuard, so a child found dead was
+// killed. Once pidFile holds a pid, "before" is written and the child runs.
+func groupScript(pidFile string) string {
+	return fmt.Sprintf("echo before; sleep 600 & echo $! > %s; wait; echo late", pidFile)
+}
+
 func pidAlive(pid int) bool { return syscall.Kill(pid, 0) == nil }
 
 func readPid(t *testing.T, path string) int {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(hangGuard)
 	for time.Now().Before(deadline) {
 		if data, err := os.ReadFile(path); err == nil {
 			if pid, err := strconv.Atoi(strings.TrimSpace(string(data))); err == nil {
@@ -165,7 +177,7 @@ func readPid(t *testing.T, path string) int {
 
 func waitDead(t *testing.T, pid int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(hangGuard)
 	for time.Now().Before(deadline) {
 		if !pidAlive(pid) {
 			return
@@ -175,17 +187,41 @@ func waitDead(t *testing.T, pid int) {
 	t.Fatalf("process %d is still alive", pid)
 }
 
+// awaitResult returns the result of a run that has been told to stop.
+func awaitResult(t *testing.T, done <-chan usercmd.Result) usercmd.Result {
+	t.Helper()
+	select {
+	case res := <-done:
+		return res
+	case <-time.After(hangGuard):
+		t.Fatal("the command did not end after it was stopped")
+		return usercmd.Result{}
+	}
+}
+
+// TestUserRunner_TimeoutKillsGroupAndKeepsOutput proves that a command past its
+// limit is killed with its children, and that what it printed before is kept. The
+// limit passes on a fake clock, and only once the script is known to have printed
+// and started its child, so a slow shell start cannot put the kill first (#3471).
 func TestUserRunner_TimeoutKillsGroupAndKeepsOutput(t *testing.T) {
 	t.Parallel()
-	r := userRunner(t, 300*time.Millisecond, 15000)
+	const limit = 300 * time.Millisecond
+	fc := clock.NewFake()
+	r := userRunner(t, limit, 15000)
+	r.clk = fc
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	start := time.Now()
-	res := r.Run(context.Background(), fmt.Sprintf("echo before; sleep 30 & echo $! > %s; wait; echo late", pidFile))
+	done := make(chan usercmd.Result, 1)
+	go func() { done <- r.Run(context.Background(), groupScript(pidFile)) }()
+	pid := readPid(t, pidFile)
+
+	fc.Advance(limit - 1)
+	if !pidAlive(pid) {
+		t.Fatal("the child was killed before the limit")
+	}
+	fc.Advance(1)
+	res := awaitResult(t, done)
 	if res.State != usercmd.StateTimedOut {
 		t.Fatalf("state = %s (%s), want timed out", res.State, res.Output)
-	}
-	if time.Since(start) > 10*time.Second {
-		t.Errorf("took %s", time.Since(start))
 	}
 	if !strings.Contains(res.Output, "before") || strings.Contains(res.Output, "late") {
 		t.Errorf("output = %q", res.Output)
@@ -193,34 +229,30 @@ func TestUserRunner_TimeoutKillsGroupAndKeepsOutput(t *testing.T) {
 	if !strings.Contains(res.Status(), "timed out after 300ms") {
 		t.Errorf("status = %q", res.Status())
 	}
-	waitDead(t, readPid(t, pidFile))
+	waitDead(t, pid)
 }
 
+// TestUserRunner_CancelKillsGroupAndKeepsOutput is the same proof for a cancel of
+// the caller's context, which reports cancelled and not timed out.
 func TestUserRunner_CancelKillsGroupAndKeepsOutput(t *testing.T) {
 	t.Parallel()
-	r := userRunner(t, time.Minute, 15000)
+	r := userRunner(t, time.Hour, 15000)
 	pidFile := filepath.Join(t.TempDir(), "pid")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan usercmd.Result, 1)
-	go func() {
-		done <- r.Run(ctx, fmt.Sprintf("echo before; sleep 30 & echo $! > %s; wait; echo after", pidFile))
-	}()
+	go func() { done <- r.Run(ctx, groupScript(pidFile)) }()
 	pid := readPid(t, pidFile)
 	if !pidAlive(pid) {
 		t.Fatal("control: the child is not running")
 	}
 	cancel()
-	select {
-	case res := <-done:
-		if res.State != usercmd.StateCancelled {
-			t.Errorf("state = %s", res.State)
-		}
-		if !strings.Contains(res.Output, "before") || strings.Contains(res.Output, "after") {
-			t.Errorf("output = %q", res.Output)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("cancel did not end the command within 5 s")
+	res := awaitResult(t, done)
+	if res.State != usercmd.StateCancelled {
+		t.Errorf("state = %s", res.State)
+	}
+	if !strings.Contains(res.Output, "before") || strings.Contains(res.Output, "late") {
+		t.Errorf("output = %q", res.Output)
 	}
 	waitDead(t, pid)
 }

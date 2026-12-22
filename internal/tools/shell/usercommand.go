@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"foci/internal/clock"
 	"foci/internal/procx"
 	"foci/internal/secrets"
 	"foci/internal/secrets/bitwarden"
@@ -33,6 +34,9 @@ type UserRunner struct {
 	SpillTempDir   string
 	ExtraEnv       []string
 	Timeout        func() time.Duration
+	// clk times the limit of RunFor: nil is the wall clock. A test sets a
+	// *clock.Fake, so the limit passes when the test says so (#3471).
+	clk clock.Clock
 }
 
 // Check refuses a script the runner will not run, as the shell tool refuses it.
@@ -192,8 +196,8 @@ func (r *UserRunner) RunFor(ctx context.Context, script string, timeout time.Dur
 		cmd = resolved
 	}
 
-	runCtx, cancel := context.WithTimeout(ctx, res.Timeout)
-	defer cancel()
+	runCtx, stop := r.withLimit(ctx, res.Timeout)
+	defer stop()
 	out, err := runForeground(runCtx, cmd, false, r.WorkDir, r.Registry, "combined", st, r.SpillTempDir, r.ExtraEnv)
 	if err != nil {
 		res.State = usercmd.StateFailed
@@ -207,7 +211,7 @@ func (r *UserRunner) RunFor(ctx context.Context, script string, timeout time.Dur
 		res.State = usercmd.StateExited
 	case ctx.Err() != nil:
 		res.State = usercmd.StateCancelled
-	case errors.Is(runCtx.Err(), context.DeadlineExceeded):
+	case errors.Is(context.Cause(runCtx), context.DeadlineExceeded):
 		res.State = usercmd.StateTimedOut
 	default:
 		var exitErr *exec.ExitError
@@ -235,4 +239,19 @@ func (r *UserRunner) RunFor(ctx context.Context, script string, timeout time.Dur
 	}
 	res.Output = r.Redact(out.combined.String())
 	return res
+}
+
+// withLimit returns a context cancelled with cause context.DeadlineExceeded once
+// limit has passed on the runner's clock. The caller must call stop.
+func (r *UserRunner) withLimit(ctx context.Context, limit time.Duration) (runCtx context.Context, stop func()) {
+	clk := r.clk
+	if clk == nil {
+		clk = clock.Real()
+	}
+	runCtx, cancel := context.WithCancelCause(ctx)
+	timer := clk.AfterFunc(limit, func() { cancel(context.DeadlineExceeded) })
+	return runCtx, func() {
+		timer.Stop()
+		cancel(nil)
+	}
 }
