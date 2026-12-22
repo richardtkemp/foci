@@ -524,6 +524,22 @@ type openRouterChatRequest struct {
 	// Reasoning is OpenRouter's reasoning object, sent only for a call that
 	// sets its own effort (summaryAsk.reasoning, #3304); nil = not sent.
 	Reasoning *openRouterReasoning `json:"reasoning,omitempty"`
+	// ResponseFormat holds the answer to a JSON schema (summaryAsk.json,
+	// #3459); nil = not sent.
+	ResponseFormat *chatResponseFormat `json:"response_format,omitempty"`
+}
+
+// chatResponseFormat is the OpenAI-format structured-output setting. Ollama
+// honours it on /v1 (measured on 0.40.22, #3459).
+type chatResponseFormat struct {
+	Type       string         `json:"type"` // "json_schema"
+	JSONSchema chatJSONSchema `json:"json_schema"`
+}
+
+type chatJSONSchema struct {
+	Name   string          `json:"name"`
+	Strict bool            `json:"strict"`
+	Schema json.RawMessage `json:"schema"`
 }
 
 // openRouterReasoning is OpenRouter's unified reasoning setting: an effort
@@ -625,6 +641,9 @@ type summaryAsk struct {
 	// noFallbacks sends allow_fallbacks false with the provider order: the
 	// call goes only to the named providers.
 	noFallbacks bool
+	// json, when its schema is set, replaces the system prompt and the text
+	// on a target other than OpenRouter (#3459, FastAsk.JSON).
+	json FastAskJSON
 }
 
 // dispatchTier is the priority of a's calls on a local endpoint (#3019): the
@@ -697,6 +716,12 @@ func (s *pinSummariser) ask(ctx context.Context, a summaryAsk, text, session, ag
 	if t.off() {
 		return "", nil
 	}
+	var format *chatResponseFormat
+	if a.json.Schema != "" && !t.openRouter {
+		a.system, text = a.json.System, a.json.User
+		format = &chatResponseFormat{Type: "json_schema",
+			JSONSchema: chatJSONSchema{Name: "answer", Strict: true, Schema: json.RawMessage(a.json.Schema)}}
+	}
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return "", fmt.Errorf("no text to summarise")
@@ -759,6 +784,7 @@ func (s *pinSummariser) ask(ctx context.Context, a summaryAsk, text, session, ag
 			MaxTokens:       a.maxTokens,
 			Temperature:     0,
 			ReasoningEffort: effort,
+			ResponseFormat:  format,
 		}
 		if a.reasoning != "" {
 			body.ReasoningEffort = ""
@@ -829,7 +855,7 @@ func (s *pinSummariser) ask(ctx context.Context, a summaryAsk, text, session, ag
 	bookSummary(a.what, out, served, t.endpoint, session, agentID, start, duration)
 	if a.report != nil {
 		*a.report = FastCallReport{Model: served, Endpoint: t.endpoint, InputTokens: out.Usage.PromptTokens,
-			OutputTokens: out.Usage.CompletionTokens, Duration: duration}
+			OutputTokens: out.Usage.CompletionTokens, Duration: duration, JSON: format != nil}
 	}
 
 	if a.raw {

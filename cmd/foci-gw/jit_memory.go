@@ -128,15 +128,17 @@ func jitFastModel(agentID string) jitmemory.ModelFunc {
 	return func(ctx context.Context, c jitmemory.ModelCall) (string, jitmemory.CallReport, error) {
 		answer, rep, err := app.AskFastModel(ctx, jitFastAsk(agentID, c))
 		return answer, jitmemory.CallReport{Model: rep.Model, InputTokens: rep.InputTokens, OutputTokens: rep.OutputTokens,
-			Duration: rep.Duration, CostUSD: rep.CostUSD}, err
+			Duration: rep.Duration, CostUSD: rep.CostUSD, JSON: rep.JSON}, err
 	}
 }
 
 // jitFastAsk is the fast-model call c of agentID's JIT engine: the judge's
-// reasoning, token cap and provider routing (#3304) pass through as set.
+// reasoning, token cap and provider routing (#3304) and its JSON form (#3459)
+// pass through as set.
 func jitFastAsk(agentID string, c jitmemory.ModelCall) app.FastAsk {
 	return app.FastAsk{What: c.What, Model: c.Model, System: c.System, User: c.User, MaxTokens: c.MaxTokens,
-		AgentID: agentID, Reasoning: c.Reasoning, Provider: c.Provider, NoFallbacks: c.NoFallbacks}
+		AgentID: agentID, Reasoning: c.Reasoning, Provider: c.Provider, NoFallbacks: c.NoFallbacks,
+		JSON: app.FastAskJSON(c.JSON)}
 }
 
 // ownToolIOGap reads a delegated backend's tool_io declaration (#3187

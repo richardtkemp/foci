@@ -3,6 +3,7 @@ package jitmemory
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -75,6 +76,60 @@ func TestParseVerdict(t *testing.T) {
 	}
 }
 
+// TestParseJSONVerdict (#3459): the JSON form's verdict is one {"notes": [..]}
+// object; prose, a cut-off object and the text form's answers are not one.
+func TestParseJSONVerdict(t *testing.T) {
+	cases := []struct {
+		answer string
+		n      int
+		want   []int
+		ok     bool
+	}{
+		{`{"notes": [2, 1]}`, 3, []int{1, 0}, true},
+		{"{\n  \"notes\": [\n    3\n  ]\n}\n", 3, []int{2}, true},
+		{`{"notes":[]}`, 3, nil, true},
+		{`{"notes":[3,0,9,3,1,-1]}`, 3, []int{2, 0}, true},
+		{`{"notes": [2, 1`, 3, nil, false},
+		{`{"notes": null}`, 3, nil, false},
+		{`{}`, 3, nil, false},
+		{`{"notes": "2"}`, 3, nil, false},
+		{`{"notes": [2]} because note 2 fits`, 3, nil, false},
+		{`Looking at the message: {"notes": [2]}`, 3, nil, false},
+		{"[2]", 3, nil, false},
+		{"2, 3", 3, nil, false},
+		{"none", 3, nil, false},
+		{"", 3, nil, false},
+	}
+	for _, c := range cases {
+		got, ok := ParseJSONVerdict(c.answer, c.n)
+		if ok != c.ok || fmt.Sprint(got) != fmt.Sprint(c.want) {
+			t.Errorf("ParseJSONVerdict(%q) = %v, %v; want %v, %v", c.answer, got, ok, c.want, c.ok)
+		}
+	}
+}
+
+// TestJudgeCall_JSONForm (#3459): the judge's JSON form is its text form with
+// only the answer-format sentences changed, the wiki clause kept.
+func TestJudgeCall_JSONForm(t *testing.T) {
+	for _, wiki := range []bool{false, true} {
+		c := judgeCall(Settings{}, "MESSAGE AND NOTES", wiki)
+		system := strings.Replace(c.System,
+			"Reply with the numbers of the useful notes, most useful first, comma-separated (for example: 2, 5), or the word none. Nothing else.",
+			`Reply with a JSON object {"notes": [...]} listing the numbers of the useful notes, most useful first (for example: {"notes": [2, 5]}), or {"notes": []} when no note is useful, which is the usual answer.`, 1)
+		if system == c.System || c.JSON.System != system {
+			t.Errorf("wiki %v: JSON system prompt = %q, want %q", wiki, c.JSON.System, system)
+		}
+		user := strings.TrimSuffix(c.User, judgeUserClosing) +
+			"\nYour answer: {\"notes\": [...]} with the numbers of the useful notes, most useful first, or {\"notes\": []} when none is useful."
+		if c.JSON.User != user {
+			t.Errorf("wiki %v: JSON user turn = %q, want %q", wiki, c.JSON.User, user)
+		}
+		if !json.Valid([]byte(c.JSON.Schema)) {
+			t.Errorf("schema is not JSON: %s", c.JSON.Schema)
+		}
+	}
+}
+
 const sampleNote = `# 2026-11-11
 
 intro line
@@ -112,6 +167,7 @@ type fakeModel struct {
 	judged   []string // the judge prompts
 	calls    []string
 	judge    []ModelCall // the judge calls
+	json     bool        // a local endpoint: judge calls go out in their JSON form
 }
 
 func (f *fakeModel) call(_ context.Context, c ModelCall) (string, CallReport, error) {
@@ -123,7 +179,7 @@ func (f *fakeModel) call(_ context.Context, c ModelCall) (string, CallReport, er
 	}
 	f.judged = append(f.judged, c.User)
 	f.judge = append(f.judge, c)
-	return f.verdict, CallReport{Model: "m", CostUSD: 0.001}, f.judgeErr
+	return f.verdict, CallReport{Model: "m", CostUSD: 0.001, JSON: f.json}, f.judgeErr
 }
 
 type fixture struct {
@@ -423,6 +479,39 @@ func TestRun_ProseVerdictInjectsNothing(t *testing.T) {
 	}
 }
 
+// TestRun_JSONVerdict (#3459): an answer to the judge's JSON form is read as
+// JSON: its notes are injected, an empty list injects nothing without an
+// error, and prose with numbers in it stays unparsed (#3304).
+func TestRun_JSONVerdict(t *testing.T) {
+	cases := []struct {
+		name, answer, verdict string
+		inject, fail          bool
+	}{
+		{"pick", `{"notes": [1]}`, "judged_relevant", true, false},
+		{"none", `{"notes": []}`, "judged_irrelevant", false, false},
+		{"prose", "Let me evaluate each note:\n\n[1] is about the mirror", "unparsed", false, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			f.model.json = true
+			f.results["*"] = []memory.Result{annaHit()}
+			f.model.verdict = c.answer
+			o := f.engine.Run(context.Background(), Request{SessionKey: "clutch/c1", Role: RoleUser, Text: "Anna's archive link please", Settings: settings()})
+			if (o.Injection != "") != c.inject || (o.Err != nil) != c.fail {
+				t.Fatalf("outcome = %+v", o)
+			}
+			var hits string
+			if err := f.store.db.QueryRow(`SELECT hits FROM runs WHERE id = ?`, o.RunID).Scan(&hits); err != nil {
+				t.Fatal(err)
+			}
+			if !strings.Contains(hits, `"verdict":"`+c.verdict+`"`) {
+				t.Fatalf("logged hits %s, want verdict %s", hits, c.verdict)
+			}
+		})
+	}
+}
+
 // TestRun_JudgeCallSettings (#3304): the judge call carries the Settings'
 // model, reasoning effort, token cap and provider routing; with none set it
 // is the call it was before (40 tokens, no effort or provider override).
@@ -431,6 +520,7 @@ func TestRun_JudgeCallSettings(t *testing.T) {
 	f.results["*"] = []memory.Result{annaHit()}
 	f.engine.Run(context.Background(), Request{SessionKey: "clutch/c1", Role: RoleUser, Text: "Anna's archive link please", Settings: settings()})
 	want := ModelCall{What: "jit memory judge", System: judgeSystemPrompt, User: f.model.judged[0], MaxTokens: 40}
+	want.JSON = f.model.judge[0].JSON // TestJudgeCall_JSONForm
 	if got := f.model.judge[0]; got != want {
 		t.Fatalf("unset judge call = %+v, want %+v", got, want)
 	}
@@ -439,6 +529,7 @@ func TestRun_JudgeCallSettings(t *testing.T) {
 	f.engine.Run(context.Background(), Request{SessionKey: "clutch/c2", Role: RoleUser, Text: "Anna's archive link please", Settings: s})
 	want = ModelCall{What: "jit memory judge", Model: "~openai/gpt-luna-latest", System: judgeSystemPrompt, User: f.model.judged[1],
 		MaxTokens: 2000, Reasoning: "low", Provider: "any", NoFallbacks: true}
+	want.JSON = f.model.judge[1].JSON
 	if got := f.model.judge[1]; got != want {
 		t.Fatalf("set judge call = %+v, want %+v", got, want)
 	}

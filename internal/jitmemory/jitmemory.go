@@ -44,6 +44,7 @@ package jitmemory
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"path/filepath"
@@ -119,6 +120,9 @@ type CallReport struct {
 	CacheWriteTokens int
 	Duration         time.Duration
 	CostUSD          float64
+	// JSON: the call was sent in its JSON form (ModelCall.JSON), so the
+	// answer is the JSON object that form asks for.
+	JSON bool
 }
 
 // ForkJudgeFunc runs the fork judge (#3402): it gives prompt to an ephemeral
@@ -154,6 +158,19 @@ type ModelCall struct {
 	Reasoning   string
 	Provider    string
 	NoFallbacks bool
+	// JSON, when set, is the call's structured-output form (#3459). It
+	// replaces System and User on a local endpoint; the ModelFunc, which
+	// knows the endpoint, picks the form and reports it (CallReport.JSON).
+	JSON JSONForm
+}
+
+// JSONForm is a call that asks for a JSON object: its own prompts, which
+// state the JSON answer format, and the JSON schema the answer is held to.
+// The zero value = the call has no JSON form.
+type JSONForm struct {
+	System string
+	User   string
+	Schema string
 }
 
 // ModelFunc makes one fast-model call. It must not retry.
@@ -459,7 +476,11 @@ func (e *Engine) externalJudge(ctx context.Context, sk string, rec *RunRecord, s
 		return nil, Outcome{Err: fmt.Errorf("judge: %w", err)}, false
 	}
 	rec.JudgeAnswer = headRunes(answer, 300)
-	picked, ok = ParseVerdict(answer, len(cands))
+	parse := ParseVerdict
+	if rep.JSON {
+		parse = ParseJSONVerdict
+	}
+	picked, ok = parse(answer, len(cands))
 	if !ok {
 		// Prose: every number in it is not a verdict (#3304: Haiku named
 		// notes it rejected). Nothing is injected.
@@ -889,14 +910,35 @@ const noneAnswer = "NONE"
 // applies it in code. The bench used memory-file notes only; the
 // conversation-excerpt clause (Dick 2026-11-30 19:45: conversation hits
 // reach the judge too) is the pre-#3304 wording, untested in the bench.
-const judgeSystemPrompt = "You decide which memory notes to show an AI assistant alongside the CURRENT message. " +
+const judgeSystemPrompt = judgeTask +
+	"Reply with the numbers of the useful notes, most useful first, comma-separated (for example: 2, 5), or the word none. Nothing else."
+
+// judgeTask is judgeSystemPrompt without its answer-format sentence.
+const judgeTask = "You decide which memory notes to show an AI assistant alongside the CURRENT message. " +
 	"Each note is a section of the assistant's own memory files, or an excerpt of an earlier conversation (each line: speaker, time, text; the matching line marked »). " +
 	"A note is USEFUL only if seeing it now would change or materially inform what the assistant says or does next about this message's subject: " +
 	"a relevant lesson, a ruling by the user, a fact or gotcha it needs. " +
 	"A note is NOT useful if it merely shares words or topic, if it repeats what the message already says, " +
 	"or if it only records the state of work at some past time (what landed, what is deployed, versions, ticket status) unless the message asks about that state. " +
-	"Most messages need no notes. " +
-	"Reply with the numbers of the useful notes, most useful first, comma-separated (for example: 2, 5), or the word none. Nothing else."
+	"Most messages need no notes. "
+
+// judgeJSONSystemPrompt, judgeJSONUserClosing and judgeJSONSchema are the
+// cheap judge's JSON form, sent to a local endpoint (#3459, Dick 2026-12-22:
+// "JSON answers on every local model, automatically, with the new sentence").
+// The work Mac's Qwen sometimes reasoned in the answer text until the token
+// cap, and gave no verdict; a schema makes prose impossible. The format
+// sentence must match the schema: with the "or the word none" wording the
+// model, held to the schema, never returned an empty list. Only that sentence
+// differs from the text form.
+const (
+	judgeJSONSystemPrompt = judgeTask +
+		`Reply with a JSON object {"notes": [...]} listing the numbers of the useful notes, most useful first ` +
+		`(for example: {"notes": [2, 5]}), or {"notes": []} when no note is useful, which is the usual answer.`
+
+	judgeJSONUserClosing = "\n" + `Your answer: {"notes": [...]} with the numbers of the useful notes, most useful first, or {"notes": []} when none is useful.`
+
+	judgeJSONSchema = `{"type":"object","properties":{"notes":{"type":"array","items":{"type":"integer"}}},"required":["notes"],"additionalProperties":false}`
+)
 
 // judgeWikiClause is added to the judge's prompt for an agent with a wiki
 // (#3335 requirement 6).
@@ -926,19 +968,21 @@ const MaxInjectedNotes = 2
 // judgeDefaultMaxTokens is the judge's answer cap when Settings sets none.
 const judgeDefaultMaxTokens = 40
 
-// judgeCall is the judge's model call under s; wiki adds the wiki clause.
+// judgeCall is the judge's model call under s, with its JSON form for a local
+// endpoint; wiki adds the wiki clause to both.
 func judgeCall(s Settings, user string, wiki bool) ModelCall {
 	maxTokens := s.JudgeMaxTokens
 	if maxTokens <= 0 {
 		maxTokens = judgeDefaultMaxTokens
 	}
-	system := judgeSystemPrompt
+	clause := ""
 	if wiki {
-		system += judgeWikiClause
+		clause = judgeWikiClause
 	}
-	user = judgeUserOpening + user + judgeUserClosing
-	return ModelCall{What: "jit memory judge", Model: s.JudgeModel, System: system, User: user,
-		MaxTokens: maxTokens, Reasoning: s.JudgeReasoningEffort, Provider: s.JudgeProvider, NoFallbacks: s.JudgeNoFallbacks}
+	user = judgeUserOpening + user
+	return ModelCall{What: "jit memory judge", Model: s.JudgeModel, System: judgeSystemPrompt + clause, User: user + judgeUserClosing,
+		MaxTokens: maxTokens, Reasoning: s.JudgeReasoningEffort, Provider: s.JudgeProvider, NoFallbacks: s.JudgeNoFallbacks,
+		JSON: JSONForm{System: judgeJSONSystemPrompt + clause, User: user + judgeJSONUserClosing, Schema: judgeJSONSchema}}
 }
 
 // messageBlock renders the message and its context for the models.
@@ -1078,17 +1122,42 @@ func ParseVerdict(answer string, n int) ([]int, bool) {
 	if !verdictList.MatchString(a) {
 		return nil, false
 	}
+	var nums []int
+	for _, f := range strings.Split(strings.TrimSuffix(a, "."), ",") {
+		if v, err := strconv.Atoi(strings.TrimSpace(f)); err == nil {
+			nums = append(nums, v)
+		}
+	}
+	return pickNotes(nums, n), true
+}
+
+// ParseJSONVerdict reads the answer to the judge's JSON form (#3459): one
+// {"notes": [numbers]} object and nothing else, an empty list being none.
+// Results are as ParseVerdict's. Anything else, an object cut off by the
+// token cap included, is ok false: no number is read out of it (#3304).
+func ParseJSONVerdict(answer string, n int) ([]int, bool) {
+	var v struct {
+		Notes *[]int `json:"notes"`
+	}
+	if err := json.Unmarshal([]byte(answer), &v); err != nil || v.Notes == nil {
+		return nil, false
+	}
+	return pickNotes(*v.Notes, n), true
+}
+
+// pickNotes turns the judge's 1-based note numbers into 0-based indexes in
+// the same order, without duplicates and numbers outside 1..n.
+func pickNotes(nums []int, n int) []int {
 	var picked []int
 	seen := map[int]bool{}
-	for _, f := range strings.Split(strings.TrimSuffix(a, "."), ",") {
-		v, err := strconv.Atoi(strings.TrimSpace(f))
-		if err != nil || v < 1 || v > n || seen[v] {
+	for _, v := range nums {
+		if v < 1 || v > n || seen[v] {
 			continue
 		}
 		seen[v] = true
 		picked = append(picked, v-1)
 	}
-	return picked, true
+	return picked
 }
 
 // InjectionHeader opens an injection the fast model judged: the agent can
