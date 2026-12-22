@@ -262,6 +262,31 @@ func (p *Pool) current(sessionKey, stored string) *Account {
 	return cur
 }
 
+// Peek is the account sessionKey is on, without binding it: the one it is
+// bound or stored on, else the one it is pinned to. Nil for a session on no
+// account yet, one of another agent, and when its record cannot be read.
+func (p *Pool) Peek(sessionKey string) *Account {
+	if p == nil || len(p.accounts) == 0 || !p.owns(sessionKey) {
+		return nil
+	}
+	stored := ""
+	if p.store != nil && sessionKey != "" {
+		var err error
+		if stored, err = p.store.GetSessionMetadata(sessionKey, session.MetaKeyAccount); err != nil {
+			poolLog.Warnf("read the account of session %s: %v", sessionKey, err)
+			return nil
+		}
+	}
+	if a := p.current(sessionKey, stored); a != nil {
+		return a
+	}
+	a, err := p.pinned(sessionKey)
+	if err != nil {
+		poolLog.Warnf("read the account pin of session %s: %v", sessionKey, err)
+	}
+	return a
+}
+
 // conflict is the *PinConflictError of sessionKey, on cur, when it cannot
 // go on a: cur is another account and the session has a backend
 // conversation there.

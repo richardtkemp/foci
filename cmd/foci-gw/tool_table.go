@@ -975,6 +975,12 @@ func (d *toolDeps) getSpawner() *tools.Spawner {
 			// account a new session would start on now (the pool's pick,
 			// #3186), and an agent on two or more logins also sends every
 			// login's figures, the pick marked (#3253).
+			app.SetChatAccountSource(acfg.ID, func(sessionKey string) string {
+				if d.agLazy == nil {
+					return ""
+				}
+				return d.agLazy().Accounts().Peek(sessionKey).Key()
+			})
 			app.SetAgentUsageSource(acfg.ID, func() *fap.AgentUsage {
 				pick, overPace := accounts[0], false
 				if d.agLazy != nil {
@@ -989,6 +995,7 @@ func (d *toolDeps) getSpawner() *tools.Spawner {
 				logins := make([]usageLogin, len(accounts))
 				for i, acct := range accounts {
 					logins[i] = usageLogin{
+						id:     acct.Key(),
 						name:   acct.Name(),
 						picked: acct.Key() == pick.Key(),
 						read:   appUsageFromBinding(acct.Readings(acfg.ID)),

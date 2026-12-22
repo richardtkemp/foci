@@ -24,6 +24,9 @@ import (
 var agentUsage struct {
 	mu      sync.RWMutex
 	sources map[string]func() *fap.AgentUsage
+	// accountOf answers, per agent, which login a session is on (its
+	// AccountUsage.ID, "" for none).
+	accountOf map[string]func(sessionKey string) string
 	// last is the usage per agent in the last roster sent to every socket
 	// (pushHelloAll); AgentUsageChanged compares a fresh read with it so an
 	// unchanged read sends nothing. A roster sent to one socket (its connect)
@@ -44,6 +47,44 @@ func SetAgentUsageSource(agentID string, fn func() *fap.AgentUsage) {
 		agentUsage.sources = map[string]func() *fap.AgentUsage{}
 	}
 	agentUsage.sources[agentID] = fn
+}
+
+// SetChatAccountSource registers fn as the answer to which of agentID's logins
+// a session is on, as an AccountUsage.ID ("" for none). fn must not put the
+// session on one: the app asks because a dialog opened.
+func SetChatAccountSource(agentID string, fn func(sessionKey string) string) {
+	agentUsage.mu.Lock()
+	defer agentUsage.mu.Unlock()
+	if agentUsage.accountOf == nil {
+		agentUsage.accountOf = map[string]func(string) string{}
+	}
+	agentUsage.accountOf[agentID] = fn
+}
+
+// handleUsageAccountGet answers one usage.account.get on the asking socket.
+func (h *Hub) handleUsageAccountGet(client *wsClient, f fap.UsageAccountGet) {
+	if f.RequestID == "" || f.ConversationID == "" {
+		return
+	}
+	client.sendRaw(h.usageAccountOf(f))
+}
+
+func (h *Hub) usageAccountOf(f fap.UsageAccountGet) fap.UsageAccount {
+	out := fap.UsageAccount{RequestID: f.RequestID, ConversationID: f.ConversationID}
+	h.mu.RLock()
+	b := h.convs[f.ConversationID]
+	h.mu.RUnlock()
+	if b == nil {
+		return out
+	}
+	agentID, sessionKey := b.identity()
+	agentUsage.mu.RLock()
+	fn := agentUsage.accountOf[agentID]
+	agentUsage.mu.RUnlock()
+	if fn != nil {
+		out.AccountID = fn(sessionKey)
+	}
+	return out
 }
 
 // agentUsageFor returns each of ids' usage from its registered source

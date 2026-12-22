@@ -210,6 +210,9 @@ func (h *Hub) dispatchInbound(client *wsClient, data []byte) {
 		h.handlePinSummarize(client, f)
 	case fap.SubagentSummarize:
 		h.handleSubagentSummarize(client, f)
+	case fap.UsageAccountGet:
+		// Off the socket goroutine: it can read the session index.
+		safeGo("usage-account", func() { h.handleUsageAccountGet(client, f) })
 	case fap.MessageInfoGet:
 		// Off the socket goroutine: it reads app-frames.db and api.db.
 		safeGo("message-info", func() { h.handleMessageInfoGet(client, f) })

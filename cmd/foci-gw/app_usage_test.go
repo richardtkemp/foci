@@ -87,7 +87,7 @@ func TestAppUsageOfLogins(t *testing.T) {
 	}
 	two := appUsageOfLogins([]usageLogin{
 		{name: "a@x", read: fixed(34, 78)},
-		{name: "b@x", picked: true, read: fixed(12, 40)},
+		{id: "/b", name: "b@x", picked: true, read: fixed(12, 40)},
 		{name: "c@x", read: fixed()},
 	}, false)
 	if two == nil || len(two.Windows) != 2 || two.Windows[0].UsedPct != 12 {
@@ -100,7 +100,7 @@ func TestAppUsageOfLogins(t *testing.T) {
 	if a.Name != "a@x" || a.Picked || a.Windows[1].UsedPct != 78 {
 		t.Errorf("login a = %+v", a)
 	}
-	if b.Name != "b@x" || !b.Picked {
+	if b.ID != "/b" || b.Name != "b@x" || !b.Picked {
 		t.Errorf("login b = %+v, want the pick", b)
 	}
 	if c.Name != "c@x" || c.Windows == nil || len(c.Windows) != 0 {

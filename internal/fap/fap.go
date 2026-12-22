@@ -202,6 +202,11 @@ const (
 	// summary pair.
 	TypeMessageInfoGet = "message.info.get"
 	TypeMessageInfo    = "message.info"
+	// TypeUsageAccountGet (app->server) asks which of its agent's logins a
+	// conversation is on, for the app's Usage dialog; TypeUsageAccount
+	// (server->app) is the answer, sent to the asking socket only.
+	TypeUsageAccountGet = "usage.account.get"
+	TypeUsageAccount    = "usage.account"
 	// TypeSectionsGet (app->server) asks for a conversation's table of
 	// contents, the sections the fast model found as the chat went (#2993);
 	// TypeSections (server->app) is the answer, sent to the asking socket
@@ -442,8 +447,10 @@ type UsageReset struct {
 // (#3253). Accounts come in the agent's configured order. Name names the
 // login for a person (its email once known; "" when it has none). Picked is
 // true on the login a new conversation would start on now. Windows is as in
-// AgentUsage, and empty when the login has no current figure.
+// AgentUsage, and empty when the login has no current figure. ID identifies
+// the login: UsageAccount.AccountID names one by it.
 type AccountUsage struct {
+	ID      string        `json:"id,omitempty"`
 	Name    string        `json:"name,omitempty"`
 	Picked  bool          `json:"picked,omitempty"`
 	Windows []UsageWindow `json:"windows"`
@@ -1883,6 +1890,25 @@ type MessageInfo struct {
 }
 
 func (MessageInfo) Type() string { return TypeMessageInfo }
+
+// UsageAccountGet asks which login a conversation is on (app->server), when
+// the user opens the Usage dialog of an agent on two or more. Answered by one
+// UsageAccount carrying the same RequestID, on the asking socket.
+type UsageAccountGet struct {
+	RequestID      string `json:"requestId"`
+	ConversationID string `json:"conversationId"`
+}
+
+// UsageAccount answers a UsageAccountGet (server->app). AccountID is the
+// AccountUsage.ID of the conversation's login, omitted when it is on none yet
+// (nothing was sent in it) or that is not known.
+type UsageAccount struct {
+	RequestID      string `json:"requestId"`
+	ConversationID string `json:"conversationId"`
+	AccountID      string `json:"accountId,omitempty"`
+}
+
+func (UsageAccount) Type() string { return TypeUsageAccount }
 
 // SectionsGet asks for one conversation's sections (app->server, #2993), for
 // the chat's Contents view. Answered by one Sections carrying the same

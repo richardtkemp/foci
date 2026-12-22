@@ -1235,3 +1235,19 @@ func TestEncode_PaletteRefsWire(t *testing.T) {
 		t.Errorf("legacy wire carries paletteId: %s", wire)
 	}
 }
+
+// TestUsageAccountFrames pins both halves of the Usage dialog's question which
+// login a conversation is on: the field names the Kotlin codec uses.
+func TestUsageAccountFrames(t *testing.T) {
+	in, err := Decode(`{"t":"usage.account.get","id":"i1","d":{"requestId":"r1","conversationId":"c1"}}`)
+	if err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if f, ok := in.Frame.(UsageAccountGet); !ok || f.RequestID != "r1" || f.ConversationID != "c1" {
+		t.Errorf("decoded = %#v", in.Frame)
+	}
+	got, err := json.Marshal(UsageAccount{RequestID: "r1", ConversationID: "c1", AccountID: "/a"})
+	if want := `{"requestId":"r1","conversationId":"c1","accountId":"/a"}`; err != nil || string(got) != want {
+		t.Errorf("wire = %s (%v), want %s", got, err, want)
+	}
+}

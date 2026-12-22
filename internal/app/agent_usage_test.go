@@ -157,3 +157,32 @@ func TestRoster_CarriesAccountsWithoutPickFigures(t *testing.T) {
 		t.Fatalf("cam usage = %+v, want both logins", got)
 	}
 }
+
+// TestUsageAccountGet_AnswersTheChatsLogin (Dick 2026-12-22: the Usage dialog
+// marks the login the open chat is on): the frame reaches the agent's account
+// source with the chat's session. A chat of an agent with no source is
+// answered with no login.
+func TestUsageAccountGet_AnswersTheChatsLogin(t *testing.T) {
+	h := newTestHub()
+	b := h.ensureBinding(nil, "cam", "conv-1")
+	h.ensureBinding(nil, "api", "conv-2")
+	SetChatAccountSource("cam", func(sk string) string {
+		if sk != b.key() {
+			t.Errorf("asked about session %q, want %q", sk, b.key())
+		}
+		return "/stuart"
+	})
+	t.Cleanup(func() { SetChatAccountSource("cam", nil) })
+	client := fakeClient()
+	for conv, want := range map[string]string{"conv-1": "/stuart", "conv-2": "", "gone": ""} {
+		h.handleUsageAccountGet(client, fap.UsageAccountGet{RequestID: "r-" + conv, ConversationID: conv})
+		got := drain(t, client)
+		if len(got) != 1 || got[0].t != fap.TypeUsageAccount {
+			t.Fatalf("%s: frames = %+v, want one usage.account", conv, got)
+		}
+		id, _ := got[0].d["accountId"].(string)
+		if id != want || got[0].d["requestId"] != "r-"+conv {
+			t.Errorf("%s: answer = %v, want account %q", conv, got[0].d, want)
+		}
+	}
+}

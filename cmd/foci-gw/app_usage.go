@@ -87,9 +87,10 @@ func appResetsFrom(r delegator.UsageResets) *fap.UsageResets {
 }
 
 // usageLogin is one login of an agent's pool as the app's usage source sees
-// it (#3253): its name for a person, whether a new conversation would start
+// it (#3253): its account key, its name for a person, whether a new conversation would start
 // on it now (the pick), and its usage source (nil: none).
 type usageLogin struct {
+	id     string
 	name   string
 	picked bool
 	read   func() *fap.AgentUsage
@@ -120,7 +121,7 @@ func appUsageOfLogins(logins []usageLogin, overPace bool) *fap.AgentUsage {
 	out := fap.AgentUsage{Windows: []fap.UsageWindow{}, OverPace: overPace}
 	seen := false
 	for _, l := range logins {
-		a := fap.AccountUsage{Name: l.name, Picked: l.picked, Windows: []fap.UsageWindow{}}
+		a := fap.AccountUsage{ID: l.id, Name: l.name, Picked: l.picked, Windows: []fap.UsageWindow{}}
 		if u := readOf(l); u != nil && len(u.Windows) > 0 {
 			a.Windows = u.Windows
 			seen = true

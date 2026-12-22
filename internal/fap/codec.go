@@ -144,6 +144,8 @@ func decodeClient(t string, d json.RawMessage) (any, error) {
 		dst = &PinSummarize{}
 	case TypeSubagentSummarize:
 		dst = &SubagentSummarize{}
+	case TypeUsageAccountGet:
+		dst = &UsageAccountGet{}
 	case TypeMessageInfoGet:
 		dst = &MessageInfoGet{}
 	case TypeSectionsGet:
@@ -243,6 +245,8 @@ func derefClient(dst any) any {
 	case *PinSummarize:
 		return *v
 	case *SubagentSummarize:
+		return *v
+	case *UsageAccountGet:
 		return *v
 	case *MessageInfoGet:
 		return *v

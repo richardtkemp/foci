@@ -166,3 +166,33 @@ func TestPool_PinToAnAccountLeftThePool(t *testing.T) {
 		t.Errorf("session pinned to a gone account on %v, want the pick a", got.Key())
 	}
 }
+
+// TestPool_PeekNeverBinds: asking which login a chat is on (the app's Usage
+// dialog) puts it on none; it answers the binding, a stored one included,
+// else the pin.
+func TestPool_PeekNeverBinds(t *testing.T) {
+	a, b := testAccount("a"), testAccount("b")
+	st := memStore{}
+	p := NewPool(st, a, b)
+	if got := p.Peek("agent/new"); got != nil {
+		t.Errorf("unused session on %s, want none", got.Key())
+	}
+	if len(st) != 0 || len(p.bound) != 0 {
+		t.Errorf("Peek bound the session: store %v, bound %v", st, p.bound)
+	}
+	if err := p.Assign("agent/used", b); err != nil {
+		t.Fatal(err)
+	}
+	for name, pool := range map[string]*Pool{"bound": p, "after a restart": NewPool(st, a, b)} {
+		if got := pool.Peek("agent/used"); got != b {
+			t.Errorf("%s: Peek = %q, want b", name, got.Key())
+		}
+	}
+	st["agent/pinned\x00"+session.MetaKeyAccountPin] = "b"
+	if got := p.Peek("agent/pinned"); got != b {
+		t.Errorf("pinned: Peek = %q, want b", got.Key())
+	}
+	if got := (*Pool)(nil).Peek("x"); got != nil {
+		t.Errorf("nil pool: Peek = %q", got.Key())
+	}
+}
