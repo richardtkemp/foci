@@ -51,13 +51,6 @@ func TestLive_PreAnswerRedispatch(t *testing.T) {
 		t.Skipf("no opencode binary (set FOCI_OPENCODE_BIN, or put it on the tests' PATH): %v", err)
 	}
 
-	// opencode installs @opencode-ai/plugin into every config dir that lacks it,
-	// and here all of them are new. With an advisory open on a dependency
-	// (cross-spawn, 2026-12), npm's audit of that install compares the ~12k
-	// published @opencode-ai versions with each other: about 6 minutes of CPU on
-	// the thread that serves HTTP, so POST /session times out (#3451).
-	t.Setenv("npm_config_audit", "false")
-
 	provider := newFakeChatProvider(t)
 	workDir := t.TempDir()
 	cfg := fmt.Sprintf(`{"$schema":"https://opencode.ai/config.json",

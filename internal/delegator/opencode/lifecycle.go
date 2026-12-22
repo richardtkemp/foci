@@ -535,7 +535,7 @@ func pickFreePort(hostname string) (int, error) {
 
 // buildCmdEnv assembles the environment for the opencode subprocess.
 // Starts with the OPERATOR population (#1914), adds OPENCODE_SERVER_
-// PASSWORD (if set) and a bash SHELL (see bashShellOverride), then applies
+// PASSWORD (if set), a bash SHELL (see bashShellOverride) and npmAuditOff, then applies
 // extraEnv (BASH_ENV, FOCI_SOCK from the exec bridge, any per-agent
 // backend_config.env). Extracted from Start so tests can verify the env
 // composition without spawning a subprocess.
@@ -547,11 +547,21 @@ func (s *Server) buildCmdEnv() []string {
 	if sh := bashShellOverride(env); sh != "" {
 		env = append(env, "SHELL="+sh)
 	}
+	env = append(env, npmAuditOff)
 	for k, v := range s.extraEnv {
 		env = append(env, k+"="+v)
 	}
 	return env
 }
+
+// npmAuditOff turns npm's vulnerability audit off for the opencode server
+// (#3451, Dick 2026-12-22). opencode installs @opencode-ai/plugin into every
+// config dir that lacks it. With an advisory open on a dependency (cross-spawn,
+// 2026-12), npm's audit of that install compares the ~12k published
+// @opencode-ai versions with each other: about 6 minutes of CPU on the thread
+// that serves HTTP, so a new agent's first session timed out. A per-agent
+// backend_config.env npm_config_audit wins over this.
+const npmAuditOff = "npm_config_audit=false"
 
 // bashShellOverride returns the bash SHELL should name for the opencode
 // subprocess, or "" to leave SHELL alone (#2601).

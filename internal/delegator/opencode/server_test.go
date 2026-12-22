@@ -243,6 +243,20 @@ func TestServer_buildCmdEnv_NoExtraEnv(t *testing.T) {
 	}
 }
 
+// TestServer_buildCmdEnv_NpmAuditOff (#3451): npm's audit is off for the
+// opencode server even when the operator's environment turns it on, and a
+// per-agent backend_config.env value wins.
+func TestServer_buildCmdEnv_NpmAuditOff(t *testing.T) {
+	t.Setenv("npm_config_audit", "true")
+	if got := lastEnvValue((&Server{}).buildCmdEnv(), "npm_config_audit"); got != "false" {
+		t.Errorf("npm_config_audit = %q, want false: a new agent's first session times out", got)
+	}
+	s := &Server{extraEnv: map[string]string{"npm_config_audit": "true"}}
+	if got := lastEnvValue(s.buildCmdEnv(), "npm_config_audit"); got != "true" {
+		t.Errorf("npm_config_audit = %q, want the per-agent true", got)
+	}
+}
+
 // fakeBash points lookBash at a fixed path (or a lookup failure) for one test.
 func fakeBash(t *testing.T, path string, err error) {
 	t.Helper()
