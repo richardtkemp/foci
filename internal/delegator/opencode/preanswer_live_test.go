@@ -51,6 +51,13 @@ func TestLive_PreAnswerRedispatch(t *testing.T) {
 		t.Skipf("no opencode binary (set FOCI_OPENCODE_BIN, or put it on the tests' PATH): %v", err)
 	}
 
+	// opencode installs @opencode-ai/plugin into every config dir that lacks it,
+	// and here all of them are new. With an advisory open on a dependency
+	// (cross-spawn, 2026-12), npm's audit of that install compares the ~12k
+	// published @opencode-ai versions with each other: about 6 minutes of CPU on
+	// the thread that serves HTTP, so POST /session times out (#3451).
+	t.Setenv("npm_config_audit", "false")
+
 	provider := newFakeChatProvider(t)
 	workDir := t.TempDir()
 	cfg := fmt.Sprintf(`{"$schema":"https://opencode.ai/config.json",
@@ -69,11 +76,11 @@ func TestLive_PreAnswerRedispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := d.(*Backend)
+	closeLiveServer(t, b)
 	agentID := fmt.Sprintf("live-2176-%d", time.Now().UnixNano())
 	if err := b.Start(ctx, delegator.StartOptions{AgentID: agentID, WorkDir: workDir, SystemPrompt: "You are a test fixture."}); err != nil {
 		t.Fatalf("Start: %v", err)
 	}
-	t.Cleanup(func() { _ = b.Close() })
 	b.AttachSessionEvents(&delegator.SessionEvents{})
 
 	var mu sync.Mutex
@@ -120,6 +127,21 @@ func TestLive_PreAnswerRedispatch(t *testing.T) {
 	if b.IsTurnInFlight() {
 		t.Error("turn still in flight after completion")
 	}
+}
+
+// closeLiveServer stops b's opencode server when the test ends and WAITS for
+// the subprocess to go. Register it before Start: a failed Start and
+// Backend.Close both release the server to a detached goroutine, which the
+// test process outruns, so the server was left running (#3451). Server.Close
+// is once-gated, so this call blocks until the ladder already in flight is done.
+func closeLiveServer(t *testing.T, b *Backend) {
+	t.Helper()
+	t.Cleanup(func() {
+		_ = b.Close()
+		if b.server != nil {
+			_ = b.server.Close()
+		}
+	})
 }
 
 type fakeChatProvider struct {
