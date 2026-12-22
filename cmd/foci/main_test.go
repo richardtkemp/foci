@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"foci/internal/delegator/pretool"
 	"foci/internal/testtemp"
 )
 
@@ -44,6 +45,11 @@ func TestMain(m *testing.M) {
 		os.RemoveAll(dir)
 		os.Exit(1)
 	}
+
+	// The pretool tests assert the verdicts of real when-checks. A check cut off by
+	// its live 2s limit fails open, which reads as a wrong verdict (#3487), so the
+	// limits here only stop a hang. pretool's own tests cover the limits.
+	pretool.WhenTimeout, pretool.WhenBudget = time.Minute, time.Minute
 
 	code := m.Run()
 	os.RemoveAll(dir)

@@ -168,7 +168,7 @@ func factsMatch(r *Rule, cmd *Command) bool {
 // budget is spent is reported, not run.
 func (m *matcher) when(r *Rule, cmd *Command) bool {
 	if m.budget == nil {
-		m.budget, m.cancel = context.WithTimeout(context.Background(), whenBudget)
+		m.budget, m.cancel = context.WithTimeout(context.Background(), WhenBudget)
 		m.env = whenEnv(m.call, m.fields)
 		if m.call.Tool == bashTool {
 			m.commands()
@@ -176,7 +176,7 @@ func (m *matcher) when(r *Rule, cmd *Command) bool {
 		}
 	}
 	if m.budget.Err() != nil {
-		m.whenErrs = append(m.whenErrs, WhenError{Rule: r.Name, Err: fmt.Errorf("not run: the call's %s budget for when-checks is spent", whenBudget)})
+		m.whenErrs = append(m.whenErrs, WhenError{Rule: r.Name, Err: fmt.Errorf("not run: the call's %s budget for when-checks is spent", WhenBudget)})
 		return false
 	}
 	env, args := m.env, []string(nil)

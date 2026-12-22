@@ -50,14 +50,17 @@ import (
 //
 // Its stdout is discarded; stderr is kept (truncated) for the error report.
 
-// Time limits, vars so tests can shrink them.
+// Time limits. Only tests set them, before any check runs: to shrink one that is
+// under test, or, where a check's verdict is (cmd/foci runs real checks through
+// the CLI), to raise both so that a slow bash start cannot make it fail open
+// (#3487).
 var (
-	// whenTimeout bounds one run of a when-check.
-	whenTimeout = 2 * time.Second
-	// whenBudget bounds all when-checks for one call. CC kills the hook at
+	// WhenTimeout bounds one run of a when-check.
+	WhenTimeout = 2 * time.Second
+	// WhenBudget bounds all when-checks for one call. CC kills the hook at
 	// hookTimeoutSeconds (10s, ccstream), and a killed hook reports nothing,
 	// so the whole evaluation has to finish well inside that.
-	whenBudget = 5 * time.Second
+	WhenBudget = 5 * time.Second
 )
 
 const (
@@ -154,7 +157,7 @@ func runWhen(ctx context.Context, rule, script string, args []string, c Call, en
 	// The cause tells the two limits apart: it is errWhenTimeout only if this
 	// check's own timeout fired first, and the budget's error if the call's
 	// budget (the parent) ran out first (#2132).
-	ctx, cancel := context.WithTimeoutCause(ctx, whenTimeout, errWhenTimeout)
+	ctx, cancel := context.WithTimeoutCause(ctx, WhenTimeout, errWhenTimeout)
 	defer cancel()
 	// Raw exec, not procx.Spawn: this runs in foci-cc-hook (a child of CC,
 	// which foci-gw already spawned without the secret groups) and in the
@@ -175,9 +178,9 @@ func runWhen(ctx context.Context, rule, script string, args []string, c Call, en
 	runErr := cmd.Run()
 	if ctx.Err() != nil {
 		if errors.Is(context.Cause(ctx), errWhenTimeout) {
-			return false, fmt.Errorf("timed out (%s per-check limit)%s", whenTimeout, stderr.suffix())
+			return false, fmt.Errorf("timed out (%s per-check limit)%s", WhenTimeout, stderr.suffix())
 		}
-		return false, fmt.Errorf("timed out: the call's %s budget for when-checks ran out%s", whenBudget, stderr.suffix())
+		return false, fmt.Errorf("timed out: the call's %s budget for when-checks ran out%s", WhenBudget, stderr.suffix())
 	}
 	if runErr == nil {
 		return true, nil

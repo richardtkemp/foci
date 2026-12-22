@@ -133,9 +133,9 @@ func TestWhen_NonStringFieldsAndNames(t *testing.T) {
 
 // setWhenLimits shrinks the when-check time limits for one test.
 func setWhenLimits(t *testing.T, timeout, budget time.Duration) {
-	oldT, oldB := whenTimeout, whenBudget
-	whenTimeout, whenBudget = timeout, budget
-	t.Cleanup(func() { whenTimeout, whenBudget = oldT, oldB })
+	oldT, oldB := WhenTimeout, WhenBudget
+	WhenTimeout, WhenBudget = timeout, budget
+	t.Cleanup(func() { WhenTimeout, WhenBudget = oldT, oldB })
 }
 
 // TestWhen_TimeoutFailsOpen: a check that hangs, even with a backgrounded
