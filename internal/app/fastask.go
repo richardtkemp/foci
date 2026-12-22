@@ -24,13 +24,17 @@ type FastCallReport struct {
 }
 
 // FastAsk is one free-form call to the fast-summary model (pin_summary_model
-// on pin_summary_endpoint) for a server feature that is not an app task: the
-// JIT memory query writer and judge (#3175). Model, when set, replaces
-// pin_summary_model for this call; the endpoint and provider order stay the
-// pin_summary_* ones.
+// on pin_summary_endpoint) for a server feature that is not an app task:
+// foci's background jobs (#3440). With Memory set it is a JIT memory call,
+// the query writer's or the judge's (#3175), which goes to the [groups] fast
+// model whatever the pin_summary_* keys say (#3452).
 type FastAsk struct {
-	What      string // names the call in the log and the load figures
-	Model     string // "" = pin_summary_model
+	What string // names the call in the log and the load figures
+	// Memory: a JIT memory call. Model is its own model (query_model,
+	// judge_model), "" = the fast group's; without Memory, Model is unused.
+	// Where each goes: resolveMemoryTarget.
+	Memory    bool
+	Model     string
 	System    string
 	User      string
 	MaxTokens int
@@ -44,7 +48,7 @@ type FastAsk struct {
 	// another endpoint as reasoning_effort (off: none). "" = the
 	// fast-summary default (reasoning_effort none).
 	Reasoning string
-	// Provider, when set, replaces pin_summary_provider for this call: a
+	// Provider, when set, replaces the target's provider order: a
 	// comma-separated OpenRouter provider order, or any.
 	Provider string
 	// NoFallbacks pins the call to the provider order (allow_fallbacks
@@ -89,6 +93,9 @@ func AskFastModel(ctx context.Context, a FastAsk) (string, FastCallReport, error
 		return "", FastCallReport{}, err
 	}
 	if answer == "" {
+		if a.Memory {
+			return "", FastCallReport{}, fmt.Errorf("the model is off")
+		}
 		return "", FastCallReport{}, fmt.Errorf("the fast summary model is off (pin_summary_model = off)")
 	}
 	usage := provider.Usage{InputTokens: rep.InputTokens, OutputTokens: rep.OutputTokens}
@@ -118,6 +125,21 @@ func FastModelReady() (ready bool, reason string) {
 	return true, ""
 }
 
+// MemoryModelReady reports whether a JIT memory call for model (judge_model;
+// "" = the fast group's model) can be made now: the app provider is running,
+// the model resolves, its endpoint is known and speaks the OpenAI format, and
+// its key is set. [jit_memory] cheap_judge_first = auto is exactly this
+// (#3452).
+func MemoryModelReady(model string) bool {
+	activeMu.RLock()
+	h := activeHub
+	activeMu.RUnlock()
+	if h == nil || h.pinSum == nil {
+		return false
+	}
+	return h.pinSum.unusable(h.pinSum.memoryTarget(model)) == ""
+}
+
 // summaryAsk is the fast-summary call a describes, its report written to rep.
 func (a FastAsk) summaryAsk(rep *FastCallReport) summaryAsk {
 	maxInput := a.MaxInput
@@ -128,7 +150,11 @@ func (a FastAsk) summaryAsk(rep *FastCallReport) summaryAsk {
 	if timeout <= 0 {
 		timeout = fastAskDefaultTimeout
 	}
-	return summaryAsk{what: a.What, use: useShared, system: a.System, maxInputRunes: maxInput,
+	use := useShared
+	if a.Memory {
+		use = useMemory
+	}
+	return summaryAsk{what: a.What, use: use, system: a.System, maxInputRunes: maxInput,
 		maxTokens: a.MaxTokens, timeout: timeout, raw: true, model: a.Model, report: rep,
 		reasoning: strings.ToLower(strings.TrimSpace(a.Reasoning)), provider: strings.TrimSpace(a.Provider), noFallbacks: a.NoFallbacks, json: a.JSON}
 }

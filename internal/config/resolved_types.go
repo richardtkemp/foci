@@ -558,7 +558,7 @@ type ResolvedJITMemory struct {
 	QueryModel        string
 	JudgeModel        string
 	// The judge call's settings (#3304). JudgeReasoningEffort "" and
-	// JudgeProvider "" = the fast summary call's own (see JITMemoryConfig).
+	// JudgeProvider "" = the call's defaults (see JITMemoryConfig).
 	JudgeReasoningEffort string
 	JudgeMaxTokens       int
 	JudgeProvider        string
@@ -573,9 +573,6 @@ type ResolvedJITMemory struct {
 	JudgeMode       string
 	CheapJudgeFirst string
 	ForkScope       string
-	// SummaryModelSet: the config file sets platforms.app.pin_summary_model
-	// (Config.FastSummaryModelSet), for CheapJudgeFirst auto.
-	SummaryModelSet bool
 }
 
 // JIT judge modes, cheap-first settings and fork scopes (#3402).
@@ -639,14 +636,6 @@ func resolveJITMemory(m JITMemoryConfig) ResolvedJITMemory {
 		CheapJudgeFirst:      jitChoice(DerefStr(m.CheapJudgeFirst), JITCheapFirstAuto, JITCheapFirstTrue, JITCheapFirstFalse, JITCheapFirstAuto),
 		ForkScope:            jitChoice(DerefStr(m.ForkScope), JITForkScopeAll, JITForkScopeAll, JITForkScopeNewTurn),
 	}
-}
-
-// resolveJITMemoryFor resolves acfg's [jit_memory] over cfg's, with whether
-// cfg's file sets the fast-summary model (#3402).
-func resolveJITMemoryFor(cfg *Config, acfg AgentConfig) ResolvedJITMemory {
-	r := resolveJITMemory(Merge(acfg.JITMemory, cfg.JITMemory))
-	r.SummaryModelSet = cfg.FastSummaryModelSet()
-	return r
 }
 
 // jitChoice normalises a [jit_memory] choice key: one of choices (case and

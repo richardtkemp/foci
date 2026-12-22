@@ -99,6 +99,10 @@ const (
 	useShared   summaryUse = iota // pin_summary_* (the pin label, the Stop-view summaries)
 	useAutoName                   // auto_name_model / auto_name_endpoint
 	useSections                   // chat_sections_model / chat_sections_endpoint
+	// useMemory: JIT memory's query writer and judge (#3452): the fast
+	// group's model, or the call's own (memoryTarget). No pin_summary_* key
+	// touches it.
+	useMemory
 )
 
 // summaryTarget is where one task's calls go, resolved from config.
@@ -141,6 +145,10 @@ func (t summaryTarget) label() string { return fastload.Target(t.model, t.endpoi
 type pinSummariser struct {
 	mu      sync.RWMutex
 	targets map[summaryUse]summaryTarget
+	// endpoints and groups are what the targets were resolved from, for a
+	// memory call that names its own model (memoryTarget).
+	endpoints map[string]config.EndpointConfig
+	groups    summaryGroups
 
 	// openRouterURL is the chat-completions URL of the built-in OpenRouter
 	// endpoint, used when the config has no [endpoints.openrouter]; a test
@@ -242,6 +250,58 @@ func resolveSummaryModel(ref, endpoint string, asWritten bool, models map[string
 	return r
 }
 
+// resolveFastGroupModel resolves the fast group's model (groups.fast, not
+// ""); endpoint, when set, is used in place of the model's own.
+func resolveFastGroupModel(groups summaryGroups, endpoint string) summaryModelRef {
+	ref := resolveSummaryModel(groups.fast, endpoint, false, groups.models)
+	if ref.problem != "" {
+		ref.problem = "the fast group's " + ref.problem
+	}
+	return ref
+}
+
+// resolveMemoryTarget resolves the target of a JIT memory call (#3452, Dick
+// 2026-12-22: "Judge model should also default to fast model."). model ""
+// = the fast group's model on its own endpoint, with its own provider order.
+// A model of the call's own (query_model, judge_model) that is a [models]
+// key brings that entry's endpoint and provider order; any other is sent as
+// written to the fast model's endpoint, or, with no fast model configured, to
+// the endpoint its developer selects. A fast model that is configured but
+// does not resolve is a problem for it too: its notes do not go to another
+// endpoint instead.
+func resolveMemoryTarget(model string, endpoints map[string]config.EndpointConfig, groups summaryGroups) summaryTarget {
+	if strings.EqualFold(model, pinSummaryOff) {
+		return summaryTarget{model: model}
+	}
+	var fast summaryModelRef
+	if groups.fast != "" {
+		fast = resolveFastGroupModel(groups, "")
+	}
+	ref := fast
+	_, named := groups.models[strings.ToLower(model)]
+	switch {
+	case model == "" && groups.fast == "":
+		ref.problem = "[groups] sets no fast or powerful model"
+	case named:
+		ref = resolveSummaryModel(model, "", true, groups.models)
+	case model != "" && fast.problem == "":
+		ref = resolveSummaryModel(model, fast.endpoint, true, groups.models)
+		ref.providers = fast.providers
+	}
+	if ref.problem != "" {
+		return summaryTarget{endpoint: ref.endpoint, problem: ref.problem}
+	}
+	return resolveSummaryTarget(ref.model, ref.endpoint, ref.providers, endpoints)
+}
+
+// memoryTarget is the target of a JIT memory call for model ("" = the fast
+// group's).
+func (s *pinSummariser) memoryTarget(model string) summaryTarget {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return resolveMemoryTarget(strings.TrimSpace(model), s.endpoints, s.groups)
+}
+
 // configure applies [platforms.app] pin_summary_model, pin_summary_endpoint,
 // pin_summary_provider and the per-task model and endpoint keys, against the
 // [endpoints] entries and the model groups. No model, endpoint or provider
@@ -271,10 +331,7 @@ func (s *pinSummariser) configure(app *config.AppSpecific, endpoints map[string]
 		case model != "":
 			ref = resolveSummaryModel(model, ep, true, groups.models)
 		case groups.fast != "":
-			ref = resolveSummaryModel(groups.fast, ep, false, groups.models)
-			if ref.problem != "" {
-				ref.problem = "the fast group's " + ref.problem
-			}
+			ref = resolveFastGroupModel(groups, ep)
 		default:
 			ref.problem = "pin_summary_model is unset and [groups] sets no fast or powerful model"
 		}
@@ -325,6 +382,7 @@ func (s *pinSummariser) configure(app *config.AppSpecific, endpoints map[string]
 	}
 	s.mu.Lock()
 	s.targets = targets
+	s.endpoints, s.groups = endpoints, groups
 	s.noEffort = nil
 	s.mu.Unlock()
 }
@@ -427,12 +485,21 @@ func (s *pinSummariser) usable(u summaryUse) bool {
 	if s == nil {
 		return false
 	}
-	t := s.target(u)
-	if t.off() || t.problem != "" {
-		return false
+	return s.unusable(s.target(u)) == ""
+}
+
+// unusable says why a call to t cannot be made now ("" = it can).
+func (s *pinSummariser) unusable(t summaryTarget) string {
+	switch {
+	case t.problem != "":
+		return t.problem
+	case t.off():
+		return "the model is off"
 	}
-	_, ok := s.key(t)
-	return ok
+	if _, ok := s.key(t); !ok {
+		return fmt.Sprintf("secret %s (the key of endpoint %q) is not set", t.secret, t.endpoint)
+	}
+	return ""
 }
 
 // fastSummaryWarnOnce makes the startup warning about a misconfigured fast
@@ -464,13 +531,7 @@ func (s *pinSummariser) problems() []string {
 		if t.off() {
 			continue
 		}
-		p := t.problem
-		if p == "" {
-			if _, ok := s.key(t); !ok {
-				p = fmt.Sprintf("secret %s (the key of endpoint %q) is not set", t.secret, t.endpoint)
-			}
-		}
-		if p != "" && !seen[p] {
+		if p := s.unusable(t); p != "" && !seen[p] {
 			seen[p] = true
 			out = append(out, p)
 		}
@@ -481,8 +542,9 @@ func (s *pinSummariser) problems() []string {
 // ConfigurePinSummary is the live applier for [platforms.app]
 // pin_summary_model, pin_summary_endpoint, pin_summary_provider,
 // auto_name_model, auto_name_endpoint, chat_sections_model and
-// chat_sections_endpoint, for [endpoints], and for [groups] (an unset
-// pin_summary_model follows the fast group, #3437) (cmd/foci-gw/liveapply.go).
+// chat_sections_endpoint, for [endpoints], and for [groups] and [models] (an
+// unset pin_summary_model follows the fast group, #3437, as JIT memory's
+// calls do, #3452) (cmd/foci-gw/liveapply.go).
 // A no-op when the app provider is not running. A target that cannot be
 // called after the edit is logged as a warning.
 func ConfigurePinSummary(cfg *config.Config) {
@@ -622,9 +684,8 @@ type summaryAsk struct {
 	// id). On a dispatched endpoint (#3019) a waiting call of the same task
 	// and chat is replaced by a newer one (dispatchKey).
 	chat string
-	// model, when set, replaces the target's model for this call (the JIT
-	// memory query and judge models, #3175); the endpoint stays the
-	// target's.
+	// model is a useMemory call's own model (query_model, judge_model; "" =
+	// the fast group's, memoryTarget). No other use reads it.
 	model string
 	// report, when set, receives the served model, endpoint, token counts
 	// and duration of a successful call (#3175's evaluation log).
@@ -648,9 +709,10 @@ type summaryAsk struct {
 
 // dispatchTier is the priority of a's calls on a local endpoint (#3019): the
 // pin label and the Stop-view summaries are High, like a chat turn (Dick's
-// ruling Q59); the chat name and the sections are Medium.
+// ruling Q59), and so are JIT memory's calls; the chat name and the sections
+// are Medium.
 func (a summaryAsk) dispatchTier() epdispatch.Tier {
-	if a.use == useShared {
+	if a.use == useShared || a.use == useMemory {
 		return epdispatch.High
 	}
 	return epdispatch.Medium
@@ -707,8 +769,8 @@ func summaryWordsOK(summary string, maxWords int) bool {
 // where the call is booked in the cost ledger ("" = no session).
 func (s *pinSummariser) ask(ctx context.Context, a summaryAsk, text, session, agentID string) (string, error) {
 	t := s.target(a.use)
-	if a.model != "" && !t.off() && t.problem == "" {
-		t.model = a.model
+	if a.use == useMemory {
+		t = s.memoryTarget(a.model)
 	}
 	if t.problem != "" {
 		return "", fmt.Errorf("%s", t.problem)

@@ -121,7 +121,7 @@ func newMemSearcher(p setupParams) *memsearch.Searcher {
 	}
 }
 
-// jitFastModel calls the fast summary model directly (app.AskFastModel),
+// jitFastModel calls JIT memory's fast model directly (app.AskFastModel),
 // never through a backend batch: Dick's ruling Q115, the foci_summary path
 // runs a Claude Code batch (~4 s).
 func jitFastModel(agentID string) jitmemory.ModelFunc {
@@ -136,7 +136,7 @@ func jitFastModel(agentID string) jitmemory.ModelFunc {
 // reasoning, token cap and provider routing (#3304) and its JSON form (#3459)
 // pass through as set.
 func jitFastAsk(agentID string, c jitmemory.ModelCall) app.FastAsk {
-	return app.FastAsk{What: c.What, Model: c.Model, System: c.System, User: c.User, MaxTokens: c.MaxTokens,
+	return app.FastAsk{What: c.What, Memory: true, Model: c.Model, System: c.System, User: c.User, MaxTokens: c.MaxTokens,
 		AgentID: agentID, Reasoning: c.Reasoning, Provider: c.Provider, NoFallbacks: c.NoFallbacks,
 		JSON: app.FastAskJSON(c.JSON)}
 }
@@ -192,6 +192,7 @@ func wireJITMemory(ag *agent.Agent, p setupParams) {
 		Store:       jitStoreFor(cfg),
 		WikiSources: func() []string { return slices.Sorted(maps.Keys(wikiSet())) },
 	})
+	ag.JITJudgeReady = app.MemoryModelReady
 	// A result goes to the agent as a message within the agent (#3114): it
 	// steers into a running turn, else runs as a work turn that delivers to
 	// the session's chat.

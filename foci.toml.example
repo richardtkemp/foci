@@ -782,9 +782,9 @@ bind = "127.0.0.1"
 # enabled = false                        # foci_depth_* tools: fan an app chat out into leaves answered in a feed
 
 # ─── JIT memory (#3175) ───────────────────────────────────────────────
-# Search the agent's memory on each chat message; the fast summary model
-# (platforms.app.pin_summary_model) writes queries and judges the hits; the
-# relevant notes are given to the agent. Invisible to the user. Every run is
+# Search the agent's memory on each chat message; the [groups] fast model
+# writes queries and judges the hits (platforms.app.pin_summary_* has no
+# effect here); the relevant notes are given to the agent. Invisible to the user. Every run is
 # logged to <data>/jit_memory.db.
 # [jit_memory]
 # enabled = false
@@ -798,13 +798,13 @@ bind = "127.0.0.1"
 # inject_max_chars = 3000                # cap on one message's injected notes
 # section_max_chars = 1200               # cap on one hit's section
 # query_strategy = "both"                # raw | model | both
-# query_model = ""                       # default pin_summary_model
-# judge_model = ""                       # default pin_summary_model
-# The judge call's own settings (#3304); unset = the fast summary call's.
+# query_model = ""                       # default the [groups] fast model, on its own endpoint
+# judge_model = ""                       # the same; a [models] key uses its own endpoint, any other name the fast model's
+# The judge call's own settings (#3304); unset = every fast call's.
 # A reasoning judge needs an effort and a larger cap, e.g. low and 2000.
 # judge_reasoning_effort = "low"         # off | none | minimal | low | medium | high | xhigh | max
 # judge_max_tokens = 40                  # answer cap, reasoning included
-# judge_provider = ""                    # default pin_summary_provider; "any" = OpenRouter picks
+# judge_provider = ""                    # default the [models] entry's order; "any" = OpenRouter picks
 # judge_allow_fallbacks = true           # false pins the call to judge_provider
 # An agent with a wiki memory source (kind = "wiki", #3335) searches only the
 # wiki, its dated memory files (YYYY-MM-DD*.md) of the last N days and
@@ -815,7 +815,7 @@ bind = "127.0.0.1"
 # and deleted once it answers); external: judge_model. Unset: fork on a
 # backend that can fork a session with its tools blocked (Claude Code).
 # judge_mode = "fork"                    # fork | external
-# cheap_judge_first = "auto"             # true | false | auto: in fork mode, judge_model first, the fork only on its picks; auto = on iff judge_model or platforms.app.pin_summary_model is set
+# cheap_judge_first = "auto"             # true | false | auto: in fork mode, judge_model first, the fork only on its picks; auto = on iff judge_model can be called (it resolves, its endpoint is known, its key is set)
 # fork_scope = "all"                     # all | new_turn: new_turn forks only for an agent-message result found while no turn runs
 
 # ─── Live voice calls (#3465) ─────────────────────────────────────────

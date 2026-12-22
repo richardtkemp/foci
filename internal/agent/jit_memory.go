@@ -68,25 +68,24 @@ func (a *Agent) jitSettings() (jitmemory.Settings, bool) {
 		SectionMaxChars: r.SectionMaxChars, QueryStrategy: r.QueryStrategy, QueryModel: r.QueryModel, JudgeModel: r.JudgeModel,
 		JudgeReasoningEffort: r.JudgeReasoningEffort, JudgeMaxTokens: r.JudgeMaxTokens, JudgeProvider: r.JudgeProvider,
 		JudgeNoFallbacks: !r.JudgeAllowFallbacks, RecentDatedDays: r.RecentDatedDays,
-		CheapJudgeFirst: jitCheapJudgeFirst(r),
+		CheapJudgeFirst: jitCheapJudgeFirst(r, a.JITJudgeReady),
 	}
 	return s, s.Enabled
 }
 
 // jitCheapJudgeFirst resolves [jit_memory] cheap_judge_first (#3402, Dick
 // 2026-12-07 23:01: "cheap judge first should have settings
-// true/false/auto"). auto is true if and only if judge_model or the
-// fast-summary model (platforms.app.pin_summary_model) is set in the config
-// (Dick 22:56: "default enabled IFF the judge model (or cheap summary model
-// fallback) is set in config"): an explicit value, not what resolves.
-func jitCheapJudgeFirst(r config.ResolvedJITMemory) bool {
+// true/false/auto"). auto is true if and only if the cheap judge's call can
+// be made with the present config (ready, Agent.JITJudgeReady; #3452, Dick's
+// ruling of 2026-12-22): what resolves, not which keys the file spells out.
+func jitCheapJudgeFirst(r config.ResolvedJITMemory, ready func(judgeModel string) bool) bool {
 	switch r.CheapJudgeFirst {
 	case config.JITCheapFirstTrue:
 		return true
 	case config.JITCheapFirstFalse:
 		return false
 	}
-	return strings.TrimSpace(r.JudgeModel) != "" || r.SummaryModelSet
+	return ready != nil && ready(r.JudgeModel)
 }
 
 // jitJudgeMode resolves [jit_memory] judge_mode (#3402): set, it is used as

@@ -92,12 +92,12 @@ type Settings struct {
 	SectionMaxChars   int           // the most characters of one hit's section
 	QueryStrategy     string        // raw | model | both
 	QueryModel        string        // "" = the fast summary model
-	JudgeModel        string        // "" = the fast summary model
+	JudgeModel        string        // "" = the [groups] fast model
 	// The judge call's settings (#3304); zero values = the fast summary
 	// call's own (JudgeMaxTokens 0 = judgeDefaultMaxTokens).
 	JudgeReasoningEffort string // "" = the fast summary default
 	JudgeMaxTokens       int
-	JudgeProvider        string // "" = pin_summary_provider
+	JudgeProvider        string // "" = the model's own provider order
 	JudgeNoFallbacks     bool   // pin the call to JudgeProvider
 	// RecentDatedDays is how many days of dated memory files (today
 	// counted) an agent with a wiki offers to the judge (#3335); < 1 = 1.
@@ -146,7 +146,7 @@ const (
 	JudgeModeForkFallback = "external_fallback"
 )
 
-// ModelCall is one fast-model call. Model "" means the fast summary model;
+// ModelCall is one fast-model call. Model "" means the [groups] fast model;
 // Reasoning, Provider and NoFallbacks zero = the fast summary call's own
 // (app.FastAsk).
 type ModelCall struct {

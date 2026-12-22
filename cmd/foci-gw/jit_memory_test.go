@@ -18,7 +18,7 @@ func TestJITFastAsk_PassesJudgeCallSettings(t *testing.T) {
 		MaxTokens: 2000, Reasoning: "low", Provider: "groq", NoFallbacks: true,
 		JSON: jitmemory.JSONForm{System: "json sys", User: "json user", Schema: "{}"}}
 	got := jitFastAsk("clutch", c)
-	want := app.FastAsk{What: "jit memory judge", Model: "~openai/gpt-luna-latest", System: "sys", User: "user",
+	want := app.FastAsk{What: "jit memory judge", Memory: true, Model: "~openai/gpt-luna-latest", System: "sys", User: "user",
 		MaxTokens: 2000, AgentID: "clutch", Reasoning: "low", Provider: "groq", NoFallbacks: true,
 		JSON: app.FastAskJSON{System: "json sys", User: "json user", Schema: "{}"}}
 	if got != want {

@@ -202,8 +202,8 @@ func TestFastSummary_OffStaysOff(t *testing.T) {
 }
 
 // TestFastSummary_PerTaskFallbackChain: auto_name_* and chat_sections_*
-// unset follow the shared (fast group) target; set, they win; the JIT
-// FastAsk call follows the shared target too.
+// unset follow the shared (fast group) target; set, they win. A FastAsk
+// follows the shared target too.
 func TestFastSummary_PerTaskFallbackChain(t *testing.T) {
 	local := &openRouterStub{reply: "x"}
 	localSrv := local.serve(t)
@@ -215,14 +215,9 @@ func TestFastSummary_PerTaskFallbackChain(t *testing.T) {
 			t.Errorf("use %d target = %s on %s, want the fast group's", u, tgt.model, tgt.endpoint)
 		}
 	}
-	body := fastAskOnce(t, s, local, FastAsk{What: "jit memory judge", MaxTokens: 40})
+	body := fastAskOnce(t, s, local, FastAsk{What: "foci_summary", MaxTokens: 40})
 	if body["model"] != "qwen3.6:35b-a3b" {
 		t.Errorf("FastAsk model = %v, want the fast group's", body["model"])
-	}
-	// A FastAsk model override (judge_model) keeps the shared endpoint.
-	body = fastAskOnce(t, s, local, FastAsk{What: "jit memory judge", Model: "judge-x", MaxTokens: 40})
-	if body["model"] != "judge-x" {
-		t.Errorf("FastAsk override model = %v, want judge-x", body["model"])
 	}
 
 	s.configure(&config.AppSpecific{AutoNameModel: "own-name-model", ChatSectionsModel: "off"}, endpoints, localGroups())
@@ -253,7 +248,7 @@ func TestFastSummary_NoGroupNoModelIsAProblem(t *testing.T) {
 		t.Errorf("problems = %v, want one naming [groups]", p)
 	}
 	var rep FastCallReport
-	if _, err := s.ask(context.Background(), FastAsk{What: "judge", Model: "x/y"}.summaryAsk(&rep), "msg", "", ""); err == nil || !strings.Contains(err.Error(), "[groups]") {
+	if _, err := s.ask(context.Background(), FastAsk{What: "foci_summary"}.summaryAsk(&rep), "msg", "", ""); err == nil || !strings.Contains(err.Error(), "[groups]") {
 		t.Errorf("ask err = %v, want the problem", err)
 	}
 	if n := len(stub.requests()); n != 0 {

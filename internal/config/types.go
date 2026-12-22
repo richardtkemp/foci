@@ -1500,11 +1500,11 @@ type DepthConfig struct {
 
 // JITMemoryConfig is just-in-time memory search (#3175): on each chat message
 // (the user's, and the agent's on a backend that steers mid-turn) foci searches
-// the agent's memory, the fast-summary model judges the hits, and the relevant
+// the agent's memory, a judge picks among the hits, and the relevant
 // ones are given to the agent. Global: [jit_memory]; per agent:
 // [agents.jit_memory]. Every key applies at the next message.
 type JITMemoryConfig struct {
-	Enabled           *bool   `toml:"enabled"            default:"false" hot:"turn" desc:"Search the agent's memory on each chat message and give the agent the notes the fast summary model judges relevant: attached to a user message, or sent to the agent after one of its own messages (only on a backend that can take a message mid-turn). Invisible to the user. Every run is logged to jit_memory.db"`
+	Enabled           *bool   `toml:"enabled"            default:"false" hot:"turn" desc:"Search the agent's memory on each chat message and give the agent the notes a fast model or a fork of the session judges relevant: attached to a user message, or sent to the agent after one of its own messages (only on a backend that can take a message mid-turn). Invisible to the user. Every run is logged to jit_memory.db"`
 	SkipChars         *int    `toml:"skip_chars"         default:"10"    hot:"turn" min:"0" desc:"A message shorter than this many characters is not searched (default 10)"`
 	ContextChars      *int    `toml:"context_chars"      default:"80"    hot:"turn" min:"0" desc:"A message shorter than this many characters is searched with the messages before it (context_messages of them, from both sides) as context (default 80)"`
 	ContextMessages   *int    `toml:"context_messages"   default:"4"     hot:"turn" min:"0" desc:"How many earlier messages a short message is searched with (default 4)"`
@@ -1515,22 +1515,22 @@ type JITMemoryConfig struct {
 	InjectMaxChars    *int    `toml:"inject_max_chars"   default:"3000"  hot:"turn" min:"200" desc:"The most characters one message's injected notes carry (default 3000). Not applied to a fork judge's picks"`
 	SectionMaxChars   *int    `toml:"section_max_chars"  default:"1200"  hot:"turn" min:"100" desc:"The most characters of the section around one hit, as the judge sees it and as it is injected (default 1200)"`
 	QueryStrategy     *string `toml:"query_strategy"     default:"both"  hot:"turn" choices:"raw,model,both" desc:"What is searched: raw (the message itself), model (1 to 3 keyword queries the query model writes) or both, hits merged (default both)"`
-	QueryModel        *string `toml:"query_model"                        hot:"turn" desc:"Model that writes the search queries, on the fast-summary endpoint (platforms.app.pin_summary_endpoint, else the endpoint of the fast-summary model) (default: pin_summary_model, which unset is the fast group's model)"`
-	JudgeModel        *string `toml:"judge_model"                        hot:"turn" desc:"Model that judges which hits are relevant, on the fast-summary endpoint (platforms.app.pin_summary_endpoint, else the endpoint of the fast-summary model) (default: pin_summary_model, which unset is the fast group's model)"`
+	QueryModel        *string `toml:"query_model"                        hot:"turn" desc:"Model that writes the search queries (default: the [groups] fast model, powerful when fast is unset, on that model's own endpoint). A [models] key uses that entry's endpoint; any other name is sent as written to the fast model's endpoint. The platforms.app.pin_summary_* keys do not affect it"`
+	JudgeModel        *string `toml:"judge_model"                        hot:"turn" desc:"Model that judges which hits are relevant (default: the [groups] fast model, powerful when fast is unset, on that model's own endpoint). A [models] key uses that entry's endpoint; any other name is sent as written to the fast model's endpoint. The platforms.app.pin_summary_* keys do not affect it"`
 	// The judge call's own settings (#3304): a reasoning model as judge
 	// needs reasoning control and a larger answer cap. Unset = the call
-	// the fast summary model gets (reasoning_effort none, 40 tokens,
-	// pin_summary_provider with fallbacks).
+	// every fast call gets (reasoning_effort none, 40 tokens, the model's
+	// own provider order with fallbacks).
 	JudgeReasoningEffort *string `toml:"judge_reasoning_effort"            hot:"turn" choices:"off,none,minimal,low,medium,high,xhigh,max" desc:"Reasoning effort of the judge call. On OpenRouter it is sent as reasoning.effort (off sends reasoning.enabled = false); on another endpoint as reasoning_effort (off sends none). Unset: reasoning_effort none, as for every fast summary call"`
 	JudgeMaxTokens       *int    `toml:"judge_max_tokens"   default:"40"   hot:"turn" min:"1" desc:"The judge's answer cap in tokens, reasoning included (default 40; a reasoning judge needs far more, e.g. 2000)"`
-	JudgeProvider        *string `toml:"judge_provider"                     hot:"turn" desc:"OpenRouter provider(s) the judge call is sent to, comma-separated, or any to let OpenRouter choose (default: platforms.app.pin_summary_provider). Sent only when the endpoint is OpenRouter"`
+	JudgeProvider        *string `toml:"judge_provider"                     hot:"turn" desc:"OpenRouter provider(s) the judge call is sent to, comma-separated, or any to let OpenRouter choose (default: the provider order of the model's [models] entry, else none). Sent only when the endpoint is OpenRouter"`
 	JudgeAllowFallbacks  *bool   `toml:"judge_allow_fallbacks" default:"true" hot:"turn" desc:"Let OpenRouter send the judge call to other providers when judge_provider's fail (default true; false pins the call to them)"`
 	// #3335: an agent with a wiki source offers JIT the wiki, the dated
 	// memory files of this many days, and conversation history.
 	// #3402: who judges the candidates. fork = an ephemeral fork of the
 	// session itself (it sees the conversation), external = the fast model.
 	JudgeMode       *string `toml:"judge_mode"        hot:"turn" choices:"fork,external" desc:"Who judges which hits are useful: fork (an ephemeral fork of the session judges its own candidates; it sees the whole conversation, runs no tool and is stopped and deleted as soon as it answers) or external (judge_model, which sees only the message). Unset: fork on a backend that can fork a session and block its tools (Claude Code), external otherwise"`
-	CheapJudgeFirst *string `toml:"cheap_judge_first" default:"auto" hot:"turn" choices:"true,false,auto" desc:"In fork mode, run the external judge (judge_model) first and give the fork only the notes it picks; its none means no fork at all. auto: true if and only if judge_model or platforms.app.pin_summary_model is set in the config (default auto)"`
+	CheapJudgeFirst *string `toml:"cheap_judge_first" default:"auto" hot:"turn" choices:"true,false,auto" desc:"In fork mode, run the external judge (judge_model) first and give the fork only the notes it picks; its none means no fork at all. auto: true if and only if the external judge can be called: its model (judge_model, else the [groups] fast model) resolves, the endpoint is known and speaks the OpenAI chat format, and its key is set (default auto)"`
 	ForkScope       *string `toml:"fork_scope"        default:"all" hot:"turn" choices:"all,new_turn" desc:"In fork mode, which results the fork judges: all, or new_turn (only an agent-message result found while no turn runs, which would start a turn of its own; the others, which fold into a running turn, are judged by the external judge alone) (default all)"`
 	RecentDatedDays *int    `toml:"recent_dated_days" default:"2" hot:"turn" min:"1" desc:"For an agent with a wiki memory source (kind = \"wiki\"): how many days of dated memory files (YYYY-MM-DD*.md, today counted) JIT memory searches besides the wiki and conversation history; its older dated files and other memory files are left out of JIT (memory_search still searches them). Default 2: today and yesterday"`
 }
@@ -1882,18 +1882,6 @@ type Config struct {
 	DefinedKeys        map[string]bool           `toml:"-"` // keys explicitly set in TOML file (populated by Load)
 	SourcePath         string                    `toml:"-"` // absolute-ish path the config was loaded from (populated by Load; used by config editing)
 	UndefinedKeys      []string                  `toml:"-"` // unrecognised TOML keys (populated by Load, logged by caller)
-}
-
-// FastSummaryModelSetKey is the DefinedKeys path of the global
-// [platforms.app] pin_summary_model, the fast-summary model.
-const FastSummaryModelSetKey = "platforms.app.pin_summary_model"
-
-// FastSummaryModelSet reports whether the config file sets the fast-summary
-// model (the global [platforms.app] pin_summary_model) itself, rather than
-// leaving it to the code default (#3402: [jit_memory] cheap_judge_first =
-// auto keys on an explicit value, not on what resolves).
-func (c *Config) FastSummaryModelSet() bool {
-	return c != nil && c.DefinedKeys[FastSummaryModelSetKey]
 }
 
 // DefaultPlatformFor resolves the preferred platform for an agent: the

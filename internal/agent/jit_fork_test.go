@@ -212,24 +212,28 @@ func TestJITJudgeMode_DefaultByBackend(t *testing.T) {
 	}
 }
 
-// TestJITCheapJudgeFirst_AutoKeysOnExplicitConfig (#3402 req 5, Dick 23:01
-// "true/false/auto"): auto is on iff judge_model or the fast-summary model
-// is set in the config.
-func TestJITCheapJudgeFirst_AutoKeysOnExplicitConfig(t *testing.T) {
+// TestJITCheapJudgeFirst (#3402 req 5, Dick 23:01 "true/false/auto"; #3452):
+// auto is on iff the judge's model can be called, as JITJudgeReady answers
+// for the agent's judge_model; true and false do not ask.
+func TestJITCheapJudgeFirst(t *testing.T) {
+	only := func(want string) func(string) bool { return func(m string) bool { return m == want } }
 	cases := []struct {
-		setting, judgeModel string
-		summarySet, want    bool
+		name, setting, judgeModel string
+		ready                     func(string) bool
+		want                      bool
 	}{
-		{config.JITCheapFirstAuto, "", false, false},
-		{config.JITCheapFirstAuto, "~openai/gpt-luna-latest", false, true},
-		{config.JITCheapFirstAuto, "", true, true},
-		{config.JITCheapFirstTrue, "", false, true},
-		{config.JITCheapFirstFalse, "x", true, false},
+		{"auto, callable", config.JITCheapFirstAuto, "", only(""), true},
+		{"auto, judge_model callable", config.JITCheapFirstAuto, "x", only("x"), true},
+		{"auto, judge_model set but not callable", config.JITCheapFirstAuto, "x", only(""), false},
+		{"auto, not wired", config.JITCheapFirstAuto, "x", nil, false},
+		{"true", config.JITCheapFirstTrue, "", nil, true},
+		{"false", config.JITCheapFirstFalse, "x", only("x"), false},
 	}
 	for _, c := range cases {
-		r := config.ResolvedJITMemory{CheapJudgeFirst: c.setting, JudgeModel: c.judgeModel, SummaryModelSet: c.summarySet}
-		if got := jitCheapJudgeFirst(r); got != c.want {
-			t.Errorf("%+v: got %v, want %v", c, got, c.want)
+		rc := &config.ResolvedAgentConfig{JITMemory: config.ResolvedJITMemory{Enabled: true, CheapJudgeFirst: c.setting, JudgeModel: c.judgeModel}}
+		a := &Agent{JIT: jitmemory.New(jitmemory.Deps{}), JITJudgeReady: c.ready, LiveConfigFn: func() *config.ResolvedAgentConfig { return rc }}
+		if s, _ := a.jitSettings(); s.CheapJudgeFirst != c.want {
+			t.Errorf("%s: CheapJudgeFirst = %v, want %v", c.name, s.CheapJudgeFirst, c.want)
 		}
 	}
 }

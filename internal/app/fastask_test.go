@@ -40,10 +40,10 @@ func fastAskOnce(t *testing.T, s *pinSummariser, stub interface{ requests() []ma
 // effort, token cap and provider routing reach the OpenRouter request body;
 // a FastAsk that sets none of them sends exactly the body every fast-summary
 // call sent before (reasoning_effort none, no reasoning object, the
-// pin_summary_provider order with fallbacks allowed).
+// target's own provider order with fallbacks allowed).
 func TestFastAsk_JudgeCallSettingsReachTheBody(t *testing.T) {
 	stub := &openRouterStub{reply: "1, 2"}
-	s := testSummariser(stub.serve(t).URL, &config.AppSpecific{PinSummaryProvider: "groq"})
+	s := testSummariser(stub.serve(t).URL, &config.AppSpecific{PinSummaryProvider: "not-for-memory"})
 
 	cases := []struct {
 		name              string
@@ -52,13 +52,13 @@ func TestFastAsk_JudgeCallSettingsReachTheBody(t *testing.T) {
 		effort, reasoning string
 		provider          string
 	}{
-		{"unset = today's body", FastAsk{What: "judge", MaxTokens: 40},
+		{"unset = today's body", FastAsk{What: "judge", Memory: true, MaxTokens: 40},
 			40, `"none"`, "<absent>", `{"allow_fallbacks":true,"order":["groq"]}`},
-		{"luna low, any provider", FastAsk{What: "judge", Model: "~openai/gpt-luna-latest", MaxTokens: 2000, Reasoning: "low", Provider: "any"},
+		{"luna low, any provider", FastAsk{What: "judge", Memory: true, Model: "~openai/gpt-luna-latest", MaxTokens: 2000, Reasoning: "low", Provider: "any"},
 			2000, "<absent>", `{"effort":"low"}`, "<absent>"},
-		{"off, pinned to groq", FastAsk{What: "judge", MaxTokens: 300, Reasoning: "off", Provider: "groq", NoFallbacks: true},
+		{"off, pinned to groq", FastAsk{What: "judge", Memory: true, MaxTokens: 300, Reasoning: "off", Provider: "groq", NoFallbacks: true},
 			300, "<absent>", `{"enabled":false}`, `{"allow_fallbacks":false,"order":["groq"]}`},
-		{"provider list, fallbacks on", FastAsk{What: "judge", MaxTokens: 40, Provider: "groq, cerebras"},
+		{"provider list, fallbacks on", FastAsk{What: "judge", Memory: true, MaxTokens: 40, Provider: "groq, cerebras"},
 			40, `"none"`, "<absent>", `{"allow_fallbacks":true,"order":["groq","cerebras"]}`},
 	}
 	for _, c := range cases {

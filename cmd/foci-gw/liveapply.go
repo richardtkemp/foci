@@ -643,7 +643,8 @@ func registerLiveAppliers(la *liveApply, agents *agentRegistry) {
 				configLog.Infof("agent %q: default model now %s", inst.id, model)
 			}
 		}
-		// An unset pin_summary_model follows the fast group (#3437).
+		// An unset pin_summary_model (#3437) and JIT memory's calls (#3452)
+		// follow the fast group.
 		app.ConfigurePinSummary(fresh)
 		return nil
 	}
@@ -652,14 +653,6 @@ func registerLiveAppliers(la *liveApply, agents *agentRegistry) {
 
 	la.register(liveApplyPinSummaryAddrs, func(fresh *config.Config) error {
 		app.ConfigurePinSummary(fresh)
-		// [jit_memory] cheap_judge_first = auto reads whether the file sets
-		// pin_summary_model (ResolvedJITMemory.SummaryModelSet, #3402), so
-		// the agents' snapshots are re-resolved too.
-		for _, freshAcfg := range fresh.Agents {
-			if inst, _ := agents.Get(freshAcfg.ID); inst != nil {
-				inst.resolved.Store(config.Resolve(fresh, freshAcfg))
-			}
-		}
 		return nil
 	})
 
@@ -694,7 +687,8 @@ func registerLiveAppliers(la *liveApply, agents *agentRegistry) {
 		if gwClients != nil {
 			gwClients.Reconfigure(fresh)
 		}
-		// The fast-summary tasks (#3012) read their endpoint's URL and key.
+		// The fast-summary tasks (#3012) and JIT memory's calls (#3452) read
+		// their endpoint's URL and key.
 		app.ConfigurePinSummary(fresh)
 		return nil
 	})
