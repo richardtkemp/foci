@@ -27,7 +27,7 @@ When you want a turn to fire on a schedule you define — a daily check, a weekl
 
 foci expands `shared/crontab.template` per agent (agent ID, home dir, a stagger offset) into the foci user's crontab. Each entry runs the `foci` CLI to send a prompt as a one-shot branch session. It authenticates over foci's Unix socket by same-user peer credentials, so no API key sits in the crontab. Add your own scheduled task by editing the crontab.
 
-**To confirm something later with commands alone** (a deploy is live, a PR merged, a file appeared), give a todo a scheduled check instead (`foci_todo add … --check CMDS --check-due WHEN`, see **Todo checks** in **tools-backend-state.md**): it runs the commands at the set time with no model, closes the todo silently when they pass, and opens a chat for you only when one fails.
+**To confirm something later with commands alone** (a deploy is live, a PR merged, a file appeared), give a todo a scheduled check instead (`foci_todo add … --check CMDS --check-due WHEN`, see **tools-backend-checks.md**): it runs the commands at the set time with no model, closes the todo silently when they pass, and opens a chat for you only when one fails.
 
 A scheduled turn reaches the user the same way any turn does: reply with text and it's delivered to the platform; reply `[[NO_RESPONSE]]` for a silent check. For a check that should stay quiet unless it trips, have the scheduled command itself decide whether to invoke you at all (see the `silent-cron` skill) rather than waking you every time only to say nothing.
 

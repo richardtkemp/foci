@@ -7,7 +7,8 @@ For agents on the **Claude Code (CC) backend** (most foci agents). You have two 
 | file | read it when you are about to… |
 |---|---|
 | **tools-backend-messaging.md** | talk to someone: ask the user (`foci_ask`), post to your chat (`foci_send_to_chat`), message another session (`foci_send_to_session`) or every open session (`foci_broadcast`), name the chat (`foci_set_session_alias`), or close it (`foci_close_session`). |
-| **tools-backend-state.md** | track work or recall: todos (`foci_todo`, with their scheduled model-free checks), reminders (`foci_remind`), searching memory and chat history (`foci_memory_search`). |
+| **tools-backend-state.md** | track work or recall: todos (`foci_todo`), reminders (`foci_remind`), searching memory and chat history (`foci_memory_search`). |
+| **tools-backend-checks.md** | confirm something later with no model: a todo with a scheduled check (`foci_todo --check`). |
 | **tools-backend-spawn.md** | run work in a sub-call or as another agent (`foci_spawn`), and steer, check, stop or reply to spawns. |
 | **tools-backend-external.md** | reach outside: HTTP (`foci_http_request`), web pages and search (`foci_web_fetch`, `foci_web_search`), cheap-model extraction (`foci_summary`), a headless browser (`foci_browser`), the user's Android phone (`foci_client`). |
 

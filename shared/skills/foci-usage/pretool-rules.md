@@ -19,7 +19,7 @@ Everything else comes from `foci.toml`, either for every CC agent (`[[cc_backend
 ## When a call is denied
 
 - **Read the reason and do what it says.** A good reason names the alternative: `git -C` instead of `cd`, the `run_in_background` parameter instead of `&`, a worktree instead of main.
-- **Do not retry the same call, and do not rephrase it to slip past the pattern.** The rule exists because someone decided against that call. A workaround that dodges the regex breaks the rule's intent.
+- **Do not retry the same call, and do not rephrase it to slip past the pattern.** Someone decided against that call; dodging the regex breaks the rule's intent.
 - **A deny that looks wrong is a finding.** Check it with `foci pretool test ... -v` (below). If the rule really misfires, report it to the user or file a todo with the exact command. Do not edit the rule mid-task to get your call through.
 
 ## Seeing and testing your rules
@@ -37,7 +37,7 @@ foci pretool test --tool Edit --input '{"file_path":"/home/foci/shared/skills/x/
 
 ## Writing a rule
 
-Only when the user asks you to (rules change how an agent may act, often how *other* agents may act). The full reference is **`docs/CONFIG.md` → "PreToolUse rules"** in the foci repo, deployed to `~/shared/docs/CONFIG.md`. Read it before writing one. The short version:
+Only when the user asks you to (rules change how an agent may act, often how *other* agents may act). The full reference is **`docs/CONFIG.md` → "PreToolUse rules"** in the foci repo, deployed to `~/shared/docs/CONFIG.md`. Read it first. The short version:
 
 ```toml
 [[agents.backend_config.pretool_rules]]
@@ -49,12 +49,12 @@ reason = "Force-pushing is not allowed. Push normally, or ask the user."
 
 - **`command`** (Bash only) is matched from the start of **each simple command** of the parsed script, with quotes removed. So `git add` matches inside `cd /r && git add .`, but not inside `echo git add` or a commit message. `(\S+ )*` means "any words".
 - **`input.<field>`** matches a raw tool-input field, e.g. `input.file_path` for `Read`/`Edit`/`Write`.
-- **`background` / `subshell` / `output`** (Bash only) match parsed shell structure. Use them instead of regexing `input.command` for `&`, `cd` or pipes. Raw text cannot tell a real `&` from one in a heredoc or a quoted string.
+- **`background` / `subshell` / `output`** (Bash only) match parsed shell structure. Use them instead of regexing `input.command`: raw text cannot tell a real `&` from one in a heredoc or a quoted string.
 - **`when`** is a bash script for live state (the branch, uncommitted edits, a file's header). The rule denies **only if it exits 0**. Exit 1 is "no". Any other exit or a timeout **fails open** (the call runs, a WARN is logged). Map other statuses explicitly (`git diff --quiet` exits 1 when there ARE changes). Keep it read-only: it runs on every matching call, 2 s limit.
 - **Set `enabled = false`** under a rule's `name` to switch it off for one agent.
 - **An unknown key is a config load error**, not a warning. A misspelled constraint would otherwise be dropped, and the rule would deny every call to its tool.
 
-**Test before you rely on it.** Run `foci pretool test` with a call the rule should deny and one it should allow, and check both results. A rule you have only seen pass proves nothing.
+**Test before you rely on it.** Run `foci pretool test` with a call the rule should deny and one it should allow, and check both results.
 
 **When it takes effect.** Rules are read each time foci launches a CC process: a new session, or a resume after idle shutdown or a foci restart. **A CC process that is already running, including your own current one, keeps the rules it launched with.** So `foci pretool test` shows what the next launch will enforce, not what applies to your live session now. If the config fails to load, a running gateway keeps the last good rules.
 
