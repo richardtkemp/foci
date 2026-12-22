@@ -162,20 +162,14 @@ func TestKeepalive_TimeoutCancelsAndReleases(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("hung keepalive was not cancelled by its timeout")
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for r.keepaliveRunningFor("test/c1") {
-		if time.Now().After(deadline) {
-			t.Fatal("c1's run state was not released after the timeout")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitUntil(t, "c1's run state to be released after the timeout", func() bool { return !r.keepaliveRunningFor("test/c1") })
 	if got, _ := idx.LastCacheTouch("test/c1"); !got.Equal(before) {
 		t.Errorf("last_cache_touch after a timed-out keepalive = %v, want unchanged %v", got, before)
 	}
 
 	// Ticks keep coming; c1 is retried once its 1s interval since the
 	// attempt has passed.
-	deadline = time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(10 * time.Second)
 	for {
 		mu.Lock()
 		n := c1Calls
@@ -292,13 +286,7 @@ func TestKeepalive_TimeoutWarnCarriesRetryCause(t *testing.T) {
 			case <-time.After(3 * time.Second):
 				t.Fatal("keepalive was not cancelled")
 			}
-			deadline := time.Now().Add(2 * time.Second)
-			for r.keepaliveRunningFor("test/c1") {
-				if time.Now().After(deadline) {
-					t.Fatal("c1's run state was not released")
-				}
-				time.Sleep(5 * time.Millisecond)
-			}
+			waitUntil(t, "c1's run state to be released", func() bool { return !r.keepaliveRunningFor("test/c1") })
 			mu.Lock()
 			defer mu.Unlock()
 			// The WARN lines of this run, less the prompt-file fallback

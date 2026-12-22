@@ -170,19 +170,11 @@ func TestTick_KeepaliveYieldsToReset(t *testing.T) {
 // resetRunning), so t.Cleanup doesn't close the index under it.
 func waitReset(t *testing.T, r *Runner) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
+	waitUntil(t, "the reset goroutine to finish", func() bool {
 		r.mu.Lock()
-		busy := r.resetRunning
-		r.mu.Unlock()
-		if !busy {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("reset goroutine did not finish within 2s")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		defer r.mu.Unlock()
+		return !r.resetRunning
+	})
 }
 
 // TestMaybeKeepalive_YieldsToMemoryPasses covers the gate directly, for all

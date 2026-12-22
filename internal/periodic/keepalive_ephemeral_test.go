@@ -4,7 +4,6 @@ import (
 	"context"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"foci/internal/log"
 )
@@ -33,7 +32,7 @@ func TestMaybeEphemeralCleanup(t *testing.T) {
 	// Enabled → fires once (async), passing the retention days through.
 	r := &Runner{log: log.NewComponentLogger("keepalive:test"), agentID: "test", agent: fake, ephemeralRetentionDays: 30}
 	r.maybeEphemeralCleanup(context.Background())
-	waitUntil(t, func() bool { return calls.Load() == 1 && !r.cleanupRunning() })
+	waitUntil(t, "the ephemeral cleanup to run and finish", func() bool { return calls.Load() == 1 && !r.cleanupRunning() })
 	if got := lastDays.Load(); got != 30 {
 		t.Fatalf("first fire: days=%d, want 30", got)
 	}
@@ -50,17 +49,4 @@ func (r *Runner) cleanupRunning() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.ephemeralCleanupRunning
-}
-
-// waitUntil polls cond up to 2s, failing the test if it never holds.
-func waitUntil(t *testing.T, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-	t.Fatal("condition not met within 2s")
 }

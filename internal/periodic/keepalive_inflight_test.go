@@ -33,13 +33,21 @@ import (
 // timing-fragile.
 func waitIdle(t *testing.T, r *Runner) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		if isIdle(r) {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("periodic scheduler goroutine did not finish within 2s")
+	waitUntil(t, "every periodic scheduler goroutine to finish", func() bool { return isIdle(r) })
+}
+
+// waitUntil blocks until cond holds: the event, however long it takes to come. It
+// has no time limit of its own, because any fixed one is a guess at how fast the
+// work runs (a 2s one failed the land gate on a pass that execs git, #3474). An
+// event that never comes fails the test by name just before the test binary's own
+// -timeout would kill the whole package.
+func waitUntil(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline, bounded := t.Deadline()
+	deadline = deadline.Add(-5 * time.Second)
+	for !cond() {
+		if bounded && time.Now().After(deadline) {
+			t.Fatalf("still waiting for %s when the test binary's time ran out", what)
 		}
 		time.Sleep(time.Millisecond)
 	}

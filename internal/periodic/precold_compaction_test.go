@@ -391,19 +391,11 @@ func TestMaybeKeepaliveAndQuiet_YieldToPrecold(t *testing.T) {
 // pre-cold pass the test latched by hand.
 func waitIdleExceptPrecold(t *testing.T, r *Runner) {
 	t.Helper()
-	deadline := time.Now().Add(2 * time.Second)
-	for {
+	waitUntil(t, "the keepalive and quiet compaction goroutines to finish", func() bool {
 		r.mu.Lock()
-		busy := len(r.keepaliveRunning) > 0 || r.quietCompactionRunning
-		r.mu.Unlock()
-		if !busy {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("scheduler goroutine did not finish within 2s")
-		}
-		time.Sleep(time.Millisecond)
-	}
+		defer r.mu.Unlock()
+		return len(r.keepaliveRunning) == 0 && !r.quietCompactionRunning
+	})
 }
 
 // TestKeepaliveWillRewarm_AgreesWithKeepalive replays keepalive's own target
