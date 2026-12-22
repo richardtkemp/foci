@@ -726,6 +726,7 @@ type ToolConfig struct {
 	SearchProvider      *string `toml:"search_provider"       default:"brave"     desc:"Backend used for web search: brave calls the Brave Search API, anthropic uses Anthropic's built-in web search" choices:"brave,anthropic"`
 	FetchProvider       *string `toml:"fetch_provider"        default:"builtin"   desc:"Backend used to fetch web pages: builtin fetches directly from this server, anthropic uses Anthropic's hosted fetch tool" choices:"anthropic,builtin"`
 	TodoFormat          *string `toml:"todo_format"                                hot:"immediate" desc:"How the agent's todo list is rendered in chat: lines shows a simple bullet list, table shows a formatted table" choices:"lines,table"`
+	RemindDefaultTime   *string `toml:"remind_default_time"   default:"08:00"     hot:"immediate" desc:"Clock time (HH:MM, 24-hour, in foci's timezone) at which a reminder is due when it names a day but no time: a date such as 2026-02-26, or tomorrow. A change applies to reminders set after it, not to those already stored" type:"clock"`
 	// Tool access (#2278). Slices, not pointers: Merge takes the first
 	// non-nil, so an agent's allow_tools (even an empty one) replaces the
 	// global list; deny_tools is unioned in Resolve instead.

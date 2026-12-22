@@ -15,6 +15,7 @@ Per-tool reference for the Claude Code (shell) backend. How `foci_*` shell funct
 
 ### `foci_remind` — defer a thought
 - `--text T --when SPEC` (aliases: `--message` = `--text`, `--at` = `--when`). SPEC: duration (`2h`, `30m`, `7d`, `2w`), `tomorrow`, a date (`YYYY-MM-DD`), a local date and time (`2026-02-26 09:00` or `2026-02-26T09:00`, in foci's timezone), or an ISO timestamp with a zone.
+- A day with no time (`tomorrow`, `YYYY-MM-DD`) is due at 08:00 that day in foci's timezone, or at `tools.remind_default_time` if that is set (global or per agent). Today's date after that time is refused as past: give a time.
 - Passive (default): once due, the reminder is added as context to the next message to ANY of your root chats — not at an exact time, and maybe in another chat of yours.
 - `--wake`: wakes THIS session at the given time with a message to yourself. Use it ONLY when (a) the reminder must come at a specific time rather than "later", or (b) it must come to this exact session rather than any of your chats.
 - `--list`: each wake shows its state — `pending` until its timer fires, then `held` ("fired, held behind background work") while a running subagent or background command delays it, or `fired` ("waiting to run"). A wake in either fired state is NOT cancellable; it WILL run when the work ends.

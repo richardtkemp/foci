@@ -28,7 +28,7 @@ func firedWakeFixture(t *testing.T, cancelReturns bool, held SessionHeldFn) (*To
 	}
 	tool := NewRemindTool(rs, "test", noopSchedule, cancelFn, opts...)
 
-	id, err := rs.AddWake("test", "test/c1", "fire me", "1h")
+	id, err := rs.AddWake("test", "test/c1", "fire me", "1h", time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatalf("AddWake: %v", err)
 	}
@@ -85,7 +85,7 @@ func TestRemindList_FiredWaitingText(t *testing.T) {
 // fired once it is only waiting to run.
 func TestRemindList_JSONState(t *testing.T) {
 	tool, rs, firedID := firedWakeFixture(t, true, func(sk string) bool { return true })
-	pendingID, err := rs.AddWake("test", "test/c1", "not yet", "1h")
+	pendingID, err := rs.AddWake("test", "test/c1", "not yet", "1h", time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatalf("AddWake: %v", err)
 	}
@@ -147,7 +147,7 @@ func TestRemindList_PendingOverdueKeepsOverdueArm(t *testing.T) {
 	tool := NewRemindTool(rs, "test", func(id int64, d time.Duration, msg, sessionKey string) error { return nil },
 		cancelFn, WithSessionHeld(func(sk string) bool { return true }))
 
-	pastID, err := rs.AddWake("test", "test/c1", "late timer", "2020-01-01T00:00:00Z")
+	pastID, err := rs.AddWake("test", "test/c1", "late timer", "2020-01-01T00:00:00Z", time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatalf("AddWake: %v", err)
 	}

@@ -31,7 +31,7 @@ func TestWakeScheduler_FiredFromTimerUntilTurnRuns(t *testing.T) {
 	defer cancel()
 	fn, _ := buildWakeScheduler(func() *agent.Agent { return ag }, rs, "test", ctx, stubConnMgr{})
 
-	id, err := rs.AddWake("test", "test/main", "fire me", "24h")
+	id, err := rs.AddWake("test", "test/main", "fire me", "24h", time.Now().Add(24*time.Hour))
 	if err != nil {
 		t.Fatalf("AddWake: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestWakeScheduler_FiredClearedWhenInjectRefused(t *testing.T) {
 	defer cancel()
 	fn, _ := buildWakeScheduler(func() *agent.Agent { return ag }, rs, "test", ctx, stubConnMgr{})
 
-	id, err := rs.AddWake("test", "test/main", "refuse me", "24h")
+	id, err := rs.AddWake("test", "test/main", "refuse me", "24h", time.Now().Add(24*time.Hour))
 	if err != nil {
 		t.Fatalf("AddWake: %v", err)
 	}
@@ -174,7 +174,7 @@ func TestWakeScheduler_CancelDuringFireSeesFired(t *testing.T) {
 	defer cancel()
 	fn, cancelFn := buildWakeScheduler(func() *agent.Agent { return ag }, rs, "test", ctx, stubConnMgr{})
 
-	id, err := rs.AddWake("test", "test/main", "no gap", "24h")
+	id, err := rs.AddWake("test", "test/main", "no gap", "24h", time.Now().Add(24*time.Hour))
 	if err != nil {
 		t.Fatalf("AddWake: %v", err)
 	}
@@ -221,7 +221,7 @@ func TestWakeScheduler_FiringIsLogged(t *testing.T) {
 	fn, _ := buildWakeScheduler(func() *agent.Agent { return ag }, rs, "test", ctx, stubConnMgr{})
 
 	msg := runToken("firelog")
-	id, err := rs.AddWake("test", "test/main", msg, "24h")
+	id, err := rs.AddWake("test", "test/main", msg, "24h", time.Now().Add(24*time.Hour))
 	if err != nil {
 		t.Fatalf("AddWake: %v", err)
 	}
@@ -264,7 +264,7 @@ func TestWakeTurnDone_ShutdownRefusalClearsFiredOverlay(t *testing.T) {
 		t.Fatalf("NewReminderStore: %v", err)
 	}
 	t.Cleanup(func() { rs.Close() })
-	id, err := rs.AddWake("test", "test/main", "wake", "1h")
+	id, err := rs.AddWake("test", "test/main", "wake", "1h", time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatalf("AddWake: %v", err)
 	}

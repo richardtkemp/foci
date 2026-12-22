@@ -21,7 +21,7 @@ func newWakeStore(t *testing.T) (*memory.ReminderStore, int64) {
 		t.Fatalf("NewReminderStore: %v", err)
 	}
 	t.Cleanup(func() { rs.Close() })
-	id, err := rs.AddWake("test", "test/main", "dismiss me", "24h")
+	id, err := rs.AddWake("test", "test/main", "dismiss me", "24h", time.Now().Add(24*time.Hour))
 	if err != nil {
 		t.Fatalf("AddWake: %v", err)
 	}

@@ -22,6 +22,7 @@ import (
 	"foci/internal/secrets"
 	"foci/internal/session"
 	"foci/internal/skills"
+	"foci/internal/timeutil"
 	"foci/internal/tools"
 	"foci/internal/tools/browser"
 	"foci/internal/tools/shell"
@@ -522,11 +523,13 @@ var toolTable = []toolEntry{
 			// The lazy agent getter keeps this nil-safe: the tool is built
 			// before the agent exists on some paths, and the predicate is
 			// consulted per call (#2233).
+			live := d.p.resolvedLive
 			return tools.NewRemindTool(d.p.reminderStore, d.p.acfg.ID, d.wakeFn, d.wakeCancelFn,
 				tools.WithSessionHeld(func(sk string) bool {
 					ag := d.agLazy()
 					return ag != nil && ag.SystemInputHeld(sk)
-				}))
+				}),
+				tools.WithRemindDefaultTime(func() timeutil.ClockTime { return live.Load().Tools.RemindDefaultTime }))
 		}},
 
 	// client (shell: foci_client): agents act on the user's phone — alarms,

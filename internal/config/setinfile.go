@@ -807,6 +807,18 @@ func FormatTOMLValue(value string, ft FieldType) (string, error) {
 		}
 		return fmt.Sprintf("%q", value), nil
 
+	case FieldClock:
+		// Held to ParseClockTime, as at load. Empty is refused too: to go
+		// back to the inherited value, unset the key.
+		inner := value
+		if len(value) >= 2 && strings.HasPrefix(value, `"`) && strings.HasSuffix(value, `"`) {
+			inner = value[1 : len(value)-1]
+		}
+		if _, err := ParseClockTime(inner); err != nil {
+			return "", fmt.Errorf("invalid clock time: %q (use HH:MM like 08:00)", value)
+		}
+		return fmt.Sprintf("%q", inner), nil
+
 	case FieldInt:
 		if _, err := strconv.Atoi(value); err != nil {
 			return "", fmt.Errorf("invalid integer: %q", value)

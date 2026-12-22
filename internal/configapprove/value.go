@@ -60,7 +60,7 @@ func stringFieldType(p config.KeyPath) (config.FieldType, bool) {
 		return 0, false
 	}
 	switch f.Type {
-	case config.FieldString, config.FieldDuration, config.FieldSchedule:
+	case config.FieldString, config.FieldDuration, config.FieldSchedule, config.FieldClock:
 		return f.Type, true
 	}
 	return 0, false

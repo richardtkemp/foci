@@ -20,6 +20,7 @@ const (
 	FieldDuration                    // Go duration string (e.g. "5m"), quoted in TOML
 	FieldStringList                  // []string; wire value is a JSON array, TOML value is ["a", "b"]
 	FieldSchedule                    // "HH:MM" clock time or positive Go duration, quoted in TOML
+	FieldClock                       // "HH:MM" clock time, quoted in TOML
 	// FieldStringMap is a string->string table, used only as an object-list
 	// sub-field ([[tts]] replacements, #2946): wire value a JSON object, TOML
 	// value an inline table. No scalar registry field has this type.
@@ -335,6 +336,8 @@ func inferFieldType(f reflect.StructField) FieldType {
 		return FieldDuration
 	case "schedule":
 		return FieldSchedule
+	case "clock":
+		return FieldClock
 	}
 
 	typ := f.Type

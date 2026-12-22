@@ -453,7 +453,7 @@ Callers of `fociroot.Dir()`: `config.ResolvePath` / `DefaultConfigPath`, the `da
 main
  ├── configapprove → config, log (agent-requested config changes, #479: validate → Approve/Deny prompt → re-check → in-place write → live apply; action requests (SubmitAction, #3122) run a caller's function on Approve instead; requests are in-memory, keyed by id, polled over /config/request)
  ├── configcheck   → config, delegator, delegator/autoapprove, delegator/pretool, execguard, procx, secrets, shellenv (the one config validity check, #2223: `Run` backs `foci check config`, the one entry point — the deploy gate `make check-config-built` and scripts/macos-install.sh run it, foci-gw has none (#2788); also the config-derived auto-approve helpers the gateway's startup reports share with the preview — `AgentConsultsAllowlist`, `SubstitutableBuiltinsFor`, `ApplySubstitutabilityMode`, `IgnoredBackendConfig`)
- ├── config        → delegator/pretool, delegator/stoprule, display, execguard, fociroot, log, modelinfo, procx, provider, BurntSushi/toml, pelletier/go-toml/v2 (strict syntax check only, #3363)
+ ├── config        → delegator/pretool, delegator/stoprule, display, execguard, fociroot, log, modelinfo, procx, provider, timeutil, BurntSushi/toml, pelletier/go-toml/v2 (strict syntax check only, #3363)
  ├── sqlite        → modernc.org/sqlite (shared Open, AgentPath, MigrateFile utilities)
  ├── log           → timeutil (the event, API-call JSONL and payload files; api.db belongs to delegator/accounting, conversation storage to convo)
  ├── convo         → log, session, sqlite, timeutil (per-agent conversation SQLite store + memory-index Hook; extracted from log so log stays lean)
@@ -1638,11 +1638,12 @@ The agent can defer thoughts for later via the `remind` tool. Reminders are stor
 
 **Storage:** `ReminderStore` in `memory/remind.go`. Table `reminders` with columns: `id`, `agent_id`, `text`, `due_at`, `due_tag`, `created`. Scoped per-agent — each agent sees only its own reminders.
 
-**Time resolution (`resolveWhen`):**
+**Time resolution (`memory.ResolveWhen`):** the remind tool calls it once per reminder; the wake timer's delay and the stored `due_at` both come from that one instant, so they cannot differ (#3469). All local times are in foci's timezone (`timeutil.Location`).
 - `now` → immediate (`next_session`/`next_keepalive` removed 2026-10-28: they meant the same and misled; the tool rejects them, and rejects any `when` it cannot parse)
-- `tomorrow` → midnight tomorrow UTC
-- `YYYY-MM-DD` → that date at midnight UTC
+- `tomorrow`, `YYYY-MM-DD` (a day with no time) → that day at `[tools] remind_default_time` (default `08:00`, global and per agent, #3469). Read per call from the live resolved config (`tools.WithRemindDefaultTime`, wired in the `remind` row of the tool table), so an edit applies to the next reminder; stored reminders keep their `due_at`
+- `YYYY-MM-DD HH:MM` / `YYYY-MM-DDTHH:MM` → that local time (#3392); an RFC 3339 timestamp → that instant
 - Go duration (e.g., `2h`, `30m`) or `Nd`/`Nw` (N×24h / N×7×24h, `memory.ParseDuration`, #3306) → now + duration
+- a time already past, or a `when` that matches none of these, is an error for a passive reminder and a wake alike
 
 **Injection:** At the start of each `HandleMessage`, `collectReminders()` checks for due reminders. If any exist, they're appended to the metadata line as a `[reminders]` block in the user message (past the cache breakpoint, so caching is unaffected). Due reminders are auto-dismissed after surfacing.
 

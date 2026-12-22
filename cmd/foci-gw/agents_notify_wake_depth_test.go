@@ -56,7 +56,7 @@ func TestWakeScheduler_ClosedLeafWakeFiresIntoOwner(t *testing.T) {
 	defer cancel()
 	fn, _ := buildWakeScheduler(func() *agent.Agent { return ag }, rs, "test", ctx, stubConnMgr{})
 
-	id, err := rs.AddWake("test", leaf, "check the build", "24h")
+	id, err := rs.AddWake("test", leaf, "check the build", "24h", time.Now().Add(24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestWakeScheduler_HeldWakeCancellable(t *testing.T) {
 	defer cancel()
 	fn, cancelFn := buildWakeScheduler(func() *agent.Agent { return &agent.Agent{} }, rs, "test", ctx, stubConnMgr{})
 
-	id, err := rs.AddWake("test", "test/c1/b1", "held", "24h")
+	id, err := rs.AddWake("test", "test/c1/b1", "held", "24h", time.Now().Add(24*time.Hour))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestRestorePendingWakes_FiresOverdue(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { rs.Close() })
-	id, err := rs.AddWake("test", "test/main", "overdue", "1s")
+	id, err := rs.AddWake("test", "test/main", "overdue", "1s", time.Now().Add(time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}

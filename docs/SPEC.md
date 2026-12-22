@@ -225,7 +225,7 @@ remind(text="Ask Dick about the Greece decision", when="tomorrow")
 remind(text="Check deploy status", when="30m", wake=true)
 ```
 
-By default (wake=false), reminders surface as injected context at the specified time. With wake=true, the session is actively woken — a message is fired to the agent at the specified time. Stored in SQLite, scoped per-agent via `agent_id` column. Lightweight — not a full task system, just "future me should think about this."
+By default (wake=false), reminders surface as injected context at the specified time. A day with no time (`tomorrow`, a date) means `[tools] remind_default_time`, 08:00 by default. With wake=true, the session is actively woken — a message is fired to the agent at the specified time. Stored in SQLite, scoped per-agent via `agent_id` column. Lightweight — not a full task system, just "future me should think about this."
 
 ### Effort Parameter
 

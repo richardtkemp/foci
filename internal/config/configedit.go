@@ -29,7 +29,7 @@ func AllFields() []ConfigField {
 }
 
 // TypeName renders a FieldType as its wire name ("string", "int", "float",
-// "bool", "duration", "string[]", "schedule").
+// "bool", "duration", "string[]", "schedule", "clock").
 func (t FieldType) TypeName() string {
 	switch t {
 	case FieldInt:
@@ -44,6 +44,8 @@ func (t FieldType) TypeName() string {
 		return "string[]"
 	case FieldSchedule:
 		return "schedule"
+	case FieldClock:
+		return "clock"
 	case FieldStringMap:
 		return "map"
 	default:
@@ -383,7 +385,7 @@ func ParseObjectListValue(spec ObjectFieldSpec, jsonStr string) ([]map[string]an
 // Go type SetTableArray's formatter expects for the given FieldType.
 func coerceObjectValue(v any, ft FieldType) (any, error) {
 	switch ft {
-	case FieldString, FieldDuration, FieldSchedule:
+	case FieldString, FieldDuration, FieldSchedule, FieldClock:
 		s, ok := v.(string)
 		if !ok {
 			return nil, fmt.Errorf("expected a string")

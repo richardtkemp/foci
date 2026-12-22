@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"foci/internal/memory"
+	"foci/internal/timeutil"
 )
 
 func testRemindTool(t *testing.T) *Tool {
@@ -170,7 +171,7 @@ func TestRemindCancelWakeOtherAgent(t *testing.T) {
 	called := false
 	tool, rs := testRemindToolWithCancel(t, func(id int64) bool { called = true; return true })
 
-	otherID, err := rs.AddWake("someone-else", "sk", "not yours", "1h")
+	otherID, err := rs.AddWake("someone-else", "sk", "not yours", "1h", time.Now().Add(time.Hour))
 	if err != nil {
 		t.Fatalf("AddWake: %v", err)
 	}
@@ -248,7 +249,7 @@ func TestRemind(t *testing.T) {
 func TestRemindRejectsRemovedAndUnparseableWhen(t *testing.T) {
 	// Verifies that the removed tags (next_session, next_keepalive, next_heartbeat) and an
 	// unparseable when are rejected for passive AND wake reminders, and nothing is stored
-	// (the store's resolveWhen would otherwise file them as "due now").
+	// (they must never be filed as "due now").
 	t.Parallel()
 	for _, when := range []string{"next_session", "next_keepalive", "next_heartbeat", "gibberish"} {
 		for _, wake := range []bool{false, true} {
@@ -551,29 +552,94 @@ func TestRemindToolExecExport(t *testing.T) {
 	}
 }
 
-func TestRemindWakeTomorrow(t *testing.T) {
-	// Verifies that "tomorrow" resolves to a duration within the next 24 hours when used as a wake trigger.
-	t.Parallel()
-	var gotDur time.Duration
-	fn := func(id int64, d time.Duration, msg, sessionKey string) error {
-		gotDur = d
-		return nil
-	}
-
-	tool := testRemindToolWithWake(t, fn)
-	params, _ := json.Marshal(map[string]interface{}{
-		"text": "morning check",
-		"when": "tomorrow",
-		"wake": true,
-	})
-
-	_, err := tool.Execute(context.Background(), params)
+// A day with no time: the wake timer and the stored due_at are the same
+// instant, in summer time and on the days the clocks change (#3469: the timer
+// ran from UTC midnight, the store kept local midnight). Not parallel: it sets
+// foci's timezone.
+func TestRemindWakeDayTimerMatchesStoredDue(t *testing.T) {
+	loc, err := time.LoadLocation("Europe/London")
 	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+		t.Fatal(err)
 	}
-	// Should be between 0 and 24 hours
-	if gotDur < 0 || gotDur > 24*time.Hour {
-		t.Errorf("duration = %v, expected 0-24h for tomorrow", gotDur)
+	old := timeutil.Location()
+	timeutil.SetLocation(loc)
+	t.Cleanup(func() { timeutil.SetLocation(old) })
+
+	now := timeutil.Now()
+	year := now.Year() + 1
+	// lastSunday is the day the clocks change in March and October.
+	lastSunday := func(m time.Month) string {
+		d := time.Date(year, m, 31, 0, 0, 0, 0, loc)
+		return d.AddDate(0, 0, -int(d.Weekday())).Format("2006-01-02")
+	}
+	tomorrow := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, loc).Format("2006-01-02")
+	for _, tt := range []struct{ when, day string }{
+		{"tomorrow", tomorrow},
+		{fmt.Sprintf("%d-01-15", year), fmt.Sprintf("%d-01-15", year)},
+		{fmt.Sprintf("%d-06-15", year), fmt.Sprintf("%d-06-15", year)},
+		{lastSunday(time.March), lastSunday(time.March)},
+		{lastSunday(time.October), lastSunday(time.October)},
+	} {
+		var delay time.Duration
+		var set time.Time
+		rs, err := memory.NewReminderStore(filepath.Join(t.TempDir(), "test.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		tool := NewRemindTool(rs, "test", func(_ int64, d time.Duration, _, _ string) error {
+			delay, set = d, time.Now()
+			return nil
+		}, nil)
+		scheduleWake(t, tool, "x", tt.when)
+		pending, err := rs.PendingWakes("test")
+		_ = rs.Close()
+		if err != nil || len(pending) != 1 {
+			t.Fatalf("%s: pending = %v, %v", tt.when, pending, err)
+		}
+		due := pending[0].DueAt
+		// The bug was an hour; a minute covers a slow host.
+		if diff := set.Add(delay).Sub(due); diff < -time.Minute || diff > time.Minute {
+			t.Errorf("%s: timer fires %v from the stored due_at %v", tt.when, diff, due)
+		}
+		if got, want := due.In(loc).Format("2006-01-02 15:04"), tt.day+" 08:00"; got != want {
+			t.Errorf("%s: due %s, want %s", tt.when, got, want)
+		}
+	}
+}
+
+// The configured default time is read at each call (a live config edit needs
+// no new tool), for a passive reminder as for a wake (#3469).
+func TestRemindDefaultTimeReadPerCall(t *testing.T) {
+	t.Parallel()
+	rs, err := memory.NewReminderStore(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rs.Close() })
+	def := timeutil.ClockTime{Hour: 9, Min: 30}
+	noop := func(int64, time.Duration, string, string) error { return nil }
+	tool := NewRemindTool(rs, "test", noop, nil, WithRemindDefaultTime(func() timeutil.ClockTime { return def }))
+
+	scheduleWake(t, tool, "first", "2090-06-15")
+	def = timeutil.ClockTime{Hour: 21}
+	scheduleWake(t, tool, "second", "2090-06-15")
+	pending, err := rs.PendingWakes("test")
+	if err != nil || len(pending) != 2 {
+		t.Fatalf("pending = %v, %v", pending, err)
+	}
+	for i, want := range []string{"09:30", "21:00"} {
+		if got := pending[i].DueAt.In(timeutil.Location()).Format("15:04"); got != want {
+			t.Errorf("wake %q due at %s, want %s", pending[i].Text, got, want)
+		}
+	}
+
+	// Passive: a past day is refused like any past time, not filed as due now.
+	past, _ := json.Marshal(map[string]any{"text": "x", "when": "2020-01-01"})
+	if _, err := tool.Execute(context.Background(), past); err == nil || !strings.Contains(err.Error(), "21:00") {
+		t.Errorf("past date: err = %v, want one naming the default time", err)
+	}
+	if due, _ := rs.Due("test"); len(due) != 0 {
+		t.Errorf("past date stored %d reminder(s)", len(due))
 	}
 }
 

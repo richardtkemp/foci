@@ -49,7 +49,7 @@ func TestSubagentEnd_WithFiredWake_DoesNotDeadlock(t *testing.T) {
 	}
 
 	// The session's wake fires and waits behind the background command.
-	id, err := rs.AddWake("ag", sk, "check the build", "30m")
+	id, err := rs.AddWake("ag", sk, "check the build", "30m", time.Now().Add(30*time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -112,7 +112,7 @@ func TestWaitingRefresh_TrackerPruneDoesNotReenter(t *testing.T) {
 	// change hook first: its push would read the tracker (and prune) outside
 	// waitMu, and this test needs the prune to happen inside it.
 	rs.SetOnChange(nil)
-	id, err := rs.AddWake("ag", sk, "check the build", "30m")
+	id, err := rs.AddWake("ag", sk, "check the build", "30m", time.Now().Add(30*time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"foci/internal/fap"
 	"foci/internal/memory"
@@ -74,7 +75,7 @@ func TestReminders_WakeShowsOnItsOwnChatAndTracksState(t *testing.T) {
 	drain(t, cb)
 	drain(t, co)
 
-	id, err := rs.AddWake("ag", a.key(), "check the build", "30m")
+	id, err := rs.AddWake("ag", a.key(), "check the build", "30m", time.Now().Add(30*time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +100,7 @@ func TestReminders_WakeShowsOnItsOwnChatAndTracksState(t *testing.T) {
 	}
 
 	// A passive reminder is never shown and sends nothing.
-	if err := rs.Add("ag", "passive thought", "now"); err != nil {
+	if err := rs.Add("ag", "passive thought", "now", time.Now()); err != nil {
 		t.Fatal(err)
 	}
 	if g := reminderLists(t, ca); len(g) != 0 {
@@ -161,7 +162,7 @@ func TestReminders_WakeFromALeafShowsOnTheLeaf(t *testing.T) {
 	lb := registerLeaf(t, h, root, root.key()+"/b1", "leaf-1", "Point A")
 	drain(t, client)
 
-	id, err := rs.AddWake("ag", lb.key(), "check the leaf", "30m")
+	id, err := rs.AddWake("ag", lb.key(), "check the leaf", "30m", time.Now().Add(30*time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +225,7 @@ func TestReminders_ClosedLeafWakeShowsOnItsNewOwner(t *testing.T) {
 	t.Cleanup(func() { wakeOwner = prev })
 	drain(t, client)
 
-	id, err := rs.AddWake("ag", lb.key(), "check the leaf", "30m")
+	id, err := rs.AddWake("ag", lb.key(), "check the leaf", "30m", time.Now().Add(30*time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +280,7 @@ func TestReminders_RosterSeedsThePushCache(t *testing.T) {
 	// A wake that was pending before the "restart": set with the hook off, so
 	// no frame records it in the cache.
 	rs.SetOnChange(nil)
-	idA, err := rs.AddWake("ag", a.key(), "pending across restart", "30m")
+	idA, err := rs.AddWake("ag", a.key(), "pending across restart", "30m", time.Now().Add(30*time.Minute))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -295,7 +296,7 @@ func TestReminders_RosterSeedsThePushCache(t *testing.T) {
 	drain(t, cb)
 
 	// A change on chat B only.
-	if _, err := rs.AddWake("ag", b.key(), "on b", "1h"); err != nil {
+	if _, err := rs.AddWake("ag", b.key(), "on b", "1h", time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if g := reminderLists(t, ca); len(g) != 0 {
@@ -327,7 +328,7 @@ func TestReminders_ClosedStoreReadIsQuietAndKeepsTheList(t *testing.T) {
 	ca := fakeClient()
 	a.attach(ca)
 	drain(t, ca)
-	if _, err := rs.AddWake("ag", a.key(), "check the build", "30m"); err != nil {
+	if _, err := rs.AddWake("ag", a.key(), "check the build", "30m", time.Now().Add(30*time.Minute)); err != nil {
 		t.Fatal(err)
 	}
 	if g := reminderLists(t, ca); len(g) != 1 || len(g[0]) != 1 {

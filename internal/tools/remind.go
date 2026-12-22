@@ -7,7 +7,9 @@ import (
 	"strings"
 	"time"
 
+	"foci/internal/config"
 	"foci/internal/memory"
+	"foci/internal/timeutil"
 )
 
 // ScheduleWakeFn is a callback to schedule a wake event.
@@ -35,12 +37,22 @@ type RemindOption func(*remindConfig)
 // remindConfig is the accumulated RemindOption state.
 type remindConfig struct {
 	held SessionHeldFn
+	// defaultTime is the clock time of a when that names a day but no time.
+	defaultTime func() timeutil.ClockTime
 }
 
 // WithSessionHeld wires the held-behind-background-work predicate the list
 // and cancel paths consult for a fired wake (#2233). Nil-safe.
 func WithSessionHeld(fn SessionHeldFn) RemindOption {
 	return func(c *remindConfig) { c.held = fn }
+}
+
+// WithRemindDefaultTime wires the clock time at which a when that names a day
+// but no time is due (tools.remind_default_time, #3469). fn is read per call,
+// so a config edit applies to the next reminder. Without it the built-in
+// default applies.
+func WithRemindDefaultTime(fn func() timeutil.ClockTime) RemindOption {
+	return func(c *remindConfig) { c.defaultTime = fn }
 }
 
 // Wake list/cancel states (the JSON list's "state" field, #2233): a wake is
@@ -61,7 +73,7 @@ func wakeStateOf(rs *memory.ReminderStore, r memory.Reminder, held SessionHeldFn
 }
 
 func NewRemindTool(rs *memory.ReminderStore, agentID string, wakeFn ScheduleWakeFn, cancelFn CancelWakeFn, opts ...RemindOption) *Tool {
-	var cfg remindConfig
+	cfg := remindConfig{defaultTime: func() timeutil.ClockTime { return config.DefaultRemindTime }}
 	for _, opt := range opts {
 		opt(&cfg)
 	}
@@ -82,7 +94,7 @@ func NewRemindTool(rs *memory.ReminderStore, agentID string, wakeFn ScheduleWake
 				},
 				"when": {
 					"type": "string",
-					"description": "When to surface: a duration (e.g. '2h', '30m', '7d', '2w'), 'tomorrow', a date (YYYY-MM-DD), a local date and time (e.g. '2026-02-26 09:00' or '2026-02-26T09:00', in foci's timezone), or an ISO timestamp with a zone (e.g. '2026-02-26T12:00:00Z'). Required unless list or cancel is set."
+					"description": "When to surface: a duration (e.g. '2h', '30m', '7d', '2w'), 'tomorrow', a date (YYYY-MM-DD), both due at the configured default time of day (remind_default_time, 08:00 unless changed) in foci's timezone, a local date and time (e.g. '2026-02-26 09:00' or '2026-02-26T09:00', in foci's timezone), or an ISO timestamp with a zone (e.g. '2026-02-26T12:00:00Z'). Required unless list or cancel is set."
 				},
 				"wake": {
 					"type": "boolean",
@@ -127,16 +139,17 @@ func NewRemindTool(rs *memory.ReminderStore, agentID string, wakeFn ScheduleWake
 				return ToolResult{}, fmt.Errorf("when is required")
 			}
 
-			if p.Wake {
-				return remindWake(SessionKeyFromContext(ctx), rs, agentID, p.Text, p.When, wakeFn, WantsJSON(ctx))
-			}
-
-			// Passive reminder — store in ReminderStore. Validate `when` first: the
-			// store's resolveWhen treats anything it cannot parse as "due now".
-			if _, err := resolveWakeDuration(p.When); err != nil {
+			now := timeutil.Now()
+			dueAt, err := memory.ResolveWhen(p.When, now, cfg.defaultTime())
+			if err != nil {
 				return ToolResult{}, err
 			}
-			if err := rs.Add(agentID, p.Text, p.When); err != nil {
+
+			if p.Wake {
+				return remindWake(SessionKeyFromContext(ctx), rs, agentID, p.Text, p.When, dueAt, dueAt.Sub(now), wakeFn, WantsJSON(ctx))
+			}
+
+			if err := rs.Add(agentID, p.Text, p.When, dueAt); err != nil {
 				return ToolResult{}, fmt.Errorf("add reminder: %w", err)
 			}
 
@@ -149,17 +162,13 @@ func NewRemindTool(rs *memory.ReminderStore, agentID string, wakeFn ScheduleWake
 }
 
 // remindWake stores a wake reminder in the DB, then schedules it in-memory.
-func remindWake(sessionKey string, rs *memory.ReminderStore, agentID, text, when string, wakeFn ScheduleWakeFn, asJSON bool) (ToolResult, error) {
+// dur is the delay to dueAt, the same instant the store keeps.
+func remindWake(sessionKey string, rs *memory.ReminderStore, agentID, text, when string, dueAt time.Time, dur time.Duration, wakeFn ScheduleWakeFn, asJSON bool) (ToolResult, error) {
 	if wakeFn == nil {
 		return ToolResult{}, fmt.Errorf("wake not configured")
 	}
 
-	dur, err := resolveWakeDuration(when)
-	if err != nil {
-		return ToolResult{}, err
-	}
-
-	id, err := rs.AddWake(agentID, sessionKey, text, when)
+	id, err := rs.AddWake(agentID, sessionKey, text, when, dueAt)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("store wake: %w", err)
 	}
@@ -181,7 +190,7 @@ func remindWake(sessionKey string, rs *memory.ReminderStore, agentID, text, when
 			ID    int64  `json:"id"`
 			DueAt string `json:"due_at"`
 			Text  string `json:"text"`
-		}{"wake", id, time.Now().Add(dur).Format(time.RFC3339), text})
+		}{"wake", id, timeutil.Format(dueAt), text})
 	}
 	return TextResult(fmt.Sprintf("Wake scheduled in %v (id=%d): %q", dur, id, text)), nil
 }
@@ -297,60 +306,4 @@ func truncateWakeText(s string) string {
 		return s
 	}
 	return s[:max] + "…"
-}
-
-// resolveWakeDuration converts a when string to a duration from now.
-// Supports Go durations ("30m", "2h") and "Nd"/"Nw" (#3306), ISO timestamps, dates, and
-// the same human tags as the passive reminder path.
-func resolveWakeDuration(when string) (time.Duration, error) {
-	// Try Go duration first (most common for wake)
-	if d, err := memory.ParseDuration(when); err == nil {
-		if d < 0 {
-			return 0, fmt.Errorf("delay must be positive")
-		}
-		return d, nil
-	}
-
-	// Try ISO timestamp
-	if t, err := time.Parse(time.RFC3339, when); err == nil {
-		dur := time.Until(t)
-		if dur < 0 {
-			return 0, fmt.Errorf("timestamp is in the past")
-		}
-		return dur, nil
-	}
-
-	// #3392: a date and time without a zone is local time (foci's timezone).
-	if t, ok := memory.ParseLocalDateTime(when); ok {
-		dur := time.Until(t)
-		if dur < 0 {
-			return 0, fmt.Errorf("time is in the past")
-		}
-		return dur, nil
-	}
-
-	// Try date
-	if t, err := time.Parse("2006-01-02", when); err == nil {
-		dur := time.Until(t)
-		if dur < 0 {
-			return 0, fmt.Errorf("date is in the past")
-		}
-		return dur, nil
-	}
-
-	// Human tags
-	switch when {
-	case "tomorrow":
-		now := time.Now()
-		tomorrow := time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, now.Location())
-		return time.Until(tomorrow), nil
-	case "now":
-		return 0, nil
-	case "next_keepalive", "next_heartbeat", "next_session":
-		// Removed (Dick 2026-10-28): all three meant "due now" and surfaced on the
-		// next message to any root chat, not at a keepalive or a new session.
-		return 0, fmt.Errorf("when %q is no longer supported: use a duration (e.g. '30m', '7d'), 'tomorrow', a date (YYYY-MM-DD) or an ISO timestamp", when)
-	}
-
-	return 0, fmt.Errorf("cannot parse when %q: use a duration (e.g. '30m', '7d'), 'tomorrow', a date (YYYY-MM-DD), a local date and time (YYYY-MM-DD HH:MM) or an ISO timestamp", when)
 }

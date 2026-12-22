@@ -55,7 +55,7 @@ var toolDefs = map[string]Tool{
 	ToolRemind: {
 		Name:        ToolRemind,
 		Description: "Set a reminder: at that time the agent gets the text in this chat and tells the user.",
-		Parameters:  json.RawMessage(`{"type":"object","properties":{"when":{"type":"string","description":"A duration such as 2h or 30m, tomorrow, a date (YYYY-MM-DD) or an ISO timestamp."},"text":{"type":"string"}},"required":["when","text"]}`),
+		Parameters:  json.RawMessage(`{"type":"object","properties":{"when":{"type":"string","description":"A duration such as 2h or 30m, tomorrow, a date (YYYY-MM-DD), a local date and time (YYYY-MM-DD HH:MM) or an ISO timestamp. With no time of day, tomorrow or a date means the configured default time (08:00 unless changed)."},"text":{"type":"string"}},"required":["when","text"]}`),
 	},
 	ToolWebSearch: {
 		Name:        ToolWebSearch,

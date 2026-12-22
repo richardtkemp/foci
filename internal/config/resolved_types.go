@@ -3,6 +3,8 @@ package config
 import (
 	"strings"
 	"time"
+
+	"foci/internal/timeutil"
 )
 
 // Resolved* types are concrete (non-pointer) versions of the pointer-based
@@ -209,9 +211,10 @@ type ResolvedTool struct {
 	SearchProvider      string
 	FetchProvider       string
 	TodoFormat          string
-	AllowTools          []string // empty = no allowlist; see ToolPermitted
-	DenyTools           []string // union of the global and agent lists
-	FileAllowedPaths    []string // union of the global and agent lists (#3076)
+	RemindDefaultTime   timeutil.ClockTime // when a day-only reminder is due (#3469)
+	AllowTools          []string           // empty = no allowlist; see ToolPermitted
+	DenyTools           []string           // union of the global and agent lists
+	FileAllowedPaths    []string           // union of the global and agent lists (#3076)
 }
 
 func resolveTool(m ToolConfig) ResolvedTool {
@@ -234,8 +237,17 @@ func resolveTool(m ToolConfig) ResolvedTool {
 	// Set apart from the literal: with it inside, the literal has the same
 	// shape as resolveNudge's and the dupl linter flags the pair.
 	r.SpawnReservePercent = DerefInt(m.SpawnReservePercent)
+	r.RemindDefaultTime = DefaultRemindTime
+	if c, err := ParseClockTime(DerefStr(m.RemindDefaultTime)); err == nil {
+		r.RemindDefaultTime = c // Validate has already refused a bad value
+	}
 	return r
 }
+
+// DefaultRemindTime is the built-in tools.remind_default_time (Dick
+// 2026-12-22: "set default time to 8am when no time provided"). It covers a
+// config built without Load, which has no tag defaults.
+var DefaultRemindTime = timeutil.ClockTime{Hour: 8}
 
 type ResolvedSummary struct {
 	MaxResultChars       int

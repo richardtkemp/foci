@@ -170,8 +170,8 @@ func TestRemindLocalDateTime(t *testing.T) {
 			t.Errorf("wake %q: delay %v, want ~%v", when, gotDur, d)
 		}
 
-		// The passive path stores the same instant (the store's resolveWhen
-		// used to file an unparsed when as due now).
+		// The passive path stores the same instant (the store used to file an
+		// unparsed when as due now).
 		ptool, rs := testRemindToolWithCancel(t, nil)
 		params, _ = json.Marshal(map[string]any{"text": "x", "when": when})
 		if _, err := ptool.Execute(context.Background(), params); err != nil {

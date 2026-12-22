@@ -204,32 +204,27 @@ func NewReminderStore(dbPath string) (*ReminderStore, error) {
 	return &ReminderStore{db: db}, nil
 }
 
-// Add creates a new reminder. The when parameter is resolved to a concrete time:
-//   - "now" → now (surfaced at the next message to a root chat)
-//   - "tomorrow" → midnight tomorrow (local time)
-//   - YYYY-MM-DD → that date at midnight (local time)
-//   - YYYY-MM-DD HH:MM or YYYY-MM-DDTHH:MM → that time (local time, #3392)
-func (rs *ReminderStore) Add(agentID, text, when string) error {
-	dueAt := resolveWhen(when)
+// Add creates a passive reminder due at dueAt (ResolveWhen's result). tag is
+// the when it was set with, kept for display.
+func (rs *ReminderStore) Add(agentID, text, tag string, dueAt time.Time) error {
 	now := timeutil.Now()
 
 	_, err := rs.db.Exec(
 		"INSERT INTO reminders (agent_id, text, due_at, due_tag, created) VALUES (?, ?, ?, ?, ?)",
-		agentID, text, timeutil.Format(dueAt), when, timeutil.Format(now),
+		agentID, text, timeutil.Format(dueAt), tag, timeutil.Format(now),
 	)
 	return err
 }
 
 // AddWake creates a wake reminder (wake=1) and returns its row ID.
 // sessionKey records which session the reminder was created from so
-// the wake fires on the correct platform.
-func (rs *ReminderStore) AddWake(agentID, sessionKey, text, when string) (int64, error) {
-	dueAt := resolveWhen(when)
+// the wake fires on the correct platform. tag and dueAt are as for Add.
+func (rs *ReminderStore) AddWake(agentID, sessionKey, text, tag string, dueAt time.Time) (int64, error) {
 	now := timeutil.Now()
 
 	result, err := rs.db.Exec(
 		"INSERT INTO reminders (agent_id, text, due_at, due_tag, created, wake, session_key) VALUES (?, ?, ?, ?, ?, 1, ?)",
-		agentID, text, timeutil.Format(dueAt), when, timeutil.Format(now), sessionKey,
+		agentID, text, timeutil.Format(dueAt), tag, timeutil.Format(now), sessionKey,
 	)
 	if err != nil {
 		return 0, err
@@ -402,34 +397,58 @@ func ParseLocalDateTime(s string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-// resolveWhen converts a human tag to a concrete time.
-func resolveWhen(when string) time.Time {
-	now := timeutil.Now()
+// ResolveWhen converts a reminder's when to the instant it is due. It is the
+// only reader of when: a wake's timer and the stored due_at both come from its
+// one result, so they cannot differ (#3469). now anchors the relative forms.
+//
+//   - "now" → now
+//   - a duration (ParseDuration) → now + duration
+//   - an RFC 3339 timestamp → that instant
+//   - YYYY-MM-DD HH:MM or YYYY-MM-DDTHH:MM → that local time (#3392)
+//   - YYYY-MM-DD, or "tomorrow" → that day at defaultTime, local (#3469)
+//
+// Local is foci's timezone (timeutil.Location). A when that lies before now,
+// or that none of these forms match, is an error.
+func ResolveWhen(when string, now time.Time, defaultTime timeutil.ClockTime) (time.Time, error) {
+	if d, err := ParseDuration(when); err == nil {
+		if d < 0 {
+			return time.Time{}, errors.New("delay must be positive")
+		}
+		return now.Add(d), nil
+	}
+	if t, err := time.Parse(time.RFC3339, when); err == nil {
+		if t.Before(now) {
+			return time.Time{}, errors.New("timestamp is in the past")
+		}
+		return t, nil
+	}
+	if t, ok := ParseLocalDateTime(when); ok {
+		if t.Before(now) {
+			return time.Time{}, errors.New("time is in the past")
+		}
+		return t, nil
+	}
+	// Only the calendar day is read here, so the parse's zone is irrelevant.
+	if d, err := time.Parse("2006-01-02", when); err == nil {
+		t := defaultTime.On(d.Year(), d.Month(), d.Day(), timeutil.Location())
+		if t.Before(now) {
+			return time.Time{}, fmt.Errorf("date is in the past: with no time given, %s means %s %s; add a time (YYYY-MM-DD HH:MM) for later that day", when, when, defaultTime)
+		}
+		return t, nil
+	}
 
 	switch when {
 	case "now":
-		return now
+		return now, nil
 	case "tomorrow":
-		tomorrow := now.Add(24 * time.Hour)
-		return time.Date(tomorrow.Year(), tomorrow.Month(), tomorrow.Day(), 0, 0, 0, 0, now.Location())
-	default:
-		// Try parsing as an ISO 8601 / RFC3339 timestamp
-		if t, err := time.Parse(time.RFC3339, when); err == nil {
-			return t
-		}
-		// #3392: a date and time without a zone, in local time.
-		if t, ok := ParseLocalDateTime(when); ok {
-			return t
-		}
-		// Try parsing as a date (midnight local time)
-		if t, err := time.ParseInLocation("2006-01-02", when, now.Location()); err == nil {
-			return t
-		}
-		// Try parsing as a duration
-		if d, err := ParseDuration(when); err == nil {
-			return now.Add(d)
-		}
-		// Default: immediate
-		return now
+		// Calendar arithmetic, not +24h: a day is 23 or 25 hours long when
+		// the clocks change.
+		today := now.In(timeutil.Location())
+		return defaultTime.On(today.Year(), today.Month(), today.Day()+1, timeutil.Location()), nil
+	case "next_keepalive", "next_heartbeat", "next_session":
+		// Removed (Dick 2026-10-28): all three meant "due now" and surfaced on the
+		// next message to any root chat, not at a keepalive or a new session.
+		return time.Time{}, fmt.Errorf("when %q is no longer supported: use a duration (e.g. '30m', '7d'), 'tomorrow', a date (YYYY-MM-DD) or an ISO timestamp", when)
 	}
+	return time.Time{}, fmt.Errorf("cannot parse when %q: use a duration (e.g. '30m', '7d'), 'tomorrow', a date (YYYY-MM-DD), a local date and time (YYYY-MM-DD HH:MM) or an ISO timestamp", when)
 }

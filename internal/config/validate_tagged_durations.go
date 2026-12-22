@@ -18,8 +18,10 @@ import (
 // global and per agent — to hold a value time.ParseDuration accepts. Fields
 // tagged `type:"schedule"` ([maintenance] consolidation_time/reset_time) are
 // held to ParseSchedule instead: a "HH:MM" clock time or a positive duration.
+// Fields tagged `type:"clock"` are held to ParseClockTime: "HH:MM" only, and a
+// set but empty value is refused, as no meaning is defined for it.
 //
-// Empty values and nil pointers are skipped: several duration fields document
+// Nil pointers are skipped, and so are empty durations and schedules: several duration fields document
 // "empty = <default>" or "empty disables it" (schedule reset_time = "" means
 // "never"), and per-agent pointer fields stay nil to inherit. "0" is a valid
 // duration and stays valid — but not a valid schedule, which requires > 0.
@@ -186,27 +188,38 @@ func walkTaggedDurations(v reflect.Value, s durationScope) error {
 
 // taggedTimeParser maps a `type` tag kind to its acceptance rule: durations
 // must satisfy time.ParseDuration, schedules ParseSchedule ("HH:MM" or a
-// positive duration). Nil for every other kind — not a tagged time value.
+// positive duration), clock times ParseClockTime. An empty duration or schedule
+// passes ("empty = <default>" / "empty disables it" / schedule "empty =
+// never"). Nil for every other kind — not a tagged time value.
 func taggedTimeParser(kind string) func(string) error {
 	switch kind {
 	case "duration":
 		return func(s string) error {
+			if s == "" {
+				return nil
+			}
 			_, err := time.ParseDuration(s)
 			return err
 		}
 	case "schedule":
 		return func(s string) error {
+			if s == "" {
+				return nil
+			}
 			_, err := ParseSchedule(s)
+			return err
+		}
+	case "clock":
+		return func(s string) error {
+			_, err := ParseClockTime(s)
 			return err
 		}
 	}
 	return nil
 }
 
-// taggedStringValue returns the string a duration- or schedule-tagged field
-// holds and whether it holds one at all: only string and non-nil *string
-// fields qualify, and an empty string counts as unset ("empty = <default>" /
-// "empty disables it" / schedule "empty = never").
+// taggedStringValue returns the string a time-tagged field holds and whether
+// it holds one at all: only string and non-nil *string fields qualify.
 func taggedStringValue(fv reflect.Value) (string, bool) {
 	if fv.Kind() == reflect.Pointer {
 		if fv.IsNil() {
@@ -214,7 +227,7 @@ func taggedStringValue(fv reflect.Value) (string, bool) {
 		}
 		fv = fv.Elem()
 	}
-	if fv.Kind() != reflect.String || fv.String() == "" {
+	if fv.Kind() != reflect.String {
 		return "", false
 	}
 	return fv.String(), true

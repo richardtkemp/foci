@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strconv"
 	"time"
+
+	"foci/internal/timeutil"
 )
 
 // clockTimeRe matches a 24-hour "HH:MM" wall-clock time (e.g. "04:00", "4:20",
@@ -27,15 +29,29 @@ type Schedule struct {
 // "HH:MM" clock time nor a positive Go duration.
 var ErrBadSchedule = errors.New("want HH:MM or a positive duration like 20h")
 
+// ErrBadClockTime is the one rejection for a clock-time value that is not
+// "HH:MM".
+var ErrBadClockTime = errors.New("want a 24-hour clock time HH:MM, like 08:00")
+
+// ParseClockTime parses a "HH:MM" wall-clock time (per clockTimeRe). Anything
+// else, including "", is ErrBadClockTime.
+func ParseClockTime(s string) (timeutil.ClockTime, error) {
+	m := clockTimeRe.FindStringSubmatch(s)
+	if m == nil {
+		return timeutil.ClockTime{}, ErrBadClockTime
+	}
+	h, _ := strconv.Atoi(m[1])
+	mn, _ := strconv.Atoi(m[2])
+	return timeutil.ClockTime{Hour: h, Min: mn}, nil
+}
+
 // ParseSchedule accepts exactly what the run-time scheduler always accepted:
 // a "HH:MM" daily clock time (per clockTimeRe) or a Go duration greater than
 // zero. Anything else — including "" — is ErrBadSchedule (the load-time walk
 // skips empty values separately: reset_time = "" means "never").
 func ParseSchedule(s string) (Schedule, error) {
-	if m := clockTimeRe.FindStringSubmatch(s); m != nil {
-		h, _ := strconv.Atoi(m[1])
-		mn, _ := strconv.Atoi(m[2])
-		return Schedule{Clock: true, Hour: h, Min: mn}, nil
+	if c, err := ParseClockTime(s); err == nil {
+		return Schedule{Clock: true, Hour: c.Hour, Min: c.Min}, nil
 	}
 	if d, err := time.ParseDuration(s); err == nil && d > 0 {
 		return Schedule{Interval: d}, nil

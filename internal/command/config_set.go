@@ -404,6 +404,8 @@ func fieldTypeHint(ft config.FieldType) string {
 		return "duration, e.g. 5m, 30s, 1h"
 	case config.FieldSchedule:
 		return "clock time or duration, e.g. 04:00, 20h"
+	case config.FieldClock:
+		return "clock time, e.g. 08:00"
 	}
 	return "value"
 }

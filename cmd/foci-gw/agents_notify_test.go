@@ -361,7 +361,7 @@ func TestWakeCancelStopsTimerAndDismissesRow(t *testing.T) {
 		t.Fatal("buildWakeScheduler returned nil fns despite valid store")
 	}
 
-	id, err := rs.AddWake("test", "test/main", "cancel me", "24h")
+	id, err := rs.AddWake("test", "test/main", "cancel me", "24h", time.Now().Add(24*time.Hour))
 	if err != nil {
 		t.Fatalf("AddWake: %v", err)
 	}
@@ -405,7 +405,7 @@ func TestWakeNoSessionReleasesTimer(t *testing.T) {
 	// A nil agent resolves no session, so the wake takes the no-session path.
 	fn, cancelFn := buildWakeScheduler(func() *agent.Agent { return nil }, rs, "test", ctx, stubConnMgr{})
 
-	id, err := rs.AddWake("test", "", "nowhere to go", "1s")
+	id, err := rs.AddWake("test", "", "nowhere to go", "1s", time.Now().Add(time.Second))
 	if err != nil {
 		t.Fatalf("AddWake: %v", err)
 	}
@@ -495,7 +495,7 @@ func TestBuildWakeSchedulerRestoresPending(t *testing.T) {
 	}
 	t.Cleanup(func() { rs.Close() })
 
-	if _, err := rs.AddWake("test", "test/main", "morning routine", "24h"); err != nil {
+	if _, err := rs.AddWake("test", "test/main", "morning routine", "24h", time.Now().Add(24*time.Hour)); err != nil {
 		t.Fatalf("seed AddWake: %v", err)
 	}
 

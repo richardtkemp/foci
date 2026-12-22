@@ -33,7 +33,7 @@ func TestWakeTurnDone_KeepsRowOnlyWhenShuttingDown(t *testing.T) {
 				t.Fatalf("NewReminderStore: %v", err)
 			}
 			t.Cleanup(func() { rs.Close() })
-			id, err := rs.AddWake("test", "test/main", "wake", "1h")
+			id, err := rs.AddWake("test", "test/main", "wake", "1h", time.Now().Add(time.Hour))
 			if err != nil {
 				t.Fatalf("AddWake: %v", err)
 			}
@@ -139,7 +139,7 @@ func TestWakeTurnDone_APIOutageRefires(t *testing.T) {
 				t.Fatalf("NewReminderStore: %v", err)
 			}
 			t.Cleanup(func() { rs.Close() })
-			id, err := rs.AddWake("test", "test/main", "wake", "now")
+			id, err := rs.AddWake("test", "test/main", "wake", "now", time.Now())
 			if err != nil {
 				t.Fatalf("AddWake: %v", err)
 			}

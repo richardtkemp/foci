@@ -9,7 +9,10 @@
 // The offset suffix makes timestamps unambiguous and sortable.
 package timeutil
 
-import "time"
+import (
+	"fmt"
+	"time"
+)
 
 // loc is the configured timezone. nil = use time.Local (default).
 // Set once at startup via SetLocation before any goroutines use it.
@@ -58,3 +61,19 @@ func FormatNano(t time.Time) string {
 func FormatFilename(t time.Time) string {
 	return t.In(location()).Format("2006-01-02T15-04-05-0700")
 }
+
+// ClockTime is a wall-clock time of day, in whole minutes.
+type ClockTime struct {
+	Hour int // 0-23
+	Min  int // 0-59
+}
+
+// On returns the instant c falls on the given calendar day in loc. An
+// out-of-range day rolls over as in time.Date (day 32 of January is 1
+// February), and the clock time holds across a daylight-saving change.
+func (c ClockTime) On(year int, month time.Month, day int, loc *time.Location) time.Time {
+	return time.Date(year, month, day, c.Hour, c.Min, 0, 0, loc)
+}
+
+// String renders c as "HH:MM".
+func (c ClockTime) String() string { return fmt.Sprintf("%02d:%02d", c.Hour, c.Min) }

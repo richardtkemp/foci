@@ -3,8 +3,11 @@ package memory
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
+
+	"foci/internal/timeutil"
 )
 
 func testReminderStore(t *testing.T) *ReminderStore {
@@ -22,7 +25,7 @@ func TestReminderAddAndDue(t *testing.T) {
 	// Verifies that adding a reminder with due tag "now" makes it immediately retrievable via Due.
 	rs := testReminderStore(t)
 
-	if err := rs.Add("test", "check logs", "now"); err != nil {
+	if err := rs.Add("test", "check logs", "now", time.Now()); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 
@@ -45,7 +48,7 @@ func TestReminderNow(t *testing.T) {
 	// Verifies that "now" is treated as immediately due, so Due returns it right away.
 	rs := testReminderStore(t)
 
-	if err := rs.Add("test", "think about caching", "now"); err != nil {
+	if err := rs.Add("test", "think about caching", "now", time.Now()); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 
@@ -65,7 +68,7 @@ func TestReminderTomorrow(t *testing.T) {
 	// Verifies that a reminder scheduled for "tomorrow" is not returned by Due when called immediately after creation.
 	rs := testReminderStore(t)
 
-	if err := rs.Add("test", "ask about Greece", "tomorrow"); err != nil {
+	if err := rs.Add("test", "ask about Greece", "tomorrow", resolve(t, "tomorrow")); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 
@@ -84,7 +87,7 @@ func TestReminderFutureDate(t *testing.T) {
 	rs := testReminderStore(t)
 
 	futureDate := time.Now().AddDate(0, 0, 7).Format("2006-01-02")
-	if err := rs.Add("test", "weekly review", futureDate); err != nil {
+	if err := rs.Add("test", "weekly review", futureDate, resolve(t, futureDate)); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 
@@ -102,8 +105,8 @@ func TestReminderDismiss(t *testing.T) {
 	// Verifies that Dismiss removes exactly one reminder by ID, leaving any others intact.
 	rs := testReminderStore(t)
 
-	rs.Add("test", "reminder 1", "now")
-	rs.Add("test", "reminder 2", "now")
+	rs.Add("test", "reminder 1", "now", time.Now())
+	rs.Add("test", "reminder 2", "now", time.Now())
 
 	reminders, _ := rs.Due("test")
 	if len(reminders) != 2 {
@@ -128,9 +131,9 @@ func TestReminderDismissAll(t *testing.T) {
 	// Verifies that DismissAll clears all currently due reminders for an agent but does not affect future ones.
 	rs := testReminderStore(t)
 
-	rs.Add("test", "r1", "now")
-	rs.Add("test", "r2", "now")
-	rs.Add("test", "r3", "tomorrow") // not due
+	rs.Add("test", "r1", "now", time.Now())
+	rs.Add("test", "r2", "now", time.Now())
+	rs.Add("test", "r3", "tomorrow", resolve(t, "tomorrow")) // not due
 
 	if err := rs.DismissAll("test"); err != nil {
 		t.Fatalf("DismissAll: %v", err)
@@ -144,32 +147,90 @@ func TestReminderDismissAll(t *testing.T) {
 	}
 }
 
-func TestResolveWhen(t *testing.T) {
-	// Verifies resolveWhen correctly maps all supported when strings — "now", "tomorrow", date strings, durations, and unknown values — to the expected time.
-	tests := []struct {
-		when  string
-		check func(t time.Time) bool
-		desc  string
-	}{
-		{"now", func(t time.Time) bool { return time.Since(t) < 5*time.Second }, "should be ~now"},
-		{"tomorrow", func(t time.Time) bool { return t.After(time.Now()) }, "should be in the future"},
-		{"2030-06-15", func(t time.Time) bool { return t.Year() == 2030 && t.Month() == 6 && t.Day() == 15 }, "should be that date"},
-		{"2030-06-15T14:30:00Z", func(t time.Time) bool {
-			return t.Year() == 2030 && t.Month() == 6 && t.Day() == 15 && t.Hour() == 14 && t.Minute() == 30
-		}, "should be that RFC3339 timestamp"},
-		{"2h", func(t time.Time) bool { return t.After(time.Now().Add(time.Hour)) }, "should be ~2h from now"},
-		{"7d", func(t time.Time) bool { return t.After(time.Now().Add(7*24*time.Hour - time.Minute)) }, "should be ~7 days from now (#3306)"},
-		{"2w", func(t time.Time) bool { return t.After(time.Now().Add(14*24*time.Hour - time.Minute)) }, "should be ~2 weeks from now (#3306)"},
-		{"gibberish", func(t time.Time) bool { return time.Since(t) < 5*time.Second }, "unknown defaults to now"},
+// resolve is ResolveWhen from the current time at the 08:00 default.
+func resolve(t *testing.T, when string) time.Time {
+	t.Helper()
+	due, err := ResolveWhen(when, timeutil.Now(), timeutil.ClockTime{Hour: 8})
+	if err != nil {
+		t.Fatalf("ResolveWhen(%q): %v", when, err)
 	}
+	return due
+}
 
+// setZone makes name foci's timezone for the test. Not for parallel tests.
+func setZone(t *testing.T, name string) *time.Location {
+	t.Helper()
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := timeutil.Location()
+	timeutil.SetLocation(loc)
+	t.Cleanup(func() { timeutil.SetLocation(old) })
+	return loc
+}
+
+func TestResolveWhen(t *testing.T) {
+	// Verifies every form of when against a fixed now in London: a day with no
+	// time takes the default time on that calendar day, in summer time and
+	// across both clock changes (29 Mar and 25 Oct 2026), and every other form
+	// ignores the default time (#3469).
+	loc := setZone(t, "Europe/London")
+	at := func(y int, mo time.Month, d, h, m int) time.Time { return time.Date(y, mo, d, h, m, 0, 0, loc) }
+	winter := at(2026, time.February, 10, 12, 0)
+	eight := timeutil.ClockTime{Hour: 8}
+
+	tests := []struct {
+		name string
+		when string
+		now  time.Time
+		def  timeutil.ClockTime
+		want string // RFC 3339 in London, so the offset is checked too
+	}{
+		{"winter date", "2026-02-20", winter, eight, "2026-02-20T08:00:00Z"},
+		{"summer date", "2026-06-15", winter, eight, "2026-06-15T08:00:00+01:00"},
+		{"configured time", "2026-06-15", winter, timeutil.ClockTime{Hour: 17, Min: 45}, "2026-06-15T17:45:00+01:00"},
+		{"day clocks go forward", "2026-03-29", winter, eight, "2026-03-29T08:00:00+01:00"},
+		{"day clocks go back", "2026-10-25", winter, eight, "2026-10-25T08:00:00Z"},
+		{"today, default still ahead", "2026-02-10", at(2026, time.February, 10, 7, 0), eight, "2026-02-10T08:00:00Z"},
+		{"tomorrow", "tomorrow", winter, eight, "2026-02-11T08:00:00Z"},
+		{"tomorrow at month end", "tomorrow", at(2026, time.June, 30, 12, 0), eight, "2026-07-01T08:00:00+01:00"},
+		{"tomorrow, clocks go forward", "tomorrow", at(2026, time.March, 28, 23, 30), eight, "2026-03-29T08:00:00+01:00"},
+		// 25 Oct is 25 hours long: 00:30 + 24h is still the 25th.
+		{"tomorrow from the 25-hour day", "tomorrow", at(2026, time.October, 25, 0, 30), eight, "2026-10-26T08:00:00Z"},
+		// now given in UTC, where it is still the day before London's.
+		{"tomorrow from a UTC now", "tomorrow", at(2026, time.June, 15, 0, 30).UTC(), eight, "2026-06-16T08:00:00+01:00"},
+		{"now", "now", winter, eight, "2026-02-10T12:00:00Z"},
+		{"hours", "2h", winter, eight, "2026-02-10T14:00:00Z"},
+		{"days (#3306)", "7d", winter, eight, "2026-02-17T12:00:00Z"},
+		{"weeks (#3306)", "2w", winter, eight, "2026-02-24T12:00:00Z"},
+		{"timestamp", "2026-06-15T14:30:00Z", winter, eight, "2026-06-15T15:30:00+01:00"},
+		{"local time (#3392)", "2026-06-15 00:00", winter, eight, "2026-06-15T00:00:00+01:00"},
+	}
 	for _, tt := range tests {
-		t.Run(tt.when, func(t *testing.T) {
-			result := resolveWhen(tt.when)
-			if !tt.check(result) {
-				t.Errorf("resolveWhen(%q) = %v: %s", tt.when, result, tt.desc)
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ResolveWhen(tt.when, tt.now, tt.def)
+			if err != nil {
+				t.Fatalf("ResolveWhen(%q): %v", tt.when, err)
+			}
+			if s := timeutil.Format(got); s != tt.want {
+				t.Errorf("ResolveWhen(%q) = %s, want %s", tt.when, s, tt.want)
 			}
 		})
+	}
+
+	for when, want := range map[string]string{
+		"2026-02-10":           "08:00", // default time already past today
+		"2026-02-01":           "in the past",
+		"2026-02-10 11:59":     "in the past",
+		"2026-02-10T11:59:00Z": "in the past",
+		"-5m":                  "must be positive",
+		"gibberish":            "gibberish",
+		"next_session":         "no longer supported",
+	} {
+		if got, err := ResolveWhen(when, winter, eight); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("ResolveWhen(%q) = %v, %v; want an error containing %q", when, got, err, want)
+		}
 	}
 }
 
@@ -177,9 +238,9 @@ func TestReminderMultiple(t *testing.T) {
 	// Verifies that multiple due reminders are all returned by Due with valid IDs.
 	rs := testReminderStore(t)
 
-	rs.Add("test", "first", "now")
-	rs.Add("test", "second", "now")
-	rs.Add("test", "third", "now")
+	rs.Add("test", "first", "now", time.Now())
+	rs.Add("test", "second", "now", time.Now())
+	rs.Add("test", "third", "now", time.Now())
 
 	reminders, err := rs.Due("test")
 	if err != nil {
@@ -201,7 +262,7 @@ func TestAddWakeAndPendingWakes(t *testing.T) {
 	// Verifies that AddWake stores a wake reminder and PendingWakes retrieves it with the correct ID, text, and session key.
 	rs := testReminderStore(t)
 
-	id, err := rs.AddWake("test", "test/c1/1", "check inbox", "30m")
+	id, err := rs.AddWake("test", "test/c1/1", "check inbox", "30m", time.Now().Add(30*time.Minute))
 	if err != nil {
 		t.Fatalf("AddWake: %v", err)
 	}
@@ -231,7 +292,7 @@ func TestAddWakeSessionKeyEmpty(t *testing.T) {
 	// Verifies that legacy wakes without a session key return empty string (backward compat).
 	rs := testReminderStore(t)
 
-	_, err := rs.AddWake("test", "", "no session", "5m")
+	_, err := rs.AddWake("test", "", "no session", "5m", time.Now().Add(5*time.Minute))
 	if err != nil {
 		t.Fatalf("AddWake: %v", err)
 	}
@@ -250,11 +311,11 @@ func TestDueSkipsWakes(t *testing.T) {
 	rs := testReminderStore(t)
 
 	// Add a passive reminder (due now)
-	if err := rs.Add("test", "passive", "now"); err != nil {
+	if err := rs.Add("test", "passive", "now", time.Now()); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 	// Add a wake reminder (due now)
-	if _, err := rs.AddWake("test", "", "active", "now"); err != nil {
+	if _, err := rs.AddWake("test", "", "active", "now", time.Now()); err != nil {
 		t.Fatalf("AddWake: %v", err)
 	}
 
@@ -275,8 +336,8 @@ func TestDismissAllSkipsWakes(t *testing.T) {
 	rs := testReminderStore(t)
 
 	// Add a passive reminder (due now) and a wake reminder (due now)
-	rs.Add("test", "passive", "now")
-	wakeID, _ := rs.AddWake("test", "", "active", "now")
+	rs.Add("test", "passive", "now", time.Now())
+	wakeID, _ := rs.AddWake("test", "", "active", "now", time.Now())
 
 	if err := rs.DismissAll("test"); err != nil {
 		t.Fatalf("DismissAll: %v", err)
@@ -302,7 +363,7 @@ func TestDismissWorksForWakes(t *testing.T) {
 	// Verifies that Dismiss can remove a wake reminder by ID, so it no longer appears in PendingWakes.
 	rs := testReminderStore(t)
 
-	id, _ := rs.AddWake("test", "", "fire me", "now")
+	id, _ := rs.AddWake("test", "", "fire me", "now", time.Now())
 
 	if err := rs.Dismiss(id); err != nil {
 		t.Fatalf("Dismiss wake: %v", err)
@@ -339,7 +400,7 @@ func TestReminderStore_FiredLifecycle(t *testing.T) {
 	// behind background work" from.
 	rs := testReminderStore(t)
 
-	id, _ := rs.AddWake("test", "test/c1", "wake me", "1h")
+	id, _ := rs.AddWake("test", "test/c1", "wake me", "1h", time.Now().Add(time.Hour))
 	if _, ok := rs.FiredWake(id); ok {
 		t.Fatal("fresh wake reads as fired")
 	}
@@ -368,9 +429,9 @@ func TestReminderStore_FiredLifecycle(t *testing.T) {
 	// overlay holds wake ids only — a fired wake held behind background work
 	// must keep reporting "fired" even after a turn surfaced (and dismissed)
 	// due passive reminders (#2233).
-	id2, _ := rs.AddWake("test", "test/c1", "another", "1h")
+	id2, _ := rs.AddWake("test", "test/c1", "another", "1h", time.Now().Add(time.Hour))
 	rs.MarkWakeFired(id2, "test/c1")
-	if err := rs.Add("test", "passive", "now"); err != nil {
+	if err := rs.Add("test", "passive", "now", time.Now()); err != nil {
 		t.Fatalf("Add: %v", err)
 	}
 	if err := rs.DismissAll("test"); err != nil {
@@ -409,14 +470,14 @@ func TestReminderOnChange_FiresForWakeChangesOnly(t *testing.T) {
 	var id int64
 	step("AddWake", 1, func() {
 		var err error
-		if id, err = rs.AddWake("a", "a/c1", "wake", "1h"); err != nil {
+		if id, err = rs.AddWake("a", "a/c1", "wake", "1h", time.Now().Add(time.Hour)); err != nil {
 			t.Fatal(err)
 		}
 	})
 	step("MarkWakeFired", 1, func() { rs.MarkWakeFired(id, "a/c1") })
 	step("ClearWakeFired", 1, func() { rs.ClearWakeFired(id) })
 	step("ClearWakeFired again (no marker)", 0, func() { rs.ClearWakeFired(id) })
-	step("passive Add", 0, func() { _ = rs.Add("a", "passive", "now") })
+	step("passive Add", 0, func() { _ = rs.Add("a", "passive", "now", time.Now()) })
 	step("DismissAll (passive only)", 0, func() { _ = rs.DismissAll("a") })
 	step("Dismiss", 1, func() { _ = rs.Dismiss(id) })
 	step("Dismiss gone row", 0, func() { _ = rs.Dismiss(id) })
