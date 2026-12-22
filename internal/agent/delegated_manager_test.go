@@ -53,15 +53,22 @@ type mockBackendDM struct {
 
 func (m *mockBackendDM) Start(_ context.Context, opts delegator.StartOptions) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	if m.startErr != nil {
+		m.mu.Unlock()
 		return m.startErr
 	}
 	m.started = true
 	m.startOpts = opts
-	// Fire the session-ready callback if set, simulating CC discovering its UUID.
-	if m.onSessionReady != nil && m.sessionID != "" {
-		go m.onSessionReady(m.sessionID)
+	ready, id := m.onSessionReady, m.sessionID
+	m.mu.Unlock()
+	// Report the session ID before Start returns, as codex and opencode do.
+	// ccstream reports it from its reader, which handles the init before the
+	// turn's events and which Close waits for: no backend reports it from a
+	// goroutine that nothing orders with the turn (#3513). Without m.mu,
+	// because the manager takes its own lock in the callback and calls
+	// SessionID while holding it.
+	if ready != nil && id != "" {
+		ready(id)
 	}
 	return nil
 }
@@ -1839,6 +1846,45 @@ func TestGet_OnSessionReadyPersistsUUID(t *testing.T) {
 	}
 	if val != "new-session-uuid-42" {
 		t.Errorf("persisted UUID = %q, want %q", val, "new-session-uuid-42")
+	}
+}
+
+// A closing process can still report its session id: Claude Code does at every
+// run and folded message, and runs its queued input after an interrupt. After a
+// reset that report must not bring the dropped conversation back (#3513); a
+// close that keeps the conversation still records it.
+func TestSessionReadyWhileClosing(t *testing.T) {
+	t.Parallel()
+	const sk = "test-agent/c1"
+	for _, tc := range []struct {
+		name  string
+		close func(*DelegatedManager)
+		want  string
+	}{
+		{"reset", func(m *DelegatedManager) { m.ResetSession(sk) }, ""},
+		{"bounce", func(m *DelegatedManager) { m.BounceSession(sk) }, "uuid-late"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			idx := newTestSessionIndex(t)
+			mgr, mocks := newTestManager(t, idx)
+			if _, err := mgr.Get(context.Background(), sk); err != nil {
+				t.Fatalf("Get: %v", err)
+			}
+			mock := (*mocks)[0]
+			mock.onSessionReady("uuid-old")
+			mock.closeFn = func() error {
+				mock.onSessionReady("uuid-late")
+				return nil
+			}
+			tc.close(mgr)
+			if !mock.wasClosed() {
+				t.Fatal("the backend was not closed")
+			}
+			if got := mgr.loadResumeID(sk); got != tc.want {
+				t.Errorf("resume ID after the close = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 

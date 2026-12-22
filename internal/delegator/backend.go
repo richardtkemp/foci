@@ -128,8 +128,10 @@ type Delegator interface {
 	// silent no-op.
 	RegisterPromptCancelListener(requestID string, fn func(reason string))
 
-	// SetOnSessionReady sets a callback fired once when the backend
-	// discovers its session ID. Used to persist the ID for resume-after-restart.
+	// SetOnSessionReady sets a callback fired when the backend learns its
+	// session ID, and possibly again with each later report of it (ccstream:
+	// at every init, also while closing). Used to persist the ID for
+	// resume-after-restart.
 	SetOnSessionReady(fn func(sessionID string))
 
 	// SetTypingFunc sets a callback to control the platform's typing indicator.

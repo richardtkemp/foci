@@ -463,6 +463,35 @@ func TestConversationModel_NewAndResetChatsFollowTheName(t *testing.T) {
 	}
 }
 
+// A hard reset interrupts the turn, and Claude Code then runs the input it had
+// queued: it reports its session id again while it closes (#3513). A message
+// that arrives meanwhile starts a new chat on the model name. It must not
+// resume the history the user just dropped, and on another model than the one
+// that history is cached for.
+func TestConversationModel_MessageDuringHardResetStartsFresh(t *testing.T) {
+	r := newModelRig(t)
+	r.turn(modelChat)
+	r.rel.set("opus", opus56)
+	r.restart()
+	r.turn(modelChat)
+	r.launches()
+
+	p := r.proc(modelChat)
+	id := p.SessionID()
+	p.closeFn = func() error {
+		p.onSessionReady(id)
+		r.turn(modelChat)
+		r.wantLaunch("opus", false)
+		return nil
+	}
+	if err := r.ag.ResetSessionHard(context.Background(), modelChat); err != nil {
+		t.Fatal(err)
+	}
+	if !p.wasClosed() {
+		t.Fatal("the reset did not close the process")
+	}
+}
+
 // Requirement 4: after a compaction the next turn runs on what the name means
 // now, in the same process: the prompt did not change and foci did not
 // restart. The compaction itself ran on the old model, and running background

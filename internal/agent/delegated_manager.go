@@ -378,6 +378,13 @@ type managedBackend struct {
 	// idle, and what it runs on until then is not recorded.
 	leaveModel atomic.Bool
 
+	// droppedBy is the backend instance a reset closed: the session ID it
+	// still reports while it closes is not saved (#3513), or the next launch
+	// would resume the dropped conversation. An instance, not a flag, because
+	// a launch that is retried puts a new one in the same managedBackend.
+	// Guarded by the manager's mu.
+	droppedBy delegator.Delegator
+
 	// Permission prompt gating. When a permission prompt is outstanding,
 	// incoming messages and injections must wait — the backend cannot
 	// process new input until the prompt is resolved.
@@ -1678,6 +1685,7 @@ func (m *DelegatedManager) closeManagedExact(sessionKey string, want *managedBac
 	}
 	delete(m.backends, sessionKey)
 	if clearResume {
+		mb.droppedBy = mb.be
 		m.clearResumeID(sessionKey)
 	}
 	m.mu.Unlock()
@@ -1870,8 +1878,18 @@ func (m *DelegatedManager) setBackendCallbacks(mb *managedBackend) {
 		})
 	}
 
-	mb.be.SetOnSessionReady(func(sessionID string) {
-		m.saveResumeID(sk(), sessionID)
+	// Fired at every init, not only the first: Claude Code sends one per run
+	// and per folded message, also while it closes. The key and the save are
+	// one step under m.mu, so neither a reset nor a remap can come between.
+	be := mb.be
+	be.SetOnSessionReady(func(sessionID string) {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if mb.droppedBy == be {
+			m.logger().Debugf("not saving session ID %s of %s: a reset dropped that conversation", sessionID, mb.sessionKey)
+			return
+		}
+		m.saveResumeID(mb.sessionKey, sessionID)
 	})
 
 	// Delivery tracking (#2050): persist unconsumed inputs, report consumed
@@ -1894,7 +1912,6 @@ func (m *DelegatedManager) setBackendCallbacks(mb *managedBackend) {
 	// completion.
 	if m.OpenAutonomousTurn != nil && !isBatch {
 		if setter, ok := delegator.As[delegator.TurnAdopter](mb.be); ok {
-			be := mb.be
 			setter.SetOnAutonomousOpen(func(triggers []string) {
 				m.OpenAutonomousTurn(sk(), be, triggers)
 			})
