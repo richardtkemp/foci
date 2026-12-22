@@ -559,6 +559,7 @@ func (b *Backend) OnResult(msg *ResultMessage) {
 	resultModel := b.lastModel
 	lastUsage := b.lastUsage
 	b.lastUsage = nil // reset for next turn
+	closing := b.closing
 	b.mu.Unlock()
 
 	// Pick context window from ModelUsage deterministically: prefer the
@@ -622,6 +623,14 @@ func (b *Backend) OnResult(msg *ResultMessage) {
 	result.Usage.OutputTokens = b.turnOutputTokens
 	b.stashedResult = result
 	b.stashedResultMsg = msg
+	// CC answers the interrupt of foci's own Close with this result, before it
+	// exits (live, 2.1.354: terminal_reason aborted_tools or
+	// aborted_streaming). It stays set for the turn: CC may still run a
+	// message it had queued, and that ask's success is not the turn's
+	// (#3511). An ask that finished as the close began reports "success".
+	if closing && msg.Subtype == "error_during_execution" {
+		b.turnCutByClose = true
+	}
 	b.redispatchInFlight = false
 	stateSeen := b.stateEventsSeen
 	b.turnMu.Unlock()

@@ -80,6 +80,7 @@ func (b *Backend) onTurnCompleted(params *turnCompletedParams) {
 	b.mu.Lock()
 	model := b.model
 	threadName := b.threadName
+	closing := b.facadeClosed
 	b.mu.Unlock()
 	model = qualifiedModel(model)
 
@@ -135,6 +136,12 @@ func (b *Backend) onTurnCompleted(params *turnCompletedParams) {
 		Usage:      usage,
 		Model:      model,
 		ThreadName: threadName,
+	}
+	// codex's answer to the interrupt of this facade's own Close
+	// (interruptOnClose) usually comes before completeClosedTurn: the turn was
+	// cut either way (#3511).
+	if closing && params.Turn.Status == "interrupted" {
+		result.Interrupted = delegator.TurnInterrupted(closedMidTurn)
 	}
 	b.completeTurn(result)
 }

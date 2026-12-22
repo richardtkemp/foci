@@ -717,7 +717,7 @@ func (b *Backend) finalizeExit(reason error) {
 		if turn != nil && turn.OnTurnComplete != nil {
 			var msg, cause string
 			if expected {
-				msg = "Session closed while turn was in flight"
+				msg = closedMidTurn
 				cause = msg
 			} else {
 				cause = fmt.Sprintf("CC process exited unexpectedly: %v", reason)

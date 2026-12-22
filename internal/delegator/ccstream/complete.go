@@ -93,6 +93,12 @@ func (b *Backend) tryPreAnswerRedispatch(turn *delegator.TurnEvents, result *del
 	if turn == nil || turn.PreAnswerNudgeFunc == nil || result == nil {
 		return false
 	}
+	b.turnMu.Lock()
+	cut := b.turnCutByClose
+	b.turnMu.Unlock()
+	if cut {
+		return false // no answer to verify, and stdin is closing
+	}
 	followUp := turn.PreAnswerNudgeFunc(result)
 	if followUp == "" {
 		return false
@@ -121,13 +127,23 @@ func (b *Backend) tryPreAnswerRedispatch(turn *delegator.TurnEvents, result *del
 	return true
 }
 
+// closedMidTurn is the notice of a turn foci's own Close cut.
+const closedMidTurn = "Session closed while turn was in flight"
+
 // completeTurn fires OnTurnComplete for the current turn with the stashed
 // result and resets turn state. Callers: onSessionIdle (the normal path) and
 // OnResult's legacy fallback when CC emits no session-state events. The claim
 // of turnEvents happens in one turnMu critical section, so a racing
 // finalizeExit (which claims the same way) fires at most one completion; the
 // agent layer's sync.Once is the hard backstop.
+//
+// A turn foci's own Close cut ends as interrupted here too, as finalizeExit
+// ends one whose process exits first (#3070): CC usually answers the close's
+// interrupt before it exits, so this path normally wins (#3511).
 func (b *Backend) completeTurn(reason string) {
+	b.mu.Lock()
+	closing := b.closing
+	b.mu.Unlock()
 	b.turnMu.Lock()
 	if !b.turnActive {
 		b.turnMu.Unlock()
@@ -140,6 +156,7 @@ func (b *Backend) completeTurn(reason string) {
 	cycles := b.turnCalls
 	modelReplied := b.turnModelReplied
 	autonomous := b.turnAutonomous
+	cut := b.turnCutByClose || (closing && result == nil)
 	b.turnEvents = nil
 	b.turnActive = false
 	b.turnAutonomous = false
@@ -159,6 +176,12 @@ func (b *Backend) completeTurn(reason string) {
 		// Idle with no result at all this turn (CC aborted before any ask
 		// cycle finished). Complete empty so the orchestrator releases.
 		result = &delegator.TurnResult{}
+	}
+	if cut {
+		result.Interrupted = delegator.TurnInterrupted(closedMidTurn)
+		if result.Text == "" {
+			result.Text = closedMidTurn
+		}
 	}
 	// A turn that ended on an API outage before any real model call replied
 	// did not run its input (#3355).

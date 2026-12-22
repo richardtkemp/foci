@@ -451,6 +451,9 @@ func (b *Backend) interruptOnClose() bool {
 	return true
 }
 
+// closedMidTurn is the cause of a turn the facade's own Close cut.
+const closedMidTurn = "codex session closed mid-turn"
+
 // completeClosedTurn completes, as interrupted, a turn still open after its
 // facade released its thread (#3166). The agent's turn waits for this
 // completion, not for the caller's ctx: before it, a direct spawn's batch
@@ -467,7 +470,7 @@ func (b *Backend) completeClosedTurn() {
 		return
 	}
 	b.completeTurn(&delegator.TurnResult{Text: text,
-		Interrupted: delegator.TurnInterrupted("codex session closed mid-turn")})
+		Interrupted: delegator.TurnInterrupted(closedMidTurn)})
 }
 
 // interruptTimeout bounds the wait for codex's turn/interrupt answer. Live

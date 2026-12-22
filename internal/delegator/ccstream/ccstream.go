@@ -220,6 +220,10 @@ type Backend struct {
 	// produced output, so an API failure later in it is not an outage that
 	// lost the whole turn (#3355).
 	turnModelReplied bool
+	// turnCutByClose is set when an ask of this turn was aborted while foci
+	// closes the process: the turn ends as interrupted, whatever result or
+	// idle follows before the exit (#3511).
+	turnCutByClose bool
 	// turnRowID is TurnEvents.TurnID for the turn currently open — the agent
 	// layer's durable turn identity, which the ledger adapter books this
 	// turn's calls on, and a subagent's on the turn that SPAWNED it (#1924).
