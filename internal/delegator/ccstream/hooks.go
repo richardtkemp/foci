@@ -68,8 +68,8 @@ import (
 //
 // Stop rules (#2089): when the agent has stop rules, the same helper is also
 // installed as a Stop hook with the rules in $FOCI_CC_STOP_RULES. It blocks the end
-// of a turn whose final text announces work while nothing was launched (see
-// internal/delegator/stoprule), and reports every verdict in its stdout, which
+// of a turn whose final text matches a rule, if the rule's when-check agrees
+// (see internal/delegator/stoprule), and reports every verdict in its stdout, which
 // handleHookResponse logs as stop_rule_eval. No rules, no Stop hook.
 // ---------------------------------------------------------------------------
 
@@ -390,7 +390,7 @@ type hookScriptOutput struct {
 //
 // Three filter layers before dispatch:
 //  1. Hook event must be PreToolUse, PostToolUse, PostToolUseFailure or
-//     PermissionDenied (Stop is diverted first to logStopVerdict) —
+//     PermissionDenied (Stop is diverted first to logStopVerdicts) —
 //     lifecycle hooks are silently ignored.
 //  2. Install ID must match this backend's install ID. When user hooks
 //     coexist with foci's via flagSettings + userSettings merging, each
@@ -408,7 +408,7 @@ func (b *Backend) handleHookResponse(raw json.RawMessage) {
 		return
 	}
 	if env.HookEvent == eventStop {
-		b.logStopVerdict(env.Stdout)
+		b.logStopVerdicts(env.Stdout)
 		return
 	}
 	switch env.HookEvent {
@@ -614,38 +614,36 @@ func (b *Backend) handleHookResponse(raw json.RawMessage) {
 	}
 }
 
-// stopVerdict is the part of foci-cc-hook's Stop stdout (stopOutput in
+// stopVerdicts is the part of foci-cc-hook's Stop stdout (stopOutput in
 // cmd/foci-cc-hook/main.go) that foci logs.
-type stopVerdict struct {
-	InstallID string `json:"install_id"`
-	Decision  string `json:"decision"`
-	Result    string `json:"stop_result"`
-	Rule      string `json:"stop_rule"`
-	Excerpt   string `json:"stop_excerpt"`
-	Launches  int    `json:"stop_launches"`
-	Error     string `json:"stop_error"`
+type stopVerdicts struct {
+	InstallID string             `json:"install_id"`
+	Verdicts  []stoprule.Verdict `json:"stop_verdicts"`
 }
 
-// logStopVerdict logs one Stop-rule evaluation (#2089): every fire and every
-// pass, so the rules' hit rate can be measured before they are tightened. A
-// Stop hook_response from anyone else's hook is dropped by the install ID.
-func (b *Backend) logStopVerdict(stdout string) {
-	var v stopVerdict
-	if stdout == "" || json.Unmarshal([]byte(stdout), &v) != nil {
+// logStopVerdicts logs a Stop-rule evaluation (#2089), one line per rule whose
+// text matched or one plain pass: every fire and every pass, so the rules' hit
+// rate can be measured before they are tightened. A Stop hook_response from
+// anyone else's hook is dropped by the install ID.
+func (b *Backend) logStopVerdicts(stdout string) {
+	var out stopVerdicts
+	if stdout == "" || json.Unmarshal([]byte(stdout), &out) != nil {
 		return
 	}
 	b.mu.Lock()
-	ours := b.hookInstallID != "" && v.InstallID == b.hookInstallID
+	ours := b.hookInstallID != "" && out.InstallID == b.hookInstallID
 	b.mu.Unlock()
 	if !ours {
 		return
 	}
-	if v.Error != "" {
-		b.logger().Warnf("stop_rule_eval result=%s rule=%s error=%q excerpt=%q", v.Result, v.Rule, v.Error, v.Excerpt)
-		return
+	for _, v := range out.Verdicts {
+		blocked := v.Result == stoprule.ResultFire
+		if v.Err != "" {
+			b.logger().Warnf("stop_rule_eval result=%s rule=%s blocked=%t error=%q excerpt=%q", v.Result, v.Rule, blocked, v.Err, v.Excerpt)
+			continue
+		}
+		b.logger().Infof("stop_rule_eval result=%s rule=%s blocked=%t excerpt=%q", v.Result, v.Rule, blocked, v.Excerpt)
 	}
-	b.logger().Infof("stop_rule_eval result=%s rule=%s blocked=%t launches=%d excerpt=%q",
-		v.Result, v.Rule, v.Decision == "block", v.Launches, v.Excerpt)
 }
 
 // endDeniedCall closes out a main-thread tool call that was refused: by a

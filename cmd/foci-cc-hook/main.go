@@ -24,10 +24,11 @@
 //
 // When an agent has stop rules (internal/delegator/stoprule, #2089) foci also
 // installs it as a Stop hook, with the rules in $FOCI_CC_STOP_RULES (env, #2414). On Stop it
-// evaluates the turn's final text and transcript and writes a stopOutput:
-// decision="block" plus a reason when a rule fires (CC then continues the
+// evaluates the turn's final text, running the when-check of a rule whose text
+// matches as a bash child (like a pretool rule's, it fails open), and writes a
+// stopOutput: decision="block" plus a reason when a rule fires (CC then continues the
 // turn with the reason as a "Stop hook feedback" user message, verified live
-// on CC 2.1.280), and in every case the verdict fields foci logs.
+// on CC 2.1.280), and in every case the verdicts foci logs.
 //
 // The helper always exits 0 regardless of parse errors — CC uses
 // exit codes to gate tool execution (exit 2 blocks), so we must not
@@ -120,7 +121,8 @@ type hookInput struct {
 	// DurationMS is the tool call's runtime, sent on PostToolUse and
 	// PostToolUseFailure (verified in the CC 2.1.286 bundle); 0 when absent.
 	DurationMS int64 `json:"duration_ms,omitempty"`
-	// Cwd is the session's working directory; pretool rules can match it.
+	// Cwd is the session's working directory; pretool rules can match it, and
+	// when-checks run in it.
 	Cwd string `json:"cwd,omitempty"`
 	// Reason is PermissionDenied's only extra field: why CC's auto-mode
 	// classifier refused the call (#2184; CC 2.1.289 bundle).
@@ -178,18 +180,15 @@ type hookSpecific struct {
 
 // stopOutput is what the helper writes on Stop. Decision and Reason are the
 // part CC acts on (a block continues the turn with Reason shown to the
-// agent); the rest is the verdict foci's handleHookResponse logs. Keep the
+// agent); the rest is what foci's handleHookResponse logs. Keep the
 // field names aligned with internal/delegator/ccstream.
 type stopOutput struct {
 	Decision  string `json:"decision,omitempty"`
 	Reason    string `json:"reason,omitempty"`
 	HookEvent string `json:"hook_event"`
 	InstallID string `json:"install_id,omitempty"`
-	Result    string `json:"stop_result"`
-	Rule      string `json:"stop_rule,omitempty"`
-	Excerpt   string `json:"stop_excerpt,omitempty"`
-	Launches  int    `json:"stop_launches,omitempty"`
-	Error     string `json:"stop_error,omitempty"`
+	// Verdicts has one entry per rule whose text matched, or one plain pass.
+	Verdicts []stoprule.Verdict `json:"stop_verdicts"`
 }
 
 // parseInstallID extracts the value of the --install flag from argv.
@@ -248,25 +247,25 @@ func handle(args []string, body []byte) (any, bool) {
 // rules, or rules that don't decode, it passes: a broken rule set must never
 // hold a turn open.
 func stopFor(args []string, in hookInput) stopOutput {
-	out := stopOutput{HookEvent: eventStop, InstallID: parseInstallID(args), Result: stoprule.ResultPass}
-	enc := os.Getenv(stopRulesEnv)
-	if enc == "" {
-		return out
+	out := stopOutput{HookEvent: eventStop, InstallID: parseInstallID(args)}
+	var rules []stoprule.Rule
+	if enc := os.Getenv(stopRulesEnv); enc != "" {
+		var err error
+		if rules, err = stoprule.Decode(enc); err != nil {
+			out.Verdicts = []stoprule.Verdict{{Result: stoprule.ResultPassError, Err: "decode stop rules: " + err.Error()}}
+			return out
+		}
 	}
-	rules, err := stoprule.Decode(enc)
-	if err != nil {
-		out.Error = "decode stop rules: " + err.Error()
-		return out
-	}
-	v := stoprule.Evaluate(rules, stoprule.Input{
+	res := stoprule.Evaluate(rules, stoprule.Input{
 		Text:           in.LastAssistantMessage,
 		StopHookActive: in.StopHookActive,
 		TranscriptPath: in.TranscriptPath,
 		PromptID:       in.PromptID,
+		Cwd:            in.Cwd,
 	})
-	out.Result, out.Rule, out.Excerpt, out.Launches, out.Error = v.Result, v.Rule, v.Excerpt, v.Launches, v.Err
-	if v.Block() {
-		out.Decision, out.Reason = "block", v.Reason
+	out.Verdicts = res.Verdicts
+	if res.Block {
+		out.Decision, out.Reason = "block", res.Reason
 	}
 	return out
 }
@@ -340,7 +339,7 @@ func applyRules(out *hookOutput, encoded string, call pretool.Call) {
 		return
 	}
 	res := pretool.Match(rules, call)
-	// Each error is short: runWhen keeps at most 512 bytes of stderr.
+	// Each error is short: a when-check keeps at most 512 bytes of stderr.
 	for _, e := range res.WhenErrors {
 		out.WhenErrors = append(out.WhenErrors, e.Error())
 	}

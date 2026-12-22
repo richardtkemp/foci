@@ -975,7 +975,8 @@ func TestHandleHookResponse_PostToolNudgeSkipsEmpty(t *testing.T) {
 }
 
 // TestHandleHookResponse_StopVerdictLogged proves every Stop verdict from our
-// own hook is logged as stop_rule_eval (fire and pass alike, #2089), and a
+// own hook is logged as stop_rule_eval (fire and pass alike, #2089), one line
+// per rule whose text matched, with a when-check's failure (#3454), and a
 // Stop hook_response from another install is not.
 //
 // Not parallel: captureDebugLog is process-global.
@@ -983,17 +984,19 @@ func TestHandleHookResponse_StopVerdictLogged(t *testing.T) {
 	buf := captureDebugLog(t)
 	b := &Backend{hookInstallID: "install-s"}
 	for _, stdout := range []string{
-		`{"decision":"block","reason":"r","hook_event":"Stop","install_id":"install-s","stop_result":"fire","stop_rule":"announce","stop_excerpt":"I'm starting"}`,
-		`{"hook_event":"Stop","install_id":"install-s","stop_result":"pass","stop_excerpt":"all done"}`,
-		`{"hook_event":"Stop","install_id":"someone-else","stop_result":"fire","stop_rule":"theirs"}`,
+		`{"decision":"block","reason":"r","hook_event":"Stop","install_id":"install-s","stop_verdicts":[{"result":"pass_when","rule":"quiet","excerpt":"q"},{"result":"pass_error","rule":"broken","excerpt":"b","error":"exit status 2"},{"result":"fire","rule":"announce","excerpt":"I'm starting"}]}`,
+		`{"hook_event":"Stop","install_id":"install-s","stop_verdicts":[{"result":"pass","excerpt":"all done"}]}`,
+		`{"hook_event":"Stop","install_id":"someone-else","stop_verdicts":[{"result":"fire","rule":"theirs"}]}`,
 	} {
 		env, _ := json.Marshal(hookResponseEnvelope{HookEvent: "Stop", Stdout: stdout})
 		b.handleHookResponse(env)
 	}
 	got := buf.String()
 	for _, want := range []string{
-		`stop_rule_eval result=fire rule=announce blocked=true launches=0 excerpt="I'm starting"`,
-		`stop_rule_eval result=pass rule= blocked=false launches=0 excerpt="all done"`,
+		`stop_rule_eval result=pass_when rule=quiet blocked=false excerpt="q"`,
+		`stop_rule_eval result=pass_error rule=broken blocked=false error="exit status 2" excerpt="b"`,
+		`stop_rule_eval result=fire rule=announce blocked=true excerpt="I'm starting"`,
+		`stop_rule_eval result=pass rule= blocked=false excerpt="all done"`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Errorf("log missing %q:\n%s", want, got)

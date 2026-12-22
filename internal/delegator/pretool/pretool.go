@@ -215,8 +215,8 @@ func ValidateLayer(rules []Rule) error {
 			return fmt.Errorf("pretool_rules %q: cwd: %w", r.Name, err)
 		}
 		if r.When != "" {
-			if err := parsesAsBash(r.When); err != nil {
-				return fmt.Errorf("pretool_rules %q: when: %w", r.Name, err)
+			if err := ValidateWhen(r.When); err != nil {
+				return fmt.Errorf("pretool_rules %q: %w", r.Name, err)
 			}
 		}
 	}

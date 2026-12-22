@@ -60,4 +60,4 @@ reason = "Force-pushing is not allowed. Push normally, or ask the user."
 
 Every deny is logged as `pretool_rule_deny`.
 
-For the end-of-turn sibling, **stop rules** (which block a turn that ends with a "starting X now" reply and no background job launched), see `docs/CONFIG.md` → "Stop rules".
+For the end-of-turn sibling, **stop rules** (which block the end of a turn whose final reply matches a pattern), see `docs/CONFIG.md` → "Stop rules". A stop rule's `when` works like the one above, but reads the turn: `$STOP_MATCH`, `$STOP_TEXT`, `$STOP_TRANSCRIPT_PATH`, `$STOP_PROMPT_ID`. Without a `when`, the text match alone blocks. Every evaluation is logged as `stop_rule_eval`.

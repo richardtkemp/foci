@@ -426,12 +426,15 @@ system_files = [
 # action = "deny"                          # only "deny" is supported (the default)
 # enabled = false                          # switch off this rule, or a preinstalled one by name
 #
-# Stop rules have no [cc_backend] layer: set them per agent. A final reply
-# matching text, from a turn that launched no background job, blocks the stop:
-# [[agents.backend_config.stop_rules]]
-# name = "announce_start"
-# text = ['(?i)\bstarting .{1,40} now\b']  # regexes on the final reply; any may match
-# reason = 'Your reply says "{match}", but nothing is running. Start it now, or say plainly that it is deferred.'
+# Stop rules: a final reply matching text blocks the end of the turn, at most
+# once per turn. Global here; an agent overrides or adds by name in
+# [[agents.backend_config.stop_rules]]. See docs/CONFIG.md "Stop rules", which
+# also has announce_start (work announced, but nothing started):
+# [[cc_backend.stop_rules]]
+# name = "no_shall_i"
+# text = ['(?i)\bshall I (go ahead|proceed)\?']  # regexes on the final reply; any may match
+# when = '[ ! -e /tmp/ask-first ]'         # bash run after the text matches; exit 0 blocks
+# reason = 'You ended with "{match}". Do the work now.'
 # enabled = false                          # switch the rule off without deleting it
 
 # ─── opencode backend ────────────────────────────────────────────────

@@ -2087,7 +2087,7 @@ Check rules offline with `foci pretool list --agent <id>` and `foci pretool test
 
 #### Stop rules — `[[cc_backend.stop_rules]]` and `[[agents.backend_config.stop_rules]]`
 
-`claude-code` agents can check the end of each turn. If the turn's final reply matches a rule's `text`, and the turn launched no background job (a `run_in_background` Bash call or a background subagent), foci blocks the stop. The agent gets the rule's `reason` and carries on with the same turn. This catches a reply like "starting the build now" that ends the turn with nothing started (#2089).
+`claude-code` agents can check the end of each turn. If the turn's final reply matches a rule's `text`, foci blocks the stop. The agent gets the rule's `reason` and carries on with the same turn. A rule can also have a `when` check, a bash script that decides whether the match counts. foci adds no condition of its own: a rule with no `when` blocks on the text alone (#3454).
 
 A turn is blocked at most once. After a block, the next stop in that turn is always allowed.
 
@@ -2095,17 +2095,17 @@ No rules ship preinstalled. Rules come from two layers, merged by name the same 
 
 ```toml
 [[cc_backend.stop_rules]]   # or [[agents.backend_config.stop_rules]] for one agent
-name = "announce_start"
+name = "no_shall_i"
 # Regexes matched against the final reply; any one may match. Use (?i) for case-insensitive.
 # ''' strings keep backslashes literal and may contain a single quote.
-text = [
-  '''(?i)\b(I'm|I am|I will|I'll) (now )?(start|kick|launch|send|run)(ing)?\b''',
-  '(?i)\bstarting .{1,40} now\b',
-]
-# Optional. {match} is replaced by the text that matched. Without a reason, foci uses:
-# 'Your reply says you are starting something ("{match}"), but nothing is running.
-#  Start it now, or say plainly that it is deferred.'
-reason = 'Your reply says "{match}", but nothing is running. Start it now, or say plainly that it is deferred.'
+text = ['(?i)\bshall I (go ahead|proceed)\?', '(?i)\bwant me to (go ahead|proceed)\?']
+# Optional. A bash script run only after the text matches: exit 0 = the rule applies.
+when = '[ ! -e /tmp/ask-first ]'
+# Optional. {match} is replaced by the text that matched, and {name} by the rule's name.
+# Without a reason, foci uses:
+# 'Your reply says "{match}", which the stop rule {name} does not allow at the end of a turn.
+#  Put that right, then finish.'
+reason = 'You ended with "{match}". Do the work now.'
 # enabled = false switches the rule off without deleting it.
 ```
 
@@ -2113,13 +2113,79 @@ To change a global rule for one agent, repeat its `name` in that agent's layer w
 
 ```toml
 [[agents.backend_config.stop_rules]]
-name = "announce_start"
-enabled = false            # this agent opts out; or set a new reason/text instead
+name = "no_shall_i"
+enabled = false            # this agent opts out; or set a new reason/text/when instead
 ```
 
-Names must be unique within a layer. Every pattern must compile and must not be empty. A layer may leave out `text` when it overrides a rule another layer defines, but every enabled rule must have `text` after the merge, or the config does not load. An unknown key is a config load error, as it is for `pretool_rules`.
+Names must be unique within a layer. Every pattern must compile and must not be empty, and a `when` must parse as bash. A layer may leave out `text` when it overrides a rule another layer defines, but every enabled rule must have `text` after the merge, or the config does not load. An unknown key is a config load error, as it is for `pretool_rules`.
 
-The patterns are a heuristic, so expect false positives. Every evaluation is logged as `stop_rule_eval`, with the outcome, the rule, the number of launches and a short excerpt. The outcomes are `fire` (blocked), `pass` (no rule matched), `pass_launched` (matched, but the turn launched background work), `pass_active` (already blocked once this turn) and `pass_error` (matched, but the transcript could not be read; this one logs at WARN). Grep for them to measure a rule before tightening it. Rules are re-read from the config file at each CC launch, the same way as `pretool_rules`.
+**The `when` check** has the same outcomes and time limits as a pretool rule's: exit 0 means the rule applies, exit 1 means it does not, and any other result (another exit status, a timeout after 2 s, bash not starting) **fails open**. The turn then ends normally and foci logs a warning. All checks for one stop share 5 s. The check runs once for each distinct text the rule matched, until one run exits 0. It gets:
+
+| Name | Value |
+|---|---|
+| `$0` | the rule's name |
+| `$STOP_MATCH` | the text that matched |
+| `$STOP_TEXT`, and stdin | the whole final reply |
+| `$STOP_TRANSCRIPT_PATH` | the session's Claude Code transcript (JSONL) |
+| `$STOP_PROMPT_ID` | the id of the prompt that began the turn. The turn is the part of the transcript from the first line with that `promptId` |
+| `$STOP_CWD`, and the working directory | the session's working directory |
+
+It runs at the end of the turn, so keep it read-only.
+
+**Example: work announced but not started.** `announce_start` catches a reply like "I'm starting the build now" that ends the turn with nothing started (#2089). Its `when` holds the rule's two conditions, and you can change them there. The phrase must be the agent's own words, not a quotation. And no call in the turn may have started background work: a background Bash call, a background subagent, a Monitor, or a background `foci_spawn`. It needs `jq`.
+
+```toml
+[[cc_backend.stop_rules]]
+name = "announce_start"
+text = [
+  '''(?i)\b(I'm|I am) (now )?(starting|launching|kicking off|dispatching|sending|running|firing)\b''',
+  '''(?i)\bI'll (now|immediately) (start|launch|kick off|dispatch|send|run|fire)\b''',
+  '''(?i)\b(I'm|I am) (starting|launching|kicking off|dispatching|firing) .{1,40} now\b''',
+]
+reason = 'Your reply says you are starting something ("{match}"), but nothing is running. Start it now, or say plainly that it is deferred.'
+when = '''
+# Exit 0 (block) only if the reply says it in its own words and the turn launched nothing.
+set -o pipefail
+
+# 1. Is the phrase still there once quoted text is cut out: code blocks,
+#    blockquotes, `code`, and text in double, curly or single quotes?
+own=$(jq -n '
+  def cut(re): gsub(re; "\u0001");
+  env.STOP_TEXT
+  | cut("(?:\\A|(?<=\n))[ \t]*(?<f>```+|~~~+)[\\s\\S]*?(?:\n[ \t]*\\k<f>|\\z)")
+  | cut("(?:\\A|(?<=\n))[ \t]*>[^\n]*")
+  | cut("(?<t>`+)(?:[^`\n]|\n(?![ \t]*\n))+?\\k<t>")
+  | cut("(?<!\\w)\"(?:[^\"\n]|\n(?![ \t]*\n))+\"(?!\\w)")
+  | cut("“[^”]*”")
+  | cut("(?<!\\w)‘[^\n]*?’(?!\\w)")
+  | cut("(?<!\\w)\u0027[^\n]*?\u0027(?!\\w)")
+  | contains(env.STOP_MATCH)') || exit 2
+[ "$own" = true ] || exit 1
+
+# 2. Did a call in this turn report background work? The turn runs from the
+#    first transcript line with its prompt id to the end.
+[ -n "$STOP_PROMPT_ID" ] || { echo "no prompt id" >&2; exit 2; }
+from=$(grep -n -m1 -F "\"promptId\":\"$STOP_PROMPT_ID\"" "$STOP_TRANSCRIPT_PATH" | cut -d: -f1) ||
+  { echo "turn not found in the transcript" >&2; exit 2; }
+launched=$(tail -n "+$from" "$STOP_TRANSCRIPT_PATH" | jq -nR '
+  [inputs | fromjson? | select(.isSidechain != true)] as $turn
+  | ([$turn[] | select(.type == "assistant") | .message.content | arrays[] | select(.type == "tool_use")
+      | {(.id): (if .name == "Bash" and (.input.command // "" | test("(^|[\\s;&|(])foci_spawn\\s")) then "spawn" else .name end)}]
+     | add // {}) as $call
+  | any($turn[] | select(.type == "user") | (.toolUseResult | objects // {}) as $r
+        | .message.content | arrays[] | select(.type == "tool_result")
+        | $call[.tool_use_id] as $name | (.content | tostring) as $out
+        # Background Bash; a background subagent; Monitor.
+        | ($r.backgroundTaskId // "") != "" or $r.isAsync == true or $r.status == "async_launched"
+          or ($name == "Monitor" and ($r.taskId // "") != "")
+          # foci_spawn: any line of its start message, as its output is often piped through head or tail.
+          or ($name == "spawn" and ($out | test("started in background\\.|QUEUED, not started|Spawn: spawn-|Background ID: ")));
+        .)') || exit 2
+[ "$launched" = false ]
+'''
+```
+
+The patterns are a heuristic, so expect false positives. Every evaluation is logged as `stop_rule_eval`: one line for each rule whose text matched, with the outcome, the rule, whether it blocked and a short excerpt, or one `pass` line when no rule matched. The outcomes are `fire` (blocked), `pass` (no rule matched), `pass_when` (the text matched, but the `when` check said no), `pass_active` (the text matched, but the turn was already blocked once) and `pass_error` (the text matched, but the `when` check failed; this one logs at WARN, with the error). Grep for them to measure a rule before tightening it. Rules are re-read from the config file at each CC launch, the same way as `pretool_rules`.
 
 ### Available backends
 

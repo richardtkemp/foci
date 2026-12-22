@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -49,6 +50,10 @@ import (
 //     ENV, so a non-interactive bash sources nothing first.
 //
 // Its stdout is discarded; stderr is kept (truncated) for the error report.
+//
+// Stop rules (internal/delegator/stoprule) have a when-check too, run by the
+// same Checks with the same outcomes and limits; its script reads the turn
+// instead of a call, and that package documents what it gets.
 
 // Time limits. Only tests set them, before any check runs: to shrink one that is
 // under test, or, where a check's verdict is (cmd/foci runs real checks through
@@ -57,7 +62,7 @@ import (
 var (
 	// WhenTimeout bounds one run of a when-check.
 	WhenTimeout = 2 * time.Second
-	// WhenBudget bounds all when-checks for one call. CC kills the hook at
+	// WhenBudget bounds all when-checks for one hook call. CC kills the hook at
 	// hookTimeoutSeconds (10s, ccstream), and a killed hook reports nothing,
 	// so the whole evaluation has to finish well inside that.
 	WhenBudget = 5 * time.Second
@@ -74,6 +79,15 @@ const (
 // errWhenTimeout is the cause of a when-check's own timeout.
 var errWhenTimeout = errors.New("when-check timeout")
 
+// ValidateWhen checks that a when-check parses as bash, with the same parser
+// Parse uses.
+func ValidateWhen(script string) error {
+	if err := parsesAsBash(script); err != nil {
+		return fmt.Errorf("when: %w", err)
+	}
+	return nil
+}
+
 // WhenError is a when-check that failed open: the call was not denied by it.
 type WhenError struct {
 	Rule string
@@ -84,18 +98,28 @@ func (e WhenError) Error() string { return fmt.Sprintf("rule %s: when: %v", e.Ru
 
 var envNameRe = regexp.MustCompile(`[^A-Z0-9_]`)
 
-// whenEnv builds the script's environment from the hook's own.
-func whenEnv(c Call, fields map[string]json.RawMessage) []string {
+// checkVarPrefixes are the names a when-check's own variables start with. One
+// inherited from the hook's environment would read as a fact about the call.
+var checkVarPrefixes = []string{"TOOL_", "CMD_", "STOP_"}
+
+// hookEnv is the hook's own environment as a when-check inherits it.
+func hookEnv() []string {
 	var env []string
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
 		// PWD would name the hook's directory, not the call's; bash sets it.
-		if k == "BASH_ENV" || k == "ENV" || k == "PWD" || strings.HasPrefix(k, "TOOL_") || strings.HasPrefix(k, "CMD_") {
+		if k == "BASH_ENV" || k == "ENV" || k == "PWD" ||
+			slices.ContainsFunc(checkVarPrefixes, func(p string) bool { return strings.HasPrefix(k, p) }) {
 			continue
 		}
 		env = append(env, kv)
 	}
-	env = append(env, "TOOL_NAME="+c.Tool, "TOOL_INPUT="+string(c.Input), "TOOL_CWD="+c.Cwd)
+	return env
+}
+
+// callEnv is the when-check environment for a tool call.
+func callEnv(c Call, fields map[string]json.RawMessage) []string {
+	env := []string{"TOOL_NAME=" + c.Tool, "TOOL_INPUT=" + string(c.Input), "TOOL_CWD=" + c.Cwd}
 	for field, raw := range fields {
 		var s string
 		if json.Unmarshal(raw, &s) != nil {
@@ -146,27 +170,54 @@ func absDir(dir string, known bool, cwd string) string {
 	return filepath.Join(cwd, dir)
 }
 
-// runWhen runs one when-check. deny is true iff it exited 0; err is set for
-// every outcome other than exit 0 or exit 1.
-func runWhen(ctx context.Context, rule, script string, args []string, c Call, env []string) (deny bool, err error) {
-	if c.Cwd != "" {
-		if st, serr := os.Stat(c.Cwd); serr != nil || !st.IsDir() {
-			return false, fmt.Errorf("cwd %q is not a directory", c.Cwd)
+// Checks runs the when-checks of one hook call, all inside one time budget
+// that starts when it is made. Close releases it.
+type Checks struct {
+	cwd    string
+	stdin  []byte
+	env    []string
+	budget context.Context
+	cancel context.CancelFunc
+}
+
+// NewChecks prepares the when-checks for one hook call: each runs in cwd (the
+// hook's own directory when empty) with stdin as its input and env added to
+// the hook's own environment.
+func NewChecks(cwd string, stdin []byte, env []string) *Checks {
+	c := &Checks{cwd: cwd, stdin: stdin, env: append(hookEnv(), env...)}
+	c.budget, c.cancel = context.WithTimeout(context.Background(), WhenBudget)
+	return c
+}
+
+// Close ends the budget.
+func (c *Checks) Close() { c.cancel() }
+
+// Run runs rule's when-check with args as its positional parameters and env
+// added to its environment. applies is true iff it exited 0; err is set for
+// every outcome other than exit 0 or exit 1. A check that would start after
+// the budget is spent is reported, not run.
+func (c *Checks) Run(rule, script string, args, env []string) (applies bool, err error) {
+	if c.budget.Err() != nil {
+		return false, fmt.Errorf("not run: the call's %s budget for when-checks is spent", WhenBudget)
+	}
+	if c.cwd != "" {
+		if st, serr := os.Stat(c.cwd); serr != nil || !st.IsDir() {
+			return false, fmt.Errorf("cwd %q is not a directory", c.cwd)
 		}
 	}
 	// The cause tells the two limits apart: it is errWhenTimeout only if this
 	// check's own timeout fired first, and the budget's error if the call's
 	// budget (the parent) ran out first (#2132).
-	ctx, cancel := context.WithTimeoutCause(ctx, WhenTimeout, errWhenTimeout)
+	ctx, cancel := context.WithTimeoutCause(c.budget, WhenTimeout, errWhenTimeout)
 	defer cancel()
 	// Raw exec, not procx.Spawn: this runs in foci-cc-hook (a child of CC,
 	// which foci-gw already spawned without the secret groups) and in the
 	// foci CLI, never in foci-gw. procx would also link its sqlite and log
 	// dependencies into the per-call hook helper.
 	cmd := exec.CommandContext(ctx, "bash", append([]string{"-c", script, rule}, args...)...) //nolint:forbidigo // see above
-	cmd.Dir = c.Cwd
-	cmd.Env = env
-	cmd.Stdin = bytes.NewReader(c.Input)
+	cmd.Dir = c.cwd
+	cmd.Env = slices.Concat(c.env, env)
+	cmd.Stdin = bytes.NewReader(c.stdin)
 	var stderr capped
 	cmd.Stderr = &stderr
 	// Own process group, killed whole on timeout, so a pipeline or a

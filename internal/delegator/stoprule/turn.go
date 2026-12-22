@@ -1,134 +1,10 @@
 package stoprule
 
 import (
-	"bufio"
-	"bytes"
-	"encoding/json"
-	"errors"
-	"io"
-	"os"
 	"unicode/utf8"
+
+	"foci/internal/delegator/pretool"
 )
-
-// ErrTurnNotFound means the transcript has no user entry carrying the Stop
-// payload's prompt_id, so the turn's extent is unknown. Callers fail open.
-var ErrTurnNotFound = errors.New("turn start not found in transcript")
-
-// transcriptEntry is the part of a CC transcript JSONL line the scan reads.
-// Shapes verified live on CC 2.1.280 (#2089): a turn's user entries (the
-// prompt, its tool_results and any Stop-hook feedback) carry the Stop
-// payload's prompt_id as promptId; assistant entries carry none.
-type transcriptEntry struct {
-	Type        string `json:"type"`
-	PromptID    string `json:"promptId"`
-	IsSidechain bool   `json:"isSidechain"`
-	Message     struct {
-		Content json.RawMessage `json:"content"`
-	} `json:"message"`
-	ToolUseResult json.RawMessage `json:"toolUseResult"`
-}
-
-type contentBlock struct {
-	Type      string          `json:"type"`
-	ID        string          `json:"id"`
-	ToolUseID string          `json:"tool_use_id"`
-	Input     json.RawMessage `json:"input"`
-}
-
-// backgroundResult is the toolUseResult of a call that started background
-// work. Verified live on CC 2.1.280: a run_in_background Bash result has
-// backgroundTaskId; an Agent call that backgrounded (the Agent tool's
-// default, with no run_in_background in its input) has
-// status "async_launched" and isAsync true.
-type backgroundResult struct {
-	BackgroundTaskID string `json:"backgroundTaskId"`
-	Status           string `json:"status"`
-	IsAsync          bool   `json:"isAsync"`
-}
-
-func (r backgroundResult) launched() bool {
-	return r.BackgroundTaskID != "" || r.IsAsync || r.Status == "async_launched"
-}
-
-// TurnLaunches reads a CC transcript and returns the tool_use ids of the
-// background jobs launched in the turn that began with promptID: a call
-// whose input sets run_in_background, or whose result reports background
-// work. It returns ErrTurnNotFound if no user entry carries promptID.
-func TurnLaunches(r io.Reader, promptID string) ([]string, error) {
-	if promptID == "" {
-		return nil, ErrTurnNotFound
-	}
-	pid := []byte(promptID)
-	br := bufio.NewReader(r)
-	inTurn := false
-	seen := map[string]bool{}
-	var ids []string
-	add := func(id string) {
-		if !seen[id] {
-			seen[id] = true
-			ids = append(ids, id)
-		}
-	}
-	for {
-		line, err := br.ReadBytes('\n')
-		if len(line) > 0 {
-			// Lines before the turn only matter if they may be its start; the
-			// transcript also holds multi-KB attachment lines not worth decoding.
-			if inTurn || bytes.Contains(line, pid) {
-				var e transcriptEntry
-				if json.Unmarshal(line, &e) == nil && !e.IsSidechain {
-					if !inTurn && e.Type == "user" && e.PromptID == promptID {
-						inTurn = true
-					}
-					if inTurn {
-						scanEntry(e, add)
-					}
-				}
-			}
-		}
-		if err == io.EOF {
-			break
-		}
-		if err != nil {
-			return nil, err
-		}
-	}
-	if !inTurn {
-		return nil, ErrTurnNotFound
-	}
-	return ids, nil
-}
-
-func scanEntry(e transcriptEntry, add func(string)) {
-	var blocks []contentBlock
-	if json.Unmarshal(e.Message.Content, &blocks) != nil {
-		return // string content: a prompt, no tool calls
-	}
-	switch e.Type {
-	case "assistant":
-		for _, b := range blocks {
-			if b.Type != "tool_use" {
-				continue
-			}
-			var in struct {
-				RunInBackground bool `json:"run_in_background"`
-			}
-			if json.Unmarshal(b.Input, &in) == nil && in.RunInBackground {
-				add(b.ID)
-			}
-		}
-	case "user":
-		var res backgroundResult
-		if len(e.ToolUseResult) == 0 || json.Unmarshal(e.ToolUseResult, &res) != nil || !res.launched() {
-			return
-		}
-		for _, b := range blocks {
-			if b.Type == "tool_result" {
-				add(b.ToolUseID)
-			}
-		}
-	}
-}
 
 // Input is what the Stop hook knows when it evaluates.
 type Input struct {
@@ -138,73 +14,132 @@ type Input struct {
 	StopHookActive bool
 	TranscriptPath string
 	PromptID       string
+	// Cwd is the session's working directory.
+	Cwd string
 }
 
 // Result values for Verdict.Result, as logged.
 const (
-	ResultPass         = "pass"          // no rule matched
-	ResultFire         = "fire"          // matched, nothing launched: block
-	ResultPassLaunched = "pass_launched" // matched, but the turn launched background work
-	ResultPassActive   = "pass_active"   // stop_hook_active: this turn was already blocked once
-	ResultPassError    = "pass_error"    // matched, but the turn could not be read: fail open
+	ResultPass       = "pass"        // no rule's text matched
+	ResultFire       = "fire"        // the rule applied: block
+	ResultPassWhen   = "pass_when"   // the text matched, but the rule's when-check said no
+	ResultPassActive = "pass_active" // the text matched, but this turn was already blocked once
+	ResultPassError  = "pass_error"  // the text matched, but the when-check failed: fail open
 )
 
-// Verdict is Evaluate's decision.
+// Verdict is what one rule decided about a Stop. The JSON is how foci-cc-hook
+// reports it to foci, which logs it.
 type Verdict struct {
-	Result string
+	Result string `json:"result"`
 	// Rule names the matching rule; empty on ResultPass.
-	Rule string
-	// Excerpt is the matched text, or on a pass the tail of the final text.
-	Excerpt  string
-	Launches int
-	// Reason is the block reason; set only on ResultFire.
-	Reason string
-	// Err explains ResultPassError.
-	Err string
+	Rule string `json:"rule,omitempty"`
+	// Excerpt is the matched text, or on ResultPass the tail of the final text.
+	Excerpt string `json:"excerpt,omitempty"`
+	// Err is the first when-check failure, always set on ResultPassError. A
+	// rule can still fire on another of its matches.
+	Err string `json:"error,omitempty"`
 }
 
-// Block reports whether the stop must be blocked.
-func (v Verdict) Block() bool { return v.Result == ResultFire }
+// Outcome is Evaluate's decision.
+type Outcome struct {
+	// Verdicts has one entry per rule whose text matched, in rule order and
+	// ending at the one that fired, or a single ResultPass when none matched.
+	Verdicts []Verdict
+	// Block reports whether the stop must be blocked, and Reason is what to
+	// tell the agent then.
+	Block  bool
+	Reason string
+}
 
 // maxExcerpt caps the text a verdict carries for the log.
 const maxExcerpt = 160
 
-// Evaluate decides one Stop. The transcript is read only when a rule
-// matches, so a turn that says nothing announcing costs no file read.
-func Evaluate(rules []Rule, in Input) Verdict {
-	hit := Match(rules, in.Text)
-	if hit == nil {
-		return Verdict{Result: ResultPass, Excerpt: tail(in.Text, maxExcerpt)}
+// Evaluate decides one Stop. The first rule that applies blocks it. A rule
+// applies when its text matches and its when-check, if it has one, exits 0.
+//
+// The when-check is a bash script with the outcomes and time limits of a
+// pretool rule's (see pretool/when.go): exit 1 is the ordinary "no", and
+// anything else, a timeout included, fails open and is reported. It runs once
+// for each distinct text the rule matched, until one run exits 0, and gets:
+//   - $0: the rule name.
+//   - $STOP_MATCH: the matched text.
+//   - $STOP_TEXT, and stdin: the turn's whole final text.
+//   - $STOP_TRANSCRIPT_PATH: the session's CC transcript (JSONL). The turn is
+//     the part from its first user entry whose promptId is $STOP_PROMPT_ID.
+//   - $STOP_PROMPT_ID: the id of the prompt that began the turn.
+//   - $STOP_CWD, and the working directory: the session's.
+//
+// It runs only for a rule whose text matched, and never once the turn has
+// been blocked, so an ordinary stop costs no process and no file read.
+func Evaluate(rules []Rule, in Input) Outcome {
+	var out Outcome
+	var checks *pretool.Checks
+	for i := range rules {
+		r := &rules[i]
+		found := r.matches(in.Text)
+		if len(found) == 0 {
+			continue
+		}
+		v := Verdict{Rule: r.Name, Excerpt: Excerpt(found[0], maxExcerpt)}
+		if in.StopHookActive {
+			v.Result = ResultPassActive
+			out.Verdicts = append(out.Verdicts, v)
+			continue
+		}
+		if r.When != "" && checks == nil {
+			checks = newChecks(in)
+			defer checks.Close()
+		}
+		match, applies, err := r.applies(found, checks)
+		if err != nil {
+			v.Err = err.Error()
+		}
+		switch {
+		case applies:
+			v.Result, v.Excerpt = ResultFire, Excerpt(match, maxExcerpt)
+			out.Block, out.Reason = true, r.reasonFor(match)
+		case err != nil:
+			v.Result = ResultPassError
+		default:
+			v.Result = ResultPassWhen
+		}
+		out.Verdicts = append(out.Verdicts, v)
+		if applies {
+			return out
+		}
 	}
-	v := Verdict{Rule: hit.Rule.Name, Excerpt: Excerpt(hit.Match, maxExcerpt)}
-	if in.StopHookActive {
-		v.Result = ResultPassActive
-		return v
+	if len(out.Verdicts) == 0 {
+		out.Verdicts = []Verdict{{Result: ResultPass, Excerpt: tail(in.Text, maxExcerpt)}}
 	}
-	ids, err := readLaunches(in.TranscriptPath, in.PromptID)
-	if err != nil {
-		v.Result, v.Err = ResultPassError, err.Error()
-		return v
-	}
-	v.Launches = len(ids)
-	if len(ids) > 0 {
-		v.Result = ResultPassLaunched
-		return v
-	}
-	v.Result, v.Reason = ResultFire, hit.ReasonFor()
-	return v
+	return out
 }
 
-func readLaunches(path, promptID string) ([]string, error) {
-	if path == "" {
-		return nil, errors.New("no transcript_path in the Stop payload")
+// applies returns the first of the texts r matched that its when-check
+// accepts (simply the first when it has none), and the first error a check
+// failed with.
+func (r *Rule) applies(found []string, checks *pretool.Checks) (match string, ok bool, err error) {
+	if r.When == "" {
+		return found[0], true, nil
 	}
-	f, err := os.Open(path) // #nosec G304 -- CC's own transcript path from the hook payload
-	if err != nil {
-		return nil, err
+	for _, m := range found {
+		yes, cerr := checks.Run(r.Name, r.When, nil, []string{"STOP_MATCH=" + m})
+		if yes {
+			return m, true, err
+		}
+		if err == nil {
+			err = cerr
+		}
 	}
-	defer func() { _ = f.Close() }()
-	return TurnLaunches(f, promptID)
+	return "", false, err
+}
+
+func newChecks(in Input) *pretool.Checks {
+	return pretool.NewChecks(in.Cwd, []byte(in.Text), []string{
+		"STOP_TEXT=" + in.Text,
+		"STOP_TRANSCRIPT_PATH=" + in.TranscriptPath,
+		"STOP_PROMPT_ID=" + in.PromptID,
+		"STOP_CWD=" + in.Cwd,
+	})
 }
 
 // tail returns the last max bytes of s with whitespace collapsed, marking a

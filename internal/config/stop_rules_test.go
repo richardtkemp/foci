@@ -42,7 +42,7 @@ id = "b"
 
 // TestLoad_StopRulesRejectBadRules proves validation rejects each kind of
 // bad rule at load, in either layer: missing name, missing text (after the
-// merge), empty or invalid regex, duplicate name and an unknown key.
+// merge), empty or invalid regex, a when that is not bash, duplicate name and an unknown key.
 func TestLoad_StopRulesRejectBadRules(t *testing.T) {
 	agent := "\n[[agents]]\nid = \"a\"\n"
 	for label, tc := range map[string]struct{ body, want string }{
@@ -50,6 +50,8 @@ func TestLoad_StopRulesRejectBadRules(t *testing.T) {
 		"no text":            {agent + "[[agents.backend_config.stop_rules]]\nname = \"n\"\n", "text is required"},
 		"empty regex":        {agent + "[[agents.backend_config.stop_rules]]\nname = \"n\"\ntext = \"\"\n", "empty pattern"},
 		"bad regex":          {agent + "[[agents.backend_config.stop_rules]]\nname = \"n\"\ntext = \"(\"\n", "missing closing )"},
+		"when not bash":      {agent + "[[agents.backend_config.stop_rules]]\nname = \"n\"\ntext = \"x\"\nwhen = \"if true; then\"\n", "when:"},
+		"global bad when":    {"\n[[cc_backend.stop_rules]]\nname = \"n\"\ntext = \"x\"\nwhen = \"if true; then\"\n" + agent, "when:"},
 		"duplicate":          {agent + "[[agents.backend_config.stop_rules]]\nname = \"n\"\ntext = \"x\"\n[[agents.backend_config.stop_rules]]\nname = \"n\"\ntext = \"y\"\n", "duplicate name"},
 		"unknown key":        {agent + "[[agents.backend_config.stop_rules]]\nname = \"n\"\ntxt = \"x\"\n", "txt"},
 		"inline typo":        {agent + "backend_config.stop_rules = [{ name = \"n\", text = \"x\", reasn = \"r\" }]\n", "reasn"},
@@ -68,7 +70,7 @@ func TestLoad_StopRulesRejectBadRules(t *testing.T) {
 // TestLoad_StopRulesAcceptEveryRuleKey proves the unknown-key check accepts
 // every key stoprule.Rule decodes, read from its toml tags.
 func TestLoad_StopRulesAcceptEveryRuleKey(t *testing.T) {
-	values := map[string]string{"name": `"every_key"`, "text": `["x"]`, "reason": `"r"`, "enabled": "true"}
+	values := map[string]string{"name": `"every_key"`, "text": `["x"]`, "when": `"exit 0"`, "reason": `"r"`, "enabled": "true"}
 	var lines []string
 	rt := reflect.TypeOf(stoprule.Rule{})
 	for i := 0; i < rt.NumField(); i++ {
@@ -98,7 +100,7 @@ func TestLoad_StopRulesGlobalLayer(t *testing.T) {
 	cfg, err := loadPretoolFixture(t, `
 [cc_backend]
 stop_rules = [
-  { name = "announce_start", text = ['(?i)\bstarting .* now\b'], reason = "global reason" },
+  { name = "announce_start", text = ['(?i)\bstarting .* now\b'], when = "exit 0", reason = "global reason" },
   { name = "dormant", text = "later", enabled = false },
 ]
 
@@ -111,6 +113,10 @@ backend_config.stop_rules = [
   { name = "announce_start", reason = "agent reason" },
   { name = "own", text = "mine" },
 ]
+
+[[agents]]
+id = "ownwhen"
+backend_config.stop_rules = [{ name = "announce_start", when = "exit 1" }]
 
 [[agents]]
 id = "optout"
@@ -137,6 +143,12 @@ backend_config.stop_rules = [{ name = "dormant", enabled = true }]
 	if r := get("reworded"); len(r) != 2 || r[0].Name != "announce_start" || r[0].Reason != "agent reason" ||
 		len(r[0].Text) != 1 || r[0].Text[0] != `(?i)\bstarting .* now\b` || r[1].Name != "own" {
 		t.Errorf("reworded = %+v, want announce_start (global text, agent reason) then own", r)
+	}
+	if r := get("reworded"); r[0].When != "exit 0" {
+		t.Errorf("reworded when = %q, want the global one kept", r[0].When)
+	}
+	if r := get("ownwhen"); len(r) != 1 || r[0].When != "exit 1" || r[0].Reason != "global reason" {
+		t.Errorf("ownwhen = %+v, want its own when over the global rule", r)
 	}
 	if r := get("optout"); len(r) != 0 {
 		t.Errorf("optout = %+v, want none", r)

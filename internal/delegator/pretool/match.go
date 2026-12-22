@@ -1,10 +1,6 @@
 package pretool
 
-import (
-	"context"
-	"encoding/json"
-	"fmt"
-)
+import "encoding/json"
 
 // bashTool is the one tool whose input has a shell command for Command
 // patterns to parse.
@@ -66,10 +62,8 @@ type matcher struct {
 	script       Script
 	scriptParsed bool
 
-	// budget bounds every when-check for this call, from the first one.
-	budget   context.Context
-	cancel   context.CancelFunc
-	env      []string
+	// checks runs every when-check for this call; nil until the first one.
+	checks   *Checks
 	whenErrs []WhenError
 
 	// noWhen stops matches before the when stage (patternMatch), so a
@@ -78,8 +72,8 @@ type matcher struct {
 }
 
 func (m *matcher) close() {
-	if m.cancel != nil {
-		m.cancel()
+	if m.checks != nil {
+		m.checks.Close()
 	}
 }
 
@@ -164,27 +158,21 @@ func factsMatch(r *Rule, cmd *Command) bool {
 }
 
 // when runs r's when-check for cmd (nil when the rule is not about one
-// command), recording a failure. A check that would start after the call's
-// budget is spent is reported, not run.
+// command), recording a failure.
 func (m *matcher) when(r *Rule, cmd *Command) bool {
-	if m.budget == nil {
-		m.budget, m.cancel = context.WithTimeout(context.Background(), WhenBudget)
-		m.env = whenEnv(m.call, m.fields)
+	if m.checks == nil {
+		env := callEnv(m.call, m.fields)
 		if m.call.Tool == bashTool {
 			m.commands()
-			m.env = append(m.env, scriptEnv(m.script, m.call.Cwd)...)
+			env = append(env, scriptEnv(m.script, m.call.Cwd)...)
 		}
+		m.checks = NewChecks(m.call.Cwd, m.call.Input, env)
 	}
-	if m.budget.Err() != nil {
-		m.whenErrs = append(m.whenErrs, WhenError{Rule: r.Name, Err: fmt.Errorf("not run: the call's %s budget for when-checks is spent", WhenBudget)})
-		return false
-	}
-	env, args := m.env, []string(nil)
+	var args, env []string
 	if cmd != nil {
-		args = cmd.Args
-		env = append(env[:len(env):len(env)], commandEnv(cmd, m.call.Cwd)...)
+		args, env = cmd.Args, commandEnv(cmd, m.call.Cwd)
 	}
-	deny, err := runWhen(m.budget, r.Name, r.When, args, m.call, env)
+	deny, err := m.checks.Run(r.Name, r.When, args, env)
 	if err != nil {
 		m.whenErrs = append(m.whenErrs, WhenError{Rule: r.Name, Err: err})
 	}

@@ -1,12 +1,15 @@
 // Package stoprule is the rule engine behind foci's Claude Code Stop hook
-// (#2089). It catches a turn that ends by announcing work ("starting the
-// build now", "I'm sending it") when nothing was started: the hook reads the
-// turn's final assistant text and the turn's transcript, and when the text
-// matches a rule and the turn launched no background job, it blocks the stop
-// and hands the rule's reason to the agent, which then continues the turn.
+// (#2089). A stop rule catches a turn that ends with a reply it should not
+// end with: when the turn's final assistant text matches the rule, the hook
+// blocks the stop and hands the rule's reason to the agent, which then
+// continues the turn.
 //
 // A rule is data: a name, one or more regexes matched against the final
-// assistant text, and a reason. There are no preinstalled rules. Rules come
+// assistant text, an optional when-check (a bash script that decides whether
+// the match really counts, see Evaluate) and a reason. The engine adds no
+// condition of its own (#3454): a rule about work announced but not started
+// has to look for the work in its when-check. There are no preinstalled
+// rules. Rules come
 // from two config layers, merged by name like pretool rules (#3124): the
 // global [[cc_backend.stop_rules]] for every CC-backed agent, then the
 // agent's [[agents.backend_config.stop_rules]], whose entry for a name gives
@@ -16,8 +19,9 @@
 // The check can block at most once per turn: CC sets stop_hook_active on
 // the Stop that follows a block, and the hook always allows that one.
 //
-// Like pretool, the package imports only the stdlib (and pretool's Patterns
-// type) because it is linked into the foci-cc-hook helper.
+// Like pretool, the package stays light because it is linked into the
+// foci-cc-hook helper: it imports only the stdlib and pretool, whose Patterns
+// type and when-check runner it shares.
 package stoprule
 
 import (
@@ -25,19 +29,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
 	"foci/internal/delegator/pretool"
 )
 
-// DefaultReason is used when a rule gives no reason. MatchPlaceholder in a
-// reason is replaced by the text the rule matched.
-const DefaultReason = `Your reply says you are starting something ("{match}"), but nothing is running. ` +
-	"Start it now, or say plainly that it is deferred."
+// DefaultReason is used when a rule gives no reason. It knows nothing of what
+// the rule is for, so it names the rule and the text it matched.
+const DefaultReason = `Your reply says "{match}", which the stop rule {name} does not allow at the end of a turn. ` +
+	"Put that right, then finish."
 
-// MatchPlaceholder in a rule's reason is replaced by the matched text.
-const MatchPlaceholder = "{match}"
+// Placeholders in a reason: the matched text, and the rule's name.
+const (
+	MatchPlaceholder = "{match}"
+	NamePlaceholder  = "{name}"
+)
 
 // Rule is one Stop rule. The same struct is the TOML config shape
 // ([[cc_backend.stop_rules]] and [[agents.backend_config.stop_rules]]) and
@@ -50,13 +58,17 @@ type Rule struct {
 	Name string `toml:"name" json:"name"`
 	// Text holds regexes matched against the turn's final assistant text;
 	// any one may match. Write (?i) for a case-insensitive pattern.
-	Text    pretool.Patterns `toml:"text"    json:"text"`
-	Reason  string           `toml:"reason"  json:"reason,omitempty"`
-	Enabled *bool            `toml:"enabled" json:"-"`
+	Text pretool.Patterns `toml:"text"    json:"text"`
+	// When is a bash script run once the text matches; the rule applies iff
+	// it exits 0. See Evaluate for what it gets.
+	When    string `toml:"when"    json:"when,omitempty"`
+	Reason  string `toml:"reason"  json:"reason,omitempty"`
+	Enabled *bool  `toml:"enabled" json:"-"`
 }
 
 // ValidateLayer checks one config layer's rules: every rule needs a unique
-// name, and every pattern it gives must be non-empty and compile. A layer may
+// name, every pattern it gives must be non-empty and compile, and a
+// when-check must parse as bash. A layer may
 // leave text out (an override of a rule an earlier layer defines); whether
 // the merged rule has text is checked by Resolve.
 func ValidateLayer(rules []Rule) error {
@@ -77,12 +89,17 @@ func ValidateLayer(rules []Rule) error {
 				return fmt.Errorf("stop_rules %q: text: %w", r.Name, err)
 			}
 		}
+		if r.When != "" {
+			if err := pretool.ValidateWhen(r.When); err != nil {
+				return fmt.Errorf("stop_rules %q: %w", r.Name, err)
+			}
+		}
 	}
 	return nil
 }
 
 // Resolve merges layers by name (a later layer overrides an earlier one
-// field by field: text, reason and enabled each only when set), drops
+// field by field: text, when, reason and enabled each only when set), drops
 // disabled rules, and returns the enabled rules in first-seen order. A rule
 // the merge leaves unusable (no text, or a pattern that fails validation) is
 // returned in skipped with the reason instead of failing the whole set,
@@ -124,6 +141,9 @@ func overlay(base, over Rule) Rule {
 	if over.Text != nil {
 		base.Text = over.Text
 	}
+	if over.When != "" {
+		base.When = over.When
+	}
 	if over.Reason != "" {
 		base.Reason = over.Reason
 	}
@@ -133,39 +153,35 @@ func overlay(base, over Rule) Rule {
 	return base
 }
 
-// Hit is a rule that matched the final text.
-type Hit struct {
-	Rule *Rule
-	// Match is the text the pattern matched.
-	Match string
-}
-
-// Match returns the first rule whose text patterns match text, or nil. A
-// pattern that fails to compile never matches (Resolve already rejected it;
-// this guards a hand-edited command line).
-func Match(rules []Rule, text string) *Hit {
-	for i := range rules {
-		r := &rules[i]
-		for _, pat := range r.Text {
-			re, err := regexp.Compile(pat)
-			if err != nil {
-				continue
-			}
-			if loc := re.FindStringIndex(text); loc != nil {
-				return &Hit{Rule: r, Match: text[loc[0]:loc[1]]}
+// matches returns the distinct texts r's patterns match in text, pattern by
+// pattern. A pattern that fails to compile never matches (Resolve already
+// rejected it; this guards a hand-edited environment).
+func (r *Rule) matches(text string) []string {
+	var out []string
+	for _, pat := range r.Text {
+		re, err := regexp.Compile(pat)
+		if err != nil {
+			continue
+		}
+		for _, m := range re.FindAllString(text, -1) {
+			if !slices.Contains(out, m) {
+				out = append(out, m)
 			}
 		}
 	}
-	return nil
+	return out
 }
 
-// ReasonFor renders the block reason for a hit.
-func (h *Hit) ReasonFor() string {
-	reason := h.Rule.Reason
+// reasonFor renders r's block reason for the text it matched.
+func (r *Rule) reasonFor(match string) string {
+	reason := r.Reason
 	if reason == "" {
 		reason = DefaultReason
 	}
-	return strings.ReplaceAll(reason, MatchPlaceholder, Excerpt(h.Match, maxMatchInReason))
+	return strings.NewReplacer(
+		MatchPlaceholder, Excerpt(match, maxMatchInReason),
+		NamePlaceholder, r.Name,
+	).Replace(reason)
 }
 
 // maxMatchInReason caps the matched text quoted back in a reason.
