@@ -8,65 +8,20 @@ Read `docs/SPEC.md` for the design intent and philosophy.
 
 ## Code Investigation Tools
 
-When investigating patterns like "which values aren't persisted" or "dataflow analysis", use these tools instead of manual grep:
-
-### gogrep (Go-aware grep)
-```bash
-# Search for map fields in structs
-gogrep -x 'map[$_]$_' ./...
-
-# Find struct definitions
-gogrep -x 'type $NAME struct { $*_ }' ./internal/...
-
-# Pattern matching with context
-gogrep -A 3 -B 1 'pattern' ./...
-```
-Installed at: `$(go env GOPATH)/bin/gogrep`
-
-### CodeQL (Deep semantic analysis)
-```bash
-# Create database (one-time, takes ~30s)
-gh codeql database create codeql-db --language=go
-
-# Run query
-gh codeql query run query.ql --database=codeql-db
-
-# Example query file (query.ql):
-# import go
-# from Function f where f.getName().matches("New%")
-# select f, "Constructor function"
-```
-
-### When to use what (for Claude):
-**Most useful for quick investigations:**
-1. **gopls references** - Find all uses of a field/function/type:
-   ```bash
-   gopls references internal/telegram/bot.go:93:2
-   ```
-   Output: List of file:line:col for every reference
-
-2. **gopls definition** - Jump to where something is defined:
-   ```bash
-   gopls definition internal/telegram/bot.go:411:9
-   ```
-   Output: Definition location with docstring
-
-3. **ripgrep** - Excellent for pattern matching:
-   ```bash
-   rg '\.sessionKeyForMsg\(' -t go
-   ```
-   Never use `find -exec grep` or `grep -r` — always use `rg` with `-t <type>` or `-g '*.ext'`.
-
-**For deeper analysis:**
-- **CodeQL** - Create database once, run complex queries
-- **Explore agent** - Systematic multi-step investigations
-- **Quick go/ast script** - Custom one-off analysis
-
-**Recommendation (based on empirical testing):**
-- **Use gopls for 90% of investigations** - Faster (5min vs 35min), simpler, zero false positives
-- **Use CodeQL for formal verification** - Proves NO instances of a pattern exist (structural soundness)
-- **Use ripgrep (`rg`) for quick pattern checks** - When you just need to see if something exists. Never use `find -exec grep` or `grep -r`.
-
+- **gopls** for definitions and references: exact, no false positives, about 10 s on this repo. Positions are `file:line:col`.
+  ```bash
+  gopls references internal/telegram/bot.go:93:2
+  gopls definition internal/telegram/bot.go:411:9
+  ```
+- **ripgrep** for text patterns: `rg '\.sessionKeyForMsg\(' -t go`. Use `rg`, not `grep -r` or `find -exec grep`.
+- **gogrep** for syntax patterns: `gogrep -x '$_.SessionModel($_)' ./internal/agent` (`$_` matches any expression).
+- **CodeQL** only to prove something about the whole codebase, for example that no path takes a secret to a log. A database is a snapshot: build a fresh one for the question (about 3 min) and delete it afterwards. Build it on a copy, because the build edits `go.mod` and `go.sum` files:
+  ```bash
+  T=$(mktemp -d) && mkdir $T/src $T/q && git archive HEAD | tar -x -C $T/src
+  (cd $T/src && gh codeql database create $T/db --language=go)
+  # $T/q holds query.ql and a qlpack.yml with: dependencies: {codeql/go-all: "*"}
+  gh codeql pack install $T/q && gh codeql query run $T/q/query.ql --database=$T/db
+  ```
 
 ## When You Make Changes
 
