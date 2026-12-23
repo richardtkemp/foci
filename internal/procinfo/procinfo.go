@@ -1,7 +1,7 @@
 // Package procinfo answers the few process and memory questions foci asks of
 // the host OS — total RAM, a process's resident size, the process table, a
-// process's children, command line, working directory and environment, and
-// system uptime — behind one API, so callers do not read /proc directly.
+// process's children, command line, working directory, environment and age,
+// and system uptime — behind one API, so callers do not read /proc directly.
 //
 // Sources per platform:
 //
@@ -14,6 +14,7 @@
 //	Cmdline         /proc/<pid>/cmdline             sysctl kern.procargs2
 //	EnvValue        /proc/<pid>/environ             sysctl kern.procargs2
 //	Cwd             /proc/<pid>/cwd                 proc_pidinfo vnode path info
+//	Age             /proc/<pid>/stat start time     sysctl kern.proc.pid
 //	Uptime          /proc/uptime                    sysctl kern.boottime
 //
 // Other platforms return ErrUnsupported from every call. Callers treat an

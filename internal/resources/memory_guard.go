@@ -274,10 +274,16 @@ func (g *MemoryGuard) checkOnce() {
 		return
 	}
 	if warn {
-		msg := fmt.Sprintf("system memory WARNING: %s exceeds %d%% threshold", r, cfg.WarnPercent)
+		msg := fmt.Sprintf("%s%s exceeds %d%% threshold", g.headline("WARNING"), r, cfg.WarnPercent)
 		memory_guardLog.Warnf("%s", msg)
 		g.notify(msg)
 	}
+}
+
+// headline starts a message with what happened and when: a warning can reach a
+// chat minutes later, and the reader would take that for the time of the event.
+func (g *MemoryGuard) headline(what string) string {
+	return "system memory " + what + " at " + g.now().Format("2006-01-02 15:04:05 MST") + ": "
 }
 
 func (g *MemoryGuard) notify(msg string) {
@@ -316,14 +322,14 @@ func (g *MemoryGuard) doKill(cfg MemoryGuardConfig, r reading) {
 			largest = fmt.Sprintf("the largest is %s (pid %d, %dMB, %.1f%% of RAM), under the %d%% minimum",
 				g.clean(victim.Comm), victim.PID, victimKB/1024, victimPct, cfg.KillMinPercent)
 		}
-		msg := fmt.Sprintf("system memory CRITICAL: %s — nothing killed: %s", conditions, largest)
+		msg := fmt.Sprintf("%s%s — nothing killed: %s", g.headline("CRITICAL"), conditions, largest)
 		memory_guardLog.Errorf("%s", msg)
 		g.notify(msg)
 		return
 	}
 
-	msg := fmt.Sprintf("system memory KILL: %s — killing %s (pid %d, %dMB, %.1f%% of RAM, %dMB of it resident)%s",
-		conditions, g.clean(victim.Comm), victim.PID, victimKB/1024, victimPct, victim.RSSKB/1024, g.describeFn(victim.PID, r.procs))
+	msg := fmt.Sprintf("%s%s — killing %s (pid %d, %dMB, %.1f%% of RAM, %dMB of it resident)%s",
+		g.headline("KILL"), conditions, g.clean(victim.Comm), victim.PID, victimKB/1024, victimPct, victim.RSSKB/1024, g.describeFn(victim.PID, r.procs))
 	memory_guardLog.Errorf("%s", msg)
 	g.notify(msg)
 

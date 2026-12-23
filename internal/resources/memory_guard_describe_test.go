@@ -58,7 +58,7 @@ func TestDescribe_Live(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := (&MemoryGuard{}).describe(os.Getpid(), nil)
-	if !strings.Contains(got, "; command: ") || !strings.Contains(got, "; directory: ") || !strings.Contains(got, "/internal/resources") {
-		t.Errorf("describe(self) = %q, want the test binary's command and directory %s", got, wd)
+	if !strings.Contains(got, "; running for ") || !strings.Contains(got, "; command: ") || !strings.Contains(got, "; directory: ") || !strings.Contains(got, "/internal/resources") {
+		t.Errorf("describe(self) = %q, want the test binary's age, command and directory %s", got, wd)
 	}
 }

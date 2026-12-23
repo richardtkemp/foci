@@ -377,7 +377,7 @@ A kill must help: a killed test run or build runs again, which adds load. So the
 - both conditions have held for `memory_kill_after` (default 60s) without a break, and
 - the process holds at least `memory_kill_min_percent` of RAM (default 10%), swapped and compressed memory included.
 
-With no process that large it reports the largest once and kills nothing. A kill message names the command line (secrets redacted), working directory and session of the process.
+With no process that large it reports the largest once and kills nothing. Every message carries the time of the event. A kill message also names the age, command line (secrets redacted), working directory and session of the process.
 
 Every setting applies live. The feature is disableable via `memory_guard_enabled = false`.
 

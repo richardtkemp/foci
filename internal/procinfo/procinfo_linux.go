@@ -4,6 +4,7 @@ package procinfo
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -57,6 +58,39 @@ func parseFootprint(r io.Reader) (int64, error) {
 		total += n
 	}
 	return total, sc.Err()
+}
+
+// Age returns how long ago pid was started.
+func Age(pid int) (time.Duration, error) {
+	data, err := os.ReadFile(filepath.Join(procDir, strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return 0, err
+	}
+	started, err := parseStartTime(string(data))
+	if err != nil {
+		return 0, err
+	}
+	up, err := Uptime()
+	if err != nil {
+		return 0, err
+	}
+	return max(up-started, 0), nil
+}
+
+// parseStartTime returns when, after boot, the process of a /proc/<pid>/stat
+// line started: field 22, in ticks of 1/100 s (USER_HZ, fixed on every Linux
+// architecture Go supports). comm, field 2, may hold spaces and parentheses,
+// so the fields are counted from the last ')'.
+func parseStartTime(stat string) (time.Duration, error) {
+	f := strings.Fields(stat[strings.LastIndexByte(stat, ')')+1:])
+	if len(f) < 20 {
+		return 0, errors.New("unexpected format in /proc/<pid>/stat")
+	}
+	ticks, err := strconv.ParseInt(f[19], 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("parse start time: %w", err)
+	}
+	return time.Duration(ticks) * (time.Second / 100), nil
 }
 
 // Cwd returns pid's working directory.

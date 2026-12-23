@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+	"time"
 )
 
 // FootprintKB must follow what a process really holds: this one's grows by
@@ -63,6 +64,7 @@ func TestCwdAndEnvValue_Live(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	began := time.Now()
 	if err := child.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -72,6 +74,16 @@ func TestCwdAndEnvValue_Live(t *testing.T) {
 	}
 	if got, err := Cwd(child.Process.Pid); err != nil || got != dir {
 		t.Errorf("Cwd = (%q, %v), want %q", got, err, dir)
+	}
+	// Read it again a moment later: the age must follow the clock, and a new
+	// process is no older than this test.
+	age, err := Age(child.Process.Pid)
+	if limit := time.Since(began) + time.Second; err != nil || age < 0 || age > limit {
+		t.Errorf("Age = (%v, %v), want at most %v", age, err, limit)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if later, err := Age(child.Process.Pid); err != nil || later-age < 100*time.Millisecond {
+		t.Errorf("Age went from %v to %v (%v) over 200 ms", age, later, err)
 	}
 	if got, err := EnvValue(child.Process.Pid, "PROCINFO_HELPER"); err != nil || got != "wait here" {
 		t.Errorf("EnvValue = (%q, %v), want %q", got, err, "wait here")

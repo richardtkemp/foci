@@ -131,6 +131,15 @@ func FootprintKB(pid int) (int64, error) {
 	return int64(binary.LittleEndian.Uint64(buf[ruPhysFootprintAt:]) / 1024), nil //nolint:gosec // kB fits in int64
 }
 
+// Age returns how long ago pid was started.
+func Age(pid int) (time.Duration, error) {
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if err != nil {
+		return 0, fmt.Errorf("sysctl kern.proc.pid %d: %w", pid, err)
+	}
+	return time.Since(time.Unix(kp.Proc.P_starttime.Unix())), nil
+}
+
 // Cwd returns pid's working directory.
 func Cwd(pid int) (string, error) {
 	buf := make([]byte, pidVnodePathInfoSize)

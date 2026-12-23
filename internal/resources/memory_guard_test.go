@@ -692,3 +692,22 @@ func TestMemoryGuard_ReadErrors(t *testing.T) {
 		})
 	}
 }
+
+// Every message says when it happened (#3525 follow-up: a kill warning reached
+// the chat 2m43s late and was reported with the arrival time).
+func TestMemoryGuard_MessagesCarryEventTime(t *testing.T) {
+	const at = " at 2026-12-23 05:09:01 UTC: "
+	for what, pct := range map[string]int64{"KILL": 30, "CRITICAL": 2, "WARNING": 0} {
+		g, ms := newTestGuard(25, 40, 10)
+		g.cfg.KillMinPercent = 10
+		ms.now = time.Date(2026, 12, 23, 5, 9, 1, 0, time.UTC)
+		ms.overKill(pct)
+		if what == "WARNING" {
+			g.cfg.KillAfter = time.Minute
+		}
+		g.checkOnce()
+		if len(ms.warnings) != 1 || !strings.Contains(ms.warnings[0], what+at) {
+			t.Errorf("%s: message %q lacks %q", what, ms.warnings, what+at)
+		}
+	}
+}

@@ -3,6 +3,7 @@ package resources
 import (
 	"regexp"
 	"strings"
+	"time"
 
 	"foci/internal/procinfo"
 )
@@ -11,10 +12,13 @@ import (
 // carries whole prompts in its arguments.
 const maxCommandRunes = 300
 
-// describe says whose work a process is: its command line, working directory
-// and the foci session it was started for. A part it cannot read is left out.
+// describe says whose work a process is: its age, command line, working
+// directory and the foci session it was started for. A part it cannot read is left out.
 func (g *MemoryGuard) describe(pid int, procs []procinfo.Proc) string {
 	var sb strings.Builder
+	if age, err := procinfo.Age(pid); err == nil {
+		sb.WriteString("; running for " + age.Round(time.Second).String())
+	}
 	if argv, err := procinfo.Cmdline(pid); err == nil && len(argv) > 0 {
 		sb.WriteString("; command: " + g.cleanCommand(argv))
 	}

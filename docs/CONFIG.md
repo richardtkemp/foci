@@ -598,7 +598,7 @@ System resource monitoring.
 
 All `memory_*` settings apply live; a change restarts the `memory_kill_after` count.
 
-The guard kills the foci process that holds the most memory: on Linux any process of the foci user, on macOS only a descendant of foci-gw. The message names its command line (secrets redacted, cut at 300 characters), its working directory and the session it was started for.
+The guard kills the foci process that holds the most memory: on Linux any process of the foci user, on macOS only a descendant of foci-gw. The message gives the time of the kill and the process's age, and names its command line (secrets redacted, cut at 300 characters), its working directory and the session it was started for.
 
 ### `[debug]`
 
