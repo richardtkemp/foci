@@ -644,6 +644,9 @@ func (cfg *Config) Validate(knownBackends []string) error {
 	if err := validateIntRange(DerefInt(cfg.Resources.MemoryKillPercent), 0, 100, "[resources] memory_kill_percent"); err != nil {
 		return err
 	}
+	if err := validateIntRange(DerefInt(cfg.Resources.MemoryKillMinPercent), 0, 100, "[resources] memory_kill_min_percent"); err != nil {
+		return err
+	}
 	if DerefFloat(cfg.Resources.MemoryPressureThreshold) < 0 {
 		return fmt.Errorf("[resources] memory_pressure_threshold = %g: must not be negative", DerefFloat(cfg.Resources.MemoryPressureThreshold))
 	}
@@ -661,6 +664,7 @@ func (cfg *Config) Validate(knownBackends []string) error {
 		{"logging", "rotation_period", cfg.Logging.RotationPeriod},
 		{"logging", "retention_period", cfg.Logging.RetentionPeriod},
 		{"resources", "memory_guard_interval", cfg.Resources.MemoryGuardInterval},
+		{"resources", "memory_kill_after", cfg.Resources.MemoryKillAfter},
 		{"http", "graceful_shutdown_timeout", cfg.HTTP.GracefulShutdownTimeout},
 		{"sessions", "archive_after", cfg.Sessions.ArchiveAfter},
 	}

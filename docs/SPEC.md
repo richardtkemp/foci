@@ -367,17 +367,19 @@ Proactive dispatch ensures critical warnings (disk full, tmux OOM) reach the age
 
 ### System Memory Guard
 
-Background goroutine monitoring total RSS of all processes owned by the foci system user. Reads `/proc/[pid]/status` directly — no external commands.
+Background goroutine monitoring total RSS of all processes owned by the foci system user.
 
-Two thresholds (configurable as `%` of RAM):
-- **warn** (default 25%) — log WARN, inject warning to agent session via `WarningQueue` (surfaces via proactive warning dispatch)
-- **kill** (default 40%) — find largest non-foci process by RSS (excluding `os.Getpid()`), SIGTERM, wait 5s, SIGKILL if needed
+Two thresholds (configurable as `%` of RAM), both requiring **memory pressure** (PSI `avg10` on Linux, the kernel's pressure level on macOS) at or above a configurable threshold, because high RSS alone is no problem while RAM is free:
+- **warn** (default 25%) — log WARN, inject warning to agent session via `WarningQueue` (surfaces via proactive warning dispatch). Fires once, until RSS drops below the threshold.
+- **kill** (default 40%) — SIGTERM the process holding the most memory (never foci-gw), wait 5s, SIGKILL if needed
 
-Both thresholds require **memory pressure** (PSI `avg10` > configurable threshold, default 10.0) via `/proc/pressure/memory`. This prevents false alarms when the system has plenty of free RAM — high RSS alone doesn't indicate a problem if there's no actual pressure.
+A kill must help: a killed test run or build runs again, which adds load. So the guard kills only when
+- both conditions have held for `memory_kill_after` (default 60s) without a break, and
+- the process holds at least `memory_kill_min_percent` of RAM (default 10%), swapped and compressed memory included.
 
-Warn dedup: fires once per threshold crossing, resets when RSS drops below warn threshold.
+With no process that large it reports the largest once and kills nothing. A kill message names the command line (secrets redacted), working directory and session of the process.
 
-Entire feature is disableable via `memory_guard_enabled = false`.
+Every setting applies live. The feature is disableable via `memory_guard_enabled = false`.
 
 ### Tool Result Guard
 

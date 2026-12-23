@@ -286,6 +286,16 @@ var (
 	// runs after registerLiveAppliers. Interval and threshold stay restart-only.
 	liveApplyGoroutineMonitorAddrs = []string{"resources.goroutine_monitor_enabled"}
 
+	// Memory guard (#3525): a derived handle, the running
+	// *resources.MemoryGuard. Registered by setupMemoryGuard, which runs after
+	// registerLiveAppliers.
+	liveApplyMemoryGuardAddrs = []string{
+		"resources.memory_guard_enabled", "resources.memory_guard_interval",
+		"resources.memory_warn_percent", "resources.memory_kill_percent",
+		"resources.memory_kill_after", "resources.memory_kill_min_percent",
+		"resources.memory_pressure_threshold",
+	}
+
 	liveApplyPeriodicAddrs = []string{
 		"keepalive.enabled", "keepalive.interval", "keepalive.prompt", "keepalive.max_user_idle",
 		"keepalive.warm_open_app_chats", "keepalive.timeout",

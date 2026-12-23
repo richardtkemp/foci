@@ -478,7 +478,7 @@ main
  ├── skills        → log, procx
  ├── toolformat    → skills (shared pure tool-call display helpers — compact summaries, result hints, activity captions, the SKILL.md loaded-skill chip #1299)
  ├── startup       → log, procinfo, session (leaf package for crash detection)
- ├── resources     → log (goroutine monitor, memory guard; its live memory source is per-platform: procfs on Linux; the macOS build also imports procinfo for sysctl + ps)
+ ├── resources     → log, procinfo (goroutine monitor, memory guard: RAM, process table and memory held per process from procinfo; pressure per platform: PSI on Linux, sysctl on macOS)
  ├── proctree      → procinfo (a stopped spawn's process tree: Descendants, End — #3401)
  ├── procinfo      (no deps on Linux; the macOS build imports procx to run ps — host process/memory facts behind one API — MemTotalKB, RSSKB, Snapshot, ChildrenFunc/Descendants, Cmdline, Uptime: procfs on Linux, sysctl + `ps` on macOS, ErrUnsupported elsewhere)
  ├── procx         → log (process-spawn helper: strips foci-secrets/foci-askgw supplementary groups from child processes, own process group; used by every subprocess spawn site)
@@ -2772,11 +2772,13 @@ Wired in `main.go` after agent setup. Notification callback sends to agents whos
 
 ### System Memory Guard (`resources/memory_guard.go`)
 
-Background goroutine monitoring total RSS of all processes owned by the foci user. Reads `/proc/[pid]/status` directly — no external commands. Two thresholds (warn at 25%, kill at 40% of RAM), both gated by memory pressure (PSI `avg10` from `/proc/pressure/memory` > configurable threshold). Warn pushes to all agents' `WarningQueue` (surfaces via proactive warning dispatch). Kill finds the largest non-foci process by RSS (excludes `os.Getpid()`), sends SIGTERM, waits 5s, SIGKILL if still alive.
+Background goroutine. Each check (`checkOnce`) takes one `reading`: total RAM and the process table from `procinfo`, pressure from `platformPressure`. The same table decides both whether to kill and what (#2440: a second scan found the hog gone and a bystander largest). Over `memory_warn_percent` with pressure it warns once per episode; an episode ends when RSS is below that threshold.
 
-macOS (`memory_guard_darwin.go`): RSS from `ps`, RAM from `sysctl hw.memsize`, and pressure from `kern.memorystatus_vm_pressure_level` mapped onto the PSI scale (normal 0, warning 5, critical 100), so at the default threshold of 10 the guard acts only at "critical". foci runs as the login user there, so the uid alone would cover the user's own apps: the kill candidate is the largest process owned by the uid **that descends from foci-gw** (`largestOwned`).
+Kill (`doKill`, #3525): only after usage and pressure have been over their thresholds in every reading for `memory_kill_after` (`criticalSince`; `nextCheck` brings the readings closer together meanwhile), and only the candidate with the largest `procinfo.FootprintKB` (swapped and compressed memory included) when that is at least `memory_kill_min_percent` of RAM. Otherwise one CRITICAL message per episode and no kill. SIGTERM, 5s, SIGKILL. `describe` (`memory_guard_describe.go`) adds the command line, working directory and `FOCI_SESSION_KEY` (its own or the nearest ancestor's) to the message; `cleanCommand` redacts by known value (the secrets store and each agent's `RedactUserCommand`), then by flag, variable, header or URL shape.
 
-Wired in `main.go` after tmux memory monitor. Warning callback iterates `agents` map and pushes to any `inst.ag.Warnings` that's non-nil (agents with `inject_agent_warnings` enabled).
+Candidates (`platformCandidates`): on Linux every process of the foci uid but foci-gw. On macOS foci runs as the login user, so the uid alone would cover the user's own apps: only processes **that descend from foci-gw**. macOS pressure is `kern.memorystatus_vm_pressure_level` mapped onto the PSI scale (normal 0, warning 5, critical 100), so at the default threshold of 10 the guard acts only at "critical".
+
+Wired by `setupMemoryGuard` after the tmux memory monitor. The goroutine runs while the guard is off too, so every `memory_*` setting applies live: the applier (`liveApplyMemoryGuardAddrs`, registered there) calls `Configure`, which resets the episode and wakes the loop. The warning callback pushes to every agent's `inst.ag.Warnings` that is non-nil (agents with `inject_agent_warnings` enabled).
 
 ### Backend Expectation Guards (`internal/delegator/expectations.go`, #2013)
 

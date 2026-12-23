@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"foci/internal/log"
+	"foci/internal/procinfo"
 	"foci/internal/testmarker"
 )
 
@@ -26,83 +27,234 @@ func writeProcFile(t *testing.T, procDir, relPath, content string) {
 	}
 }
 
-// procStatus renders a fake /proc/[pid]/status body. rssKB < 0 omits the
-// VmRSS line (as for kernel threads).
-func procStatus(name, uid string, rssKB int64) string {
-	s := fmt.Sprintf("Name:\t%s\nState:\tS (sleeping)\nUid:\t%s\t%s\t%s\t%s\n", name, uid, uid, uid, uid)
-	if rssKB >= 0 {
-		s += fmt.Sprintf("VmRSS:\t%d kB\n", rssKB)
-	}
-	return s
-}
-
 func newTestGuard(warnPct, killPct int, pressureThreshold float64) (*MemoryGuard, *mockState) {
 	ms := &mockState{
-		memTotalKB:    16 * 1024 * 1024, // 16GB
-		pressureAvg10: 0,
+		memTotalKB: 16 * 1024 * 1024, // 16GB
+		now:        time.Unix(1_700_000_000, 0),
 	}
-	g := &MemoryGuard{
-		cfg: MemoryGuardConfig{
-			Interval:          time.Second,
-			WarnPercent:       warnPct,
-			KillPercent:       killPct,
-			PressureThreshold: pressureThreshold,
-		},
-		warnFn: func(msg string) {
-			ms.mu.Lock()
-			ms.warnings = append(ms.warnings, msg)
-			ms.mu.Unlock()
-		},
-		uid: 1000,
-		getMemTotalFn: func() (int64, error) {
-			ms.mu.Lock()
-			defer ms.mu.Unlock()
-			return ms.memTotalKB, nil
-		},
-		getUserRSSFn: func(uid int) (int64, error) {
-			ms.mu.Lock()
-			defer ms.mu.Unlock()
-			return ms.userRSSKB, nil
-		},
-		getSelfRSSFn: func() (int64, error) {
-			ms.mu.Lock()
-			defer ms.mu.Unlock()
-			return ms.selfRSSKB, nil
-		},
-		getPressureFn: func() (float64, error) {
-			ms.mu.Lock()
-			defer ms.mu.Unlock()
-			return ms.pressureAvg10, nil
-		},
-		findLargestFn: func(uid, selfPid int) (int, string, int64, error) {
-			ms.mu.Lock()
-			defer ms.mu.Unlock()
-			if ms.largestPid == 0 {
-				return 0, "", 0, testmarker.Err("no process found")
-			}
-			return ms.largestPid, ms.largestComm, ms.largestRSS, nil
-		},
-		killProcessFn: func(pid int) error {
-			ms.mu.Lock()
-			ms.killedPids = append(ms.killedPids, pid)
-			ms.mu.Unlock()
-			return nil
-		},
+	g := NewMemoryGuard(MemoryGuardConfig{
+		Enabled:           true,
+		Interval:          time.Minute,
+		WarnPercent:       warnPct,
+		KillPercent:       killPct,
+		PressureThreshold: pressureThreshold,
+	}, func(msg string) {
+		ms.mu.Lock()
+		ms.warnings = append(ms.warnings, msg)
+		ms.mu.Unlock()
+	}, nil)
+	g.uid = 1000
+	g.now = func() time.Time { ms.mu.Lock(); defer ms.mu.Unlock(); return ms.now }
+	g.getMemTotalFn = func() (int64, error) { ms.mu.Lock(); defer ms.mu.Unlock(); return ms.memTotalKB, nil }
+	g.getPressureFn = func() (float64, error) { ms.mu.Lock(); defer ms.mu.Unlock(); return ms.pressureAvg10, nil }
+	// The table: foci-gw, the largest process (if any), and the rest of the
+	// user's usage in one process that is never a candidate.
+	g.snapshotFn = func() ([]procinfo.Proc, error) {
+		ms.mu.Lock()
+		defer ms.mu.Unlock()
+		procs := []procinfo.Proc{
+			{PID: os.Getpid(), UID: 1000, RSSKB: ms.selfRSSKB, Comm: "foci-gw"},
+			{PID: 7, UID: 1000, RSSKB: ms.userRSSKB - ms.selfRSSKB - ms.largestRSS, Comm: "rest"},
+			{PID: 8, UID: 0, RSSKB: ms.memTotalKB, Comm: "other user"},
+		}
+		if ms.largestPid != 0 {
+			procs = append(procs, procinfo.Proc{PID: ms.largestPid, UID: 1000, RSSKB: ms.largestRSS, Comm: ms.largestComm})
+		}
+		return procs, nil
+	}
+	g.candidatesFn = func(procs []procinfo.Proc, _, _ int) []procinfo.Proc { return procs[3:] }
+	g.footprintFn = func(int) (int64, error) {
+		ms.mu.Lock()
+		defer ms.mu.Unlock()
+		return ms.largestRSS + ms.largestSwapped, nil
+	}
+	g.describeFn = func(int, []procinfo.Proc) string { return "; described" }
+	g.killProcessFn = func(pid int) error {
+		ms.mu.Lock()
+		ms.killedPids = append(ms.killedPids, pid)
+		ms.mu.Unlock()
+		return nil
 	}
 	return g, ms
 }
 
 type mockState struct {
-	mu            sync.Mutex
-	memTotalKB    int64
-	userRSSKB     int64
-	selfRSSKB     int64
-	pressureAvg10 float64
-	largestPid    int
-	largestComm   string
-	largestRSS    int64
-	warnings      []string
-	killedPids    []int
+	mu             sync.Mutex
+	now            time.Time
+	memTotalKB     int64
+	userRSSKB      int64
+	selfRSSKB      int64
+	pressureAvg10  float64
+	largestPid     int
+	largestComm    string
+	largestRSS     int64
+	largestSwapped int64
+	warnings       []string
+	killedPids     []int
+}
+
+func (ms *mockState) advance(d time.Duration) {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	ms.now = ms.now.Add(d)
+}
+
+func (ms *mockState) setPressure(p float64) {
+	ms.mu.Lock()
+	defer ms.mu.Unlock()
+	ms.pressureAvg10 = p
+}
+
+// overKill puts usage and pressure over the kill thresholds, with a largest
+// process of pct percent of RAM.
+func (ms *mockState) overKill(pct int64) {
+	ms.userRSSKB = ms.memTotalKB * 50 / 100
+	ms.pressureAvg10 = 20
+	ms.largestPid = 12345
+	ms.largestComm = testmarker.ID("node")
+	ms.largestRSS = ms.memTotalKB * pct / 100
+}
+
+// One reading is not enough: the kill comes only once the conditions have held
+// for KillAfter, and one reading below the pressure threshold starts the count
+// again (#3525: a momentary "critical" on macOS killed test runs).
+func TestMemoryGuard_KillsOnlyAfterLastingPressure(t *testing.T) {
+	g, ms := newTestGuard(25, 40, 10)
+	g.cfg.KillAfter = time.Minute
+	ms.overKill(30)
+
+	step := func(d time.Duration, wantKills int, why string) {
+		t.Helper()
+		ms.advance(d)
+		g.checkOnce()
+		if len(ms.killedPids) != wantKills {
+			t.Fatalf("%s: %d kills, want %d", why, len(ms.killedPids), wantKills)
+		}
+	}
+	step(0, 0, "first reading")
+	step(50*time.Second, 0, "50 s in")
+	ms.setPressure(0)
+	step(5*time.Second, 0, "pressure gone")
+	ms.setPressure(20)
+	step(10*time.Second, 0, "65 s after the first reading, but the run was broken")
+	step(59*time.Second, 0, "59 s into the new run")
+	step(time.Second, 1, "a full minute without a break")
+	step(time.Second, 1, "after a kill the count starts again")
+	step(time.Minute, 2, "still critical a minute later")
+	if len(ms.warnings) != 3 || !strings.Contains(ms.warnings[0], "WARNING") {
+		t.Errorf("want one warning, then the two kills, got %q", ms.warnings)
+	}
+}
+
+// A process too small to matter is not killed, and that is said once. The same
+// episode still kills a runaway that appears later.
+func TestMemoryGuard_SmallProcessIsNotKilled(t *testing.T) {
+	g, ms := newTestGuard(25, 40, 10)
+	g.cfg.KillMinPercent = 10
+	ms.overKill(2)
+
+	g.checkOnce()
+	g.checkOnce()
+	if len(ms.killedPids) != 0 {
+		t.Fatalf("killed %v, want nothing: 2%% of RAM is under the 10%% minimum", ms.killedPids)
+	}
+	if len(ms.warnings) != 1 || !strings.Contains(ms.warnings[0], "nothing killed") || !strings.Contains(ms.warnings[0], "2.0% of RAM") {
+		t.Fatalf("want one message naming the largest process, got %q", ms.warnings)
+	}
+	ms.overKill(30)
+	g.checkOnce()
+	if len(ms.killedPids) != 1 {
+		t.Errorf("a runaway after the held kill must still be killed, got %v", ms.killedPids)
+	}
+}
+
+// What counts is all the memory a process holds: on a swapping Mac most of a
+// runaway is compressed or swapped, and its RSS alone looks small.
+func TestMemoryGuard_SwappedMemoryCounts(t *testing.T) {
+	g, ms := newTestGuard(25, 40, 10)
+	g.cfg.KillMinPercent = 10
+	ms.overKill(2)
+	ms.largestSwapped = ms.memTotalKB * 9 / 100
+	g.checkOnce()
+	if len(ms.killedPids) != 1 {
+		t.Errorf("2%% resident + 9%% swapped is over the 10%% minimum: want a kill, got %v", ms.killedPids)
+	}
+}
+
+func TestMemoryGuard_NextCheck(t *testing.T) {
+	g, ms := newTestGuard(25, 40, 10)
+	g.cfg.KillAfter = time.Minute
+	want := func(d time.Duration, on bool, why string) {
+		t.Helper()
+		if got, gotOn := g.nextCheck(); got != d || gotOn != on {
+			t.Errorf("%s: nextCheck = (%v, %v), want (%v, %v)", why, got, gotOn, d, on)
+		}
+	}
+	want(time.Minute, true, "calm")
+	ms.overKill(30)
+	g.checkOnce()
+	want(10*time.Second, true, "conditions building up")
+	ms.advance(time.Minute)
+	g.checkOnce()
+	want(time.Minute, true, "after the kill")
+	g.Configure(MemoryGuardConfig{Enabled: false, Interval: time.Minute})
+	want(0, false, "disabled")
+	g.Configure(MemoryGuardConfig{Enabled: true, Interval: 0})
+	want(0, false, "zero interval")
+}
+
+// Configure reaches the running loop: a guard started off does nothing until
+// it is turned on, then checks without a restart.
+func TestMemoryGuard_ConfigureTurnsRunningGuardOn(t *testing.T) {
+	g, ms := newTestGuard(25, 40, 10)
+	on := g.cfg
+	on.Interval = time.Millisecond
+	g.cfg = MemoryGuardConfig{}
+	ms.overKill(30)
+	killed := make(chan struct{}, 1)
+	g.killProcessFn = func(int) error {
+		select {
+		case killed <- struct{}{}:
+		default:
+		}
+		return nil
+	}
+	g.checkOnce()
+	if len(killed) != 0 {
+		t.Fatal("a disabled guard must not act")
+	}
+	g.Start(context.Background())
+	defer g.Stop()
+	// Let the loop reach its wait, so Configure has to wake it. A loop that is
+	// slower than this only makes the test weaker, never wrong.
+	time.Sleep(50 * time.Millisecond)
+	g.Configure(on)
+	select {
+	case <-killed:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the guard did not check after Configure turned it on")
+	}
+}
+
+// New settings judge from new: the pressure seen under the old ones does not
+// count towards a kill, and the same settings again change nothing.
+func TestMemoryGuard_ConfigureStartsAfresh(t *testing.T) {
+	g, ms := newTestGuard(25, 40, 10)
+	g.cfg.KillAfter = time.Minute
+	ms.overKill(30)
+	g.checkOnce()
+	g.Configure(g.cfg)
+	if g.criticalSince.IsZero() {
+		t.Error("the same settings again must not restart the count")
+	}
+	cfg := g.cfg
+	cfg.KillPercent = 45
+	g.Configure(cfg)
+	ms.advance(time.Minute)
+	g.checkOnce()
+	if len(ms.killedPids) != 0 {
+		t.Errorf("killed %v on the first reading under new settings", ms.killedPids)
+	}
 }
 
 func TestMemoryGuard_BelowThreshold_NoAction(t *testing.T) {
@@ -310,7 +462,7 @@ func TestMemoryGuard_Kill_NoProcess_LogsConditions(t *testing.T) {
 
 	var line string
 	for _, m := range logged {
-		if strings.Contains(m, "could not find process to kill") {
+		if strings.Contains(m, "foci has no process to kill") {
 			line = m
 		}
 	}
@@ -318,134 +470,6 @@ func TestMemoryGuard_Kill_NoProcess_LogsConditions(t *testing.T) {
 		if !strings.Contains(line, want) {
 			t.Errorf("logged line %q missing %q", line, want)
 		}
-	}
-}
-
-func TestReadMemTotal(t *testing.T) {
-	// Proves that readMemTotal extracts the MemTotal value in kB from a meminfo file, and
-	// returns errors for a missing file, a missing MemTotal line, and a non-numeric value.
-	tests := []struct {
-		name    string
-		meminfo string // empty means don't create the file
-		want    int64
-		wantErr bool
-	}{
-		{
-			name:    "happy path",
-			meminfo: "MemTotal:       16384000 kB\nMemFree:         1024000 kB\nMemAvailable:    8192000 kB\n",
-			want:    16384000,
-		},
-		{
-			name:    "MemTotal line missing",
-			meminfo: "MemFree:         1024000 kB\n",
-			wantErr: true,
-		},
-		{
-			name:    "MemTotal line without value",
-			meminfo: "MemTotal:\nMemFree:         1024000 kB\n",
-			wantErr: true,
-		},
-		{
-			name:    "non-numeric value",
-			meminfo: "MemTotal:       lots kB\n",
-			wantErr: true,
-		},
-		{
-			name:    "meminfo file missing",
-			wantErr: true,
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			procDir := t.TempDir()
-			if tt.meminfo != "" {
-				writeProcFile(t, procDir, "meminfo", tt.meminfo)
-			}
-			got, err := readMemTotal(procDir)
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("readMemTotal() error = %v, wantErr %v", err, tt.wantErr)
-			}
-			if err == nil && got != tt.want {
-				t.Errorf("readMemTotal() = %d, want %d", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestReadUserRSS(t *testing.T) {
-	// Proves that readUserRSS sums VmRSS only across PID directories owned by the given UID,
-	// skipping other users' processes, non-PID entries, plain files, and unreadable PIDs.
-	procDir := t.TempDir()
-	writeProcFile(t, procDir, "1234/status", procStatus("foci", "1000", 100))
-	writeProcFile(t, procDir, "5678/status", procStatus("node", "1000", 200))
-	writeProcFile(t, procDir, "9999/status", procStatus("rootd", "0", 5000))  // other UID — excluded
-	writeProcFile(t, procDir, "sys/status", procStatus("fake", "1000", 7000)) // non-numeric dir — skipped
-	writeProcFile(t, procDir, "meminfo", "MemTotal: 1 kB\n")                  // plain file — skipped
-	if err := os.MkdirAll(filepath.Join(procDir, "42"), 0o755); err != nil {  // PID without status file — skipped
-		t.Fatal(err)
-	}
-
-	got, err := readUserRSS(procDir, 1000)
-	if err != nil {
-		t.Fatalf("readUserRSS() error = %v", err)
-	}
-	if got != 300 {
-		t.Errorf("readUserRSS() = %d, want 300", got)
-	}
-}
-
-func TestReadUserRSS_MissingProcDir(t *testing.T) {
-	// Proves that readUserRSS returns an error when the proc directory cannot be read.
-	if _, err := readUserRSS(filepath.Join(t.TempDir(), "nonexistent"), 1000); err == nil {
-		t.Error("expected error for missing proc dir")
-	}
-}
-
-func TestReadStatusRSS(t *testing.T) {
-	// Proves that readStatusRSS reports VmRSS and UID ownership from a status file: owned
-	// processes report their RSS, other-UID processes report not-owned, kernel-thread-style
-	// files without VmRSS report 0 RSS, and a missing file reports (0, false).
-	procDir := t.TempDir()
-	tests := []struct {
-		name      string
-		content   string // empty means don't create the file
-		uidStr    string
-		wantRSS   int64
-		wantOwned bool
-	}{
-		{"owned with RSS", procStatus("node", "1000", 4096), "1000", 4096, true},
-		{"other UID", procStatus("rootd", "0", 4096), "1000", 4096, false},
-		{"owned without VmRSS", procStatus("kthread", "1000", -1), "1000", 0, true},
-		{"missing file", "", "1000", 0, false},
-	}
-	for i, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			path := filepath.Join(procDir, fmt.Sprintf("%d", i+1), "status")
-			if tt.content != "" {
-				writeProcFile(t, procDir, fmt.Sprintf("%d/status", i+1), tt.content)
-			}
-			rss, owned := readStatusRSS(path, tt.uidStr)
-			if rss != tt.wantRSS || owned != tt.wantOwned {
-				t.Errorf("readStatusRSS() = (%d, %v), want (%d, %v)", rss, owned, tt.wantRSS, tt.wantOwned)
-			}
-		})
-	}
-}
-
-func TestReadStatusFull(t *testing.T) {
-	// Proves that readStatusFull additionally extracts the process name (comm) alongside RSS
-	// and ownership, and returns zero values for a missing file.
-	procDir := t.TempDir()
-	writeProcFile(t, procDir, "77/status", procStatus("chromium", "1000", 8192))
-
-	rss, owned, comm := readStatusFull(filepath.Join(procDir, "77", "status"), "1000")
-	if rss != 8192 || !owned || comm != "chromium" {
-		t.Errorf("readStatusFull() = (%d, %v, %q), want (8192, true, \"chromium\")", rss, owned, comm)
-	}
-
-	rss, owned, comm = readStatusFull(filepath.Join(procDir, "missing", "status"), "1000")
-	if rss != 0 || owned || comm != "" {
-		t.Errorf("readStatusFull() on missing file = (%d, %v, %q), want zero values", rss, owned, comm)
 	}
 }
 
@@ -500,41 +524,6 @@ func TestReadMemoryPressure(t *testing.T) {
 	}
 }
 
-func TestFindLargestProcess(t *testing.T) {
-	// Proves that findLargestProcess returns the PID, comm and RSS of the largest process
-	// owned by the UID, excluding the guard's own PID and other users' processes even when
-	// those have larger RSS.
-	procDir := t.TempDir()
-	writeProcFile(t, procDir, "100/status", procStatus("foci", "1000", 900000)) // self — excluded
-	writeProcFile(t, procDir, "200/status", procStatus("node", "1000", 300000))
-	writeProcFile(t, procDir, "300/status", procStatus("chromium", "1000", 500000))
-	writeProcFile(t, procDir, "400/status", procStatus("rootd", "0", 800000)) // other UID — excluded
-	writeProcFile(t, procDir, "notapid/status", procStatus("fake", "1000", 999999))
-
-	pid, comm, rss, err := findLargestProcess(procDir, 1000, 100)
-	if err != nil {
-		t.Fatalf("findLargestProcess() error = %v", err)
-	}
-	if pid != 300 || comm != "chromium" || rss != 500000 {
-		t.Errorf("findLargestProcess() = (%d, %q, %d), want (300, \"chromium\", 500000)", pid, comm, rss)
-	}
-}
-
-func TestFindLargestProcess_Errors(t *testing.T) {
-	// Proves that findLargestProcess errors when no eligible process exists (only self and
-	// other-UID processes present) and when the proc directory cannot be read.
-	procDir := t.TempDir()
-	writeProcFile(t, procDir, "100/status", procStatus("foci", "1000", 900000)) // self
-	writeProcFile(t, procDir, "400/status", procStatus("rootd", "0", 800000))   // other UID
-
-	if _, _, _, err := findLargestProcess(procDir, 1000, 100); err == nil {
-		t.Error("expected error when no eligible process exists")
-	}
-	if _, _, _, err := findLargestProcess(filepath.Join(procDir, "nonexistent"), 1000, 100); err == nil {
-		t.Error("expected error for missing proc dir")
-	}
-}
-
 func TestKillProcess_NonexistentPid(t *testing.T) {
 	// Proves that killProcess returns an error when the target PID does not exist, since the
 	// initial SIGTERM cannot be delivered. Uses a PID above the kernel's pid_max ceiling.
@@ -576,7 +565,7 @@ func TestStartStop(t *testing.T) {
 	// Proves that the guard starts a polling goroutine and shuts down cleanly when the context
 	// is cancelled and Stop is called — no deadlock or panic.
 	g, _ := newTestGuard(25, 40, 10.0)
-	g.cfg.Interval = 10 * time.Millisecond
+	g.cfg.Interval = time.Millisecond
 
 	ctx, cancel := context.WithCancel(context.Background())
 	g.Start(ctx)
@@ -587,98 +576,10 @@ func TestStartStop(t *testing.T) {
 	g.Stop()
 }
 
-func TestNewMemoryGuard(t *testing.T) {
-	// Proves that the constructor correctly stores the config and sets uid to the current user
-	// (non-zero), confirming proper initialization of the guard.
-	cfg := MemoryGuardConfig{
-		Interval:          time.Second,
-		WarnPercent:       25,
-		KillPercent:       40,
-		PressureThreshold: 10.0,
-	}
-	warnFn := func(msg string) {
-		// no-op
-	}
-
-	g := NewMemoryGuard(cfg, warnFn)
-
-	if g.cfg.WarnPercent != 25 {
-		t.Errorf("WarnPercent = %d, want 25", g.cfg.WarnPercent)
-	}
-	if g.cfg.KillPercent != 40 {
-		t.Errorf("KillPercent = %d, want 40", g.cfg.KillPercent)
-	}
-	if g.uid == 0 {
-		t.Errorf("uid should be set to current user")
-	}
-}
-
-func TestMemoryGuard_Start_ZeroInterval(t *testing.T) {
-	// Proves that a zero interval disables polling entirely: Start returns immediately without
-	// spawning a goroutine, leaving the done channel nil.
-	cfg := MemoryGuardConfig{
-		Interval: 0, // Disabled
-	}
-	g := NewMemoryGuard(cfg, func(msg string) {})
-
-	ctx := context.Background()
-	g.Start(ctx)
-
-	if g.done != nil {
-		t.Errorf("done channel should not be created with zero interval")
-	}
-}
-
 func TestMemoryGuard_Stop_WithoutStart(t *testing.T) {
 	// Proves that calling Stop on a guard that was never started does not panic.
-	g := NewMemoryGuard(MemoryGuardConfig{}, func(msg string) {})
+	g := NewMemoryGuard(MemoryGuardConfig{}, nil, nil)
 	g.Stop() // Should not panic
-}
-
-func TestMemoryGuard_GetMemTotal_Error(t *testing.T) {
-	// Proves that a failure reading total memory causes checkOnce to abort silently without
-	// panicking, since a missing total makes percentage calculations impossible.
-	g := &MemoryGuard{
-		cfg: MemoryGuardConfig{
-			WarnPercent: 25,
-			KillPercent: 40,
-		},
-		uid: 1000,
-		getMemTotalFn: func() (int64, error) {
-			return 0, fmt.Errorf("can't read /proc/meminfo")
-		},
-		getUserRSSFn: func(uid int) (int64, error) {
-			return 0, nil
-		},
-		getPressureFn: func() (float64, error) {
-			return 0, nil
-		},
-	}
-
-	g.checkOnce() // Should not panic, just skip the check
-}
-
-func TestMemoryGuard_GetUserRSS_Error(t *testing.T) {
-	// Proves that a failure reading the user's RSS causes checkOnce to abort silently without
-	// panicking, since no usage figure means no meaningful threshold comparison.
-	g := &MemoryGuard{
-		cfg: MemoryGuardConfig{
-			WarnPercent: 25,
-			KillPercent: 40,
-		},
-		uid: 1000,
-		getMemTotalFn: func() (int64, error) {
-			return 16 * 1024 * 1024, nil
-		},
-		getUserRSSFn: func(uid int) (int64, error) {
-			return 0, fmt.Errorf("can't read proc")
-		},
-		getPressureFn: func() (float64, error) {
-			return 0, nil
-		},
-	}
-
-	g.checkOnce() // Should not panic, just skip the check
 }
 
 func TestMemoryGuard_GetPressure_Error(t *testing.T) {
@@ -769,21 +670,25 @@ func TestMemoryGuard_KillIncludesSelfRSS(t *testing.T) {
 	}
 }
 
-func TestReadSelfRSS(t *testing.T) {
-	// Proves that readSelfRSS reads the calling process's VmRSS from a proc tree
-	// by locating <procDir>/<getpid()>/status, and errors when that file is missing.
-	// Against the live platform source (/proc on Linux, ps on macOS), the value
-	// should be positive.
-	got, err := platformSelfRSS()
-	if err != nil {
-		t.Fatalf("platformSelfRSS() error = %v", err)
-	}
-	if got <= 0 {
-		t.Errorf("platformSelfRSS() = %d, want > 0", got)
-	}
-
-	// Missing <pid>/status in a fake proc dir → error.
-	if _, err := readSelfRSS(t.TempDir()); err == nil {
-		t.Error("expected error for missing self status file")
+// A failed reading aborts the check without a warning or a kill.
+func TestMemoryGuard_ReadErrors(t *testing.T) {
+	for name, fail := range map[string]func(*MemoryGuard){
+		"total": func(g *MemoryGuard) { g.getMemTotalFn = func() (int64, error) { return 0, testmarker.Err("no total") } },
+		"snapshot": func(g *MemoryGuard) {
+			g.snapshotFn = func() ([]procinfo.Proc, error) { return nil, testmarker.Err("no table") }
+		},
+		"pressure": func(g *MemoryGuard) {
+			g.getPressureFn = func() (float64, error) { return 0, testmarker.Err("no pressure") }
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			g, ms := newTestGuard(25, 40, 10)
+			ms.overKill(30)
+			fail(g)
+			g.checkOnce()
+			if len(ms.killedPids)+len(ms.warnings) != 0 {
+				t.Errorf("acted on a failed reading: kills %v, warnings %q", ms.killedPids, ms.warnings)
+			}
+		})
 	}
 }

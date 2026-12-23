@@ -853,10 +853,13 @@ bind = "127.0.0.1"
 
 # ─── Resources ────────────────────────────────────────────────────────
 # [resources]
+# The memory_* settings apply live.
 # memory_guard_enabled = true
 # memory_guard_interval = "60s"
 # memory_warn_percent = 25
 # memory_kill_percent = 40
+# memory_kill_after = "60s"             # how long both thresholds must hold before a kill
+# memory_kill_min_percent = 10          # never kill a process smaller than this share of RAM; warn instead
 # memory_pressure_threshold = 10.0
 # goroutine_monitor_enabled = false     # off by default; applies live
 # goroutine_monitor_interval = "60s"

@@ -14,6 +14,7 @@ import (
 	"foci/internal/procx"
 	"foci/internal/relogin"
 	"foci/internal/resources"
+	"foci/internal/telemetry"
 	"foci/internal/tools/tmux"
 	"foci/internal/warnings"
 )
@@ -163,24 +164,30 @@ func deliverTmuxMemoryNotice(connMgr platform.ConnectionManager, agentID string,
 	mainLog.Warnf("[%s] no live connection and chat warnings are off, tmux memory notice not delivered: %s", agentID, msg)
 }
 
-// setupMemoryGuard starts the system memory guard if enabled. Returns a stop
-// function (may be nil). It reads the registry on every warning, so it covers
-// a hot-added agent too.
-func setupMemoryGuard(agents *agentRegistry, cfg *config.Config, ctx context.Context) func() {
-	if !config.DerefBool(cfg.Resources.MemoryGuardEnabled) {
-		return nil
+// memoryGuardConfig is the memory guard's settings in cfg.
+func memoryGuardConfig(cfg *config.Config) resources.MemoryGuardConfig {
+	r := cfg.Resources
+	interval, _ := time.ParseDuration(r.MemoryGuardInterval) // checked at load
+	killAfter, _ := time.ParseDuration(r.MemoryKillAfter)
+	return resources.MemoryGuardConfig{
+		Enabled:           config.DerefBool(r.MemoryGuardEnabled),
+		Interval:          interval,
+		WarnPercent:       config.DerefInt(r.MemoryWarnPercent),
+		KillPercent:       config.DerefInt(r.MemoryKillPercent),
+		KillAfter:         killAfter,
+		KillMinPercent:    config.DerefInt(r.MemoryKillMinPercent),
+		PressureThreshold: config.DerefFloat(r.MemoryPressureThreshold),
 	}
-	guardInterval, _ := time.ParseDuration(cfg.Resources.MemoryGuardInterval)
-	if guardInterval <= 0 {
-		return nil
-	}
-	memGuard := resources.NewMemoryGuard(
-		resources.MemoryGuardConfig{
-			Interval:          guardInterval,
-			WarnPercent:       config.DerefInt(cfg.Resources.MemoryWarnPercent),
-			KillPercent:       config.DerefInt(cfg.Resources.MemoryKillPercent),
-			PressureThreshold: config.DerefFloat(cfg.Resources.MemoryPressureThreshold),
-		},
+}
+
+// setupMemoryGuard starts the system memory guard and returns its stop
+// function. The guard runs even when it is disabled, so every setting applies
+// live (the applier is registered here because the guard is built after
+// registerLiveAppliers). It reads the registry on every warning, so it covers
+// a hot-added agent too. secretValues gives the current secret values, to
+// redact from a killed process's command line.
+func setupMemoryGuard(agents *agentRegistry, cfg *config.Config, secretValues func() []string, ctx context.Context) func() {
+	memGuard := resources.NewMemoryGuard(memoryGuardConfig(cfg),
 		func(msg string) {
 			for _, inst := range agents.All() {
 				if w := inst.ag.Warnings(); w != nil {
@@ -188,8 +195,22 @@ func setupMemoryGuard(agents *agentRegistry, cfg *config.Config, ctx context.Con
 				}
 			}
 		},
+		func(s string) string {
+			// Each agent's own redaction covers its unlocked Bitwarden values.
+			for _, inst := range agents.All() {
+				s = inst.ag.RedactUserCommand(s)
+			}
+			s, _ = telemetry.NewRedactor(secretValues()).Redact(s)
+			return s
+		},
 	)
 	memGuard.Start(ctx)
+	if gwLiveApply != nil {
+		gwLiveApply.register(liveApplyMemoryGuardAddrs, func(fresh *config.Config) error {
+			memGuard.Configure(memoryGuardConfig(fresh))
+			return nil
+		})
+	}
 	return memGuard.Stop
 }
 

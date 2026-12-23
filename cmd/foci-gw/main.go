@@ -533,9 +533,7 @@ Subcommands:
 	if stop := setupTmuxMemoryMonitor(agents, cfg, connMgr, ctx); stop != nil {
 		defer stop()
 	}
-	if stop := setupMemoryGuard(agents, cfg, ctx); stop != nil {
-		defer stop()
-	}
+	defer setupMemoryGuard(agents, cfg, sec.store.RedactionValues, ctx)()
 	if stop := setupGoroutineMonitor(cfg, agents.Len(), ctx); stop != nil {
 		defer stop()
 	}

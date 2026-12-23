@@ -2,7 +2,6 @@
 package resources
 
 import (
-	"bufio"
 	"context"
 	"fmt"
 	"os"
@@ -12,21 +11,27 @@ import (
 	"sync"
 	"syscall"
 	"time"
-)
 
-// defaultProcDir is the real procfs mount point. Tests substitute a fake tree.
-// The procfs readers below are portable code (tests feed them a fake tree on
-// any OS); which source the live guard uses is chosen per platform by the
-// platform* functions in memory_guard_linux.go / _darwin.go / _other.go.
-const defaultProcDir = "/proc"
+	"foci/internal/procinfo"
+)
 
 // MemoryGuardConfig holds parsed configuration for the memory guard.
 type MemoryGuardConfig struct {
-	Interval          time.Duration
-	WarnPercent       int     // percent of total RAM
-	KillPercent       int     // percent of total RAM
-	PressureThreshold float64 // PSI avg10 minimum to act
+	Enabled           bool
+	Interval          time.Duration // <= 0 turns the guard off, as Enabled=false does
+	WarnPercent       int           // percent of total RAM
+	KillPercent       int           // percent of total RAM
+	KillAfter         time.Duration // how long the kill conditions must hold; <= 0: one reading is enough
+	KillMinPercent    int           // smallest process worth killing, percent of total RAM
+	PressureThreshold float64       // PSI avg10 minimum to act
 }
+
+func (c MemoryGuardConfig) on() bool { return c.Enabled && c.Interval > 0 }
+
+// killChecks is how many readings the guard spreads over KillAfter. More than
+// the regular interval gives, so that "the pressure lasted" is not concluded
+// from two readings a minute apart.
+const killChecks = 6
 
 // WarnFunc is called when the memory warn threshold is exceeded.
 // The message should be injected into the agent's warning queue.
@@ -34,62 +39,87 @@ type WarnFunc func(msg string)
 
 // MemoryGuard monitors total memory usage by the current user and takes
 // action when thresholds are exceeded under memory pressure.
+//
+// It kills only when a kill helps (#3525): usage and pressure have both been
+// over their thresholds for KillAfter, and the largest process holds at least
+// KillMinPercent of RAM. A killed test run or build is started again, so ending
+// a small process adds load instead of removing it. With no such process it
+// warns once.
 type MemoryGuard struct {
-	cfg    MemoryGuardConfig
 	warnFn WarnFunc
+	redact func(string) string // secrets out of a process's command line; nil: none known
 	uid    int
 
-	mu        sync.Mutex
-	warnFired bool
+	mu            sync.Mutex
+	cfg           MemoryGuardConfig
+	warnFired     bool      // warned in this episode (until usage is below WarnPercent)
+	heldFired     bool      // reported "no process large enough" in this episode
+	criticalSince time.Time // first of the unbroken readings that call for a kill; zero: none
 
-	cancel context.CancelFunc
-	done   chan struct{}
+	reconfigured chan struct{}
+	cancel       context.CancelFunc
+	done         chan struct{}
 
 	// Overridable for testing.
-	getMemTotalFn func() (int64, error)                              // returns total RAM in kB
-	getUserRSSFn  func(uid int) (int64, error)                       // returns total RSS for user in kB
-	getSelfRSSFn  func() (int64, error)                              // returns RSS of this process (foci-gw) in kB
-	getPressureFn func() (float64, error)                            // returns PSI memory avg10
-	findLargestFn func(uid, selfPid int) (int, string, int64, error) // returns pid, comm, rssKB of largest non-self process
-	killProcessFn func(pid int) error                                // SIGTERM then SIGKILL
+	now           func() time.Time
+	getMemTotalFn func() (int64, error)                           // total RAM in kB
+	snapshotFn    func() ([]procinfo.Proc, error)                 // the process table
+	getPressureFn func() (float64, error)                         // PSI memory avg10
+	candidatesFn  func([]procinfo.Proc, int, int) []procinfo.Proc // the processes that are foci's to kill
+	footprintFn   func(pid int) (int64, error)                    // memory held in kB, swapped included
+	describeFn    func(pid int, procs []procinfo.Proc) string
+	killProcessFn func(pid int) error // SIGTERM then SIGKILL
 }
 
 // NewMemoryGuard creates a memory guard. warnFn is called for warning
-// injection into the agent session.
-func NewMemoryGuard(cfg MemoryGuardConfig, warnFn WarnFunc) *MemoryGuard {
-	return &MemoryGuard{
-		cfg:    cfg,
-		warnFn: warnFn,
-		uid:    os.Getuid(),
+// injection into the agent session. redact removes known secret values from a
+// killed process's command line.
+func NewMemoryGuard(cfg MemoryGuardConfig, warnFn WarnFunc, redact func(string) string) *MemoryGuard {
+	g := &MemoryGuard{
+		cfg:           cfg,
+		warnFn:        warnFn,
+		redact:        redact,
+		uid:           os.Getuid(),
+		reconfigured:  make(chan struct{}, 1),
+		now:           time.Now,
+		getMemTotalFn: procinfo.MemTotalKB,
+		snapshotFn:    procinfo.Snapshot,
+		getPressureFn: platformPressure,
+		candidatesFn:  platformCandidates,
+		footprintFn:   procinfo.FootprintKB,
+		killProcessFn: killProcess,
 	}
+	g.describeFn = g.describe
+	return g
 }
 
-// Start launches the background check goroutine.
+// Start launches the background check goroutine. It runs while the guard is
+// off too, so that Configure can turn it on.
 func (g *MemoryGuard) Start(ctx context.Context) {
-	if g.cfg.Interval <= 0 {
-		resourcesLog.Warnf("memory guard not started: interval=%v (<=0, disabled)", g.cfg.Interval)
-		return
-	}
 	monCtx, cancel := context.WithCancel(ctx)
 	g.cancel = cancel
 	g.done = make(chan struct{})
+	g.logSettings("started")
 
 	go func() {
 		defer close(g.done)
-		ticker := time.NewTicker(g.cfg.Interval)
-		defer ticker.Stop()
-
+		timer := time.NewTimer(0)
+		defer timer.Stop()
+		<-timer.C
 		for {
+			if d, on := g.nextCheck(); on {
+				timer.Reset(d)
+			}
 			select {
-			case <-ticker.C:
+			case <-timer.C:
 				g.checkOnce()
+			case <-g.reconfigured:
+				timer.Stop()
 			case <-monCtx.Done():
 				return
 			}
 		}
 	}()
-	memory_guardLog.Infof("started (interval=%v, warn=%d%%, kill=%d%%, pressure_threshold=%.1f)",
-		g.cfg.Interval, g.cfg.WarnPercent, g.cfg.KillPercent, g.cfg.PressureThreshold)
 }
 
 // Stop stops the guard and waits for the goroutine to exit.
@@ -102,240 +132,208 @@ func (g *MemoryGuard) Stop() {
 	}
 }
 
+// Configure applies new settings to the running guard. Its state starts
+// afresh: conditions judged by the old thresholds say nothing about the new.
+func (g *MemoryGuard) Configure(cfg MemoryGuardConfig) {
+	g.mu.Lock()
+	changed := g.cfg != cfg
+	if changed {
+		g.cfg = cfg
+		g.resetLocked()
+	}
+	g.mu.Unlock()
+	if !changed {
+		return
+	}
+	g.logSettings("reconfigured")
+	select {
+	case g.reconfigured <- struct{}{}:
+	default: // the loop has a wake-up pending and will read this config
+	}
+}
+
+func (g *MemoryGuard) logSettings(event string) {
+	g.mu.Lock()
+	c := g.cfg
+	g.mu.Unlock()
+	memory_guardLog.Infof("%s (enabled=%v, interval=%v, warn=%d%%, kill=%d%% for %v, min process=%d%%, pressure_threshold=%.1f)",
+		event, c.on(), c.Interval, c.WarnPercent, c.KillPercent, c.KillAfter, c.KillMinPercent, c.PressureThreshold)
+}
+
+func (g *MemoryGuard) resetLocked() {
+	g.warnFired, g.heldFired, g.criticalSince = false, false, time.Time{}
+}
+
+// nextCheck returns the time to the next check, and false when the guard is
+// off. While kill conditions are building up the checks come closer together.
+func (g *MemoryGuard) nextCheck() (time.Duration, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.cfg.on() {
+		return 0, false
+	}
+	d := g.cfg.Interval
+	if !g.criticalSince.IsZero() && g.now().Sub(g.criticalSince) < g.cfg.KillAfter {
+		d = min(d, max(g.cfg.KillAfter/killChecks, time.Second))
+	}
+	return d, true
+}
+
+// reading is one look at the system: usage, pressure and the process table
+// all from the same moment, so a kill is judged on the table it was called
+// for (#2440: a second scan found the hog gone and a bystander largest).
+type reading struct {
+	totalKB, userKB int64
+	selfMB          int64 // foci-gw itself; -1: not in the table
+	pct, pressure   float64
+	procs           []procinfo.Proc
+}
+
+func (r reading) String() string {
+	return fmt.Sprintf("user RSS %dMB / %dMB (%.1f%%, self %dMB), pressure=%.1f", r.userKB/1024, r.totalKB/1024, r.pct, r.selfMB, r.pressure)
+}
+
 // checkOnce runs a single check cycle.
 func (g *MemoryGuard) checkOnce() {
-	getMemTotal := g.getMemTotalFn
-	if getMemTotal == nil {
-		getMemTotal = platformMemTotal
-	}
-	getUserRSS := g.getUserRSSFn
-	if getUserRSS == nil {
-		getUserRSS = platformUserRSS
-	}
-	getSelfRSS := g.getSelfRSSFn
-	if getSelfRSS == nil {
-		getSelfRSS = platformSelfRSS
-	}
-	getPressure := g.getPressureFn
-	if getPressure == nil {
-		getPressure = platformPressure
+	g.mu.Lock()
+	cfg := g.cfg
+	g.mu.Unlock()
+	if !cfg.on() {
+		return
 	}
 
-	memTotalKB, err := getMemTotal()
+	totalKB, err := g.getMemTotalFn()
 	if err != nil {
 		memory_guardLog.Warnf("read memtotal: %v", err)
 		return
 	}
-
-	userRSSKB, err := getUserRSS(g.uid)
+	procs, err := g.snapshotFn()
 	if err != nil {
-		memory_guardLog.Debugf("read user RSS: %v", err)
+		memory_guardLog.Debugf("read process table: %v", err)
 		return
 	}
-
-	// Self (foci-gw) RSS. Read best-effort: a failure shouldn't gate the
-	// guard. -1 is the sentinel for "unknown", surfaced in log lines so the
-	// value isn't mistaken for a real zero.
-	selfRSSKB, selfErr := getSelfRSS()
-	selfMB := int64(-1)
-	if selfErr == nil {
-		selfMB = selfRSSKB / 1024
-	} else {
-		memory_guardLog.Debugf("read self RSS: %v", selfErr)
+	r := reading{totalKB: totalKB, selfMB: -1, procs: procs}
+	for _, p := range procs {
+		if p.UID == g.uid {
+			r.userKB += p.RSSKB
+		}
+		if p.PID == os.Getpid() {
+			r.selfMB = p.RSSKB / 1024
+		}
 	}
+	r.pct = float64(r.userKB) / float64(totalKB) * 100
 
-	pct := float64(userRSSKB) / float64(memTotalKB) * 100
-	userMB := userRSSKB / 1024
-	totalMB := memTotalKB / 1024
-
-	// Below warn — reset dedup
-	if int(pct) < g.cfg.WarnPercent {
+	// Below warn: the episode is over.
+	if int(r.pct) < cfg.WarnPercent {
 		g.mu.Lock()
 		if g.warnFired {
-			memory_guardLog.Infof("user RSS %dMB (%.1f%%, self %dMB) back below warn threshold", userMB, pct, selfMB)
+			memory_guardLog.Infof("user RSS %dMB (%.1f%%, self %dMB) back below warn threshold", r.userKB/1024, r.pct, r.selfMB)
 		}
-		g.warnFired = false
+		g.resetLocked()
 		g.mu.Unlock()
 		return
 	}
 
-	// Above warn threshold — check pressure before acting
-	pressure, err := getPressure()
-	if err != nil {
-		memory_guardLog.Debugf("read pressure: %v (skipping action)", err)
-		return
-	}
-
-	if pressure < g.cfg.PressureThreshold {
-		memory_guardLog.Debugf("user RSS %dMB (%.1f%%, self %dMB) above threshold but pressure %.2f < %.1f, no action",
-			userMB, pct, selfMB, pressure, g.cfg.PressureThreshold)
-		return
-	}
-
-	// Kill threshold
-	if int(pct) >= g.cfg.KillPercent {
+	// Above warn: check pressure before acting. A failed reading does not say
+	// the pressure lasted, so it breaks the run like a low one.
+	r.pressure, err = g.getPressureFn()
+	if err != nil || r.pressure < cfg.PressureThreshold {
 		g.mu.Lock()
-		g.warnFired = true // skip separate warn
+		g.criticalSince = time.Time{}
 		g.mu.Unlock()
-
-		g.doKill(userMB, totalMB, selfMB, pct, pressure)
+		if err != nil {
+			memory_guardLog.Debugf("read pressure: %v (skipping action)", err)
+		} else {
+			memory_guardLog.Debugf("%s: above threshold but pressure below %.1f, no action", r, cfg.PressureThreshold)
+		}
 		return
 	}
 
-	// Warn threshold
+	now := g.now()
 	g.mu.Lock()
-	alreadyWarned := g.warnFired
-	g.warnFired = true
+	if g.cfg != cfg { // reconfigured meanwhile: this reading was judged by old settings
+		g.mu.Unlock()
+		return
+	}
+	over := int(r.pct) >= cfg.KillPercent
+	switch {
+	case !over:
+		g.criticalSince = time.Time{}
+	case g.criticalSince.IsZero():
+		g.criticalSince = now
+	}
+	kill := over && now.Sub(g.criticalSince) >= cfg.KillAfter
+	warn := !kill && !g.warnFired
+	if warn {
+		g.warnFired = true
+	}
 	g.mu.Unlock()
 
-	if !alreadyWarned {
-		msg := fmt.Sprintf("system memory WARNING: foci user RSS %dMB / %dMB (%.1f%%, self %dMB) exceeds %d%% threshold (pressure=%.1f)",
-			userMB, totalMB, pct, selfMB, g.cfg.WarnPercent, pressure)
+	if kill {
+		g.doKill(cfg, r)
+		return
+	}
+	if warn {
+		msg := fmt.Sprintf("system memory WARNING: %s exceeds %d%% threshold", r, cfg.WarnPercent)
 		memory_guardLog.Warnf("%s", msg)
-		if g.warnFn != nil {
-			g.warnFn(msg)
-		}
+		g.notify(msg)
 	}
 }
 
-// doKill finds and kills the largest non-foci process owned by this user.
-func (g *MemoryGuard) doKill(userMB, totalMB, selfMB int64, pct, pressure float64) {
-	findLargest := g.findLargestFn
-	if findLargest == nil {
-		findLargest = platformFindLargest
-	}
-	killProc := g.killProcessFn
-	if killProc == nil {
-		killProc = killProcess
-	}
-
-	pid, comm, rssKB, err := findLargest(g.uid, os.Getpid())
-	if err != nil {
-		// Log the conditions that called for the kill, not just the lookup error:
-		// the bare error said nothing about why the guard acted (#2544 follow-up).
-		msg := fmt.Sprintf("system memory CRITICAL: user RSS %dMB / %dMB (%.1f%%, kill at %d%%, self %dMB), pressure=%.1f (threshold %.1f) — could not find process to kill: %v",
-			userMB, totalMB, pct, g.cfg.KillPercent, selfMB, pressure, g.cfg.PressureThreshold, err)
-		memory_guardLog.Errorf("%s", msg)
-		if g.warnFn != nil {
-			g.warnFn(msg)
-		}
-		return
-	}
-
-	rssMB := rssKB / 1024
-	msg := fmt.Sprintf("system memory KILL: user RSS %dMB / %dMB (%.1f%%, self %dMB), pressure=%.1f (threshold %.1f) — killing %s (pid %d, %dMB RSS)",
-		userMB, totalMB, pct, selfMB, pressure, g.cfg.PressureThreshold, comm, pid, rssMB)
-	memory_guardLog.Errorf("%s", msg)
+func (g *MemoryGuard) notify(msg string) {
 	if g.warnFn != nil {
 		g.warnFn(msg)
 	}
-
-	if err := killProc(pid); err != nil {
-		memory_guardLog.Errorf("kill pid %d: %v", pid, err)
-	}
 }
 
-// readMemTotal reads MemTotal from procDir/meminfo in kB.
-func readMemTotal(procDir string) (int64, error) {
-	f, err := os.Open(filepath.Join(procDir, "meminfo"))
-	if err != nil {
-		return 0, err
-	}
-	defer func() { _ = f.Close() }()
-
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.HasPrefix(line, "MemTotal:") {
-			fields := strings.Fields(line)
-			if len(fields) < 2 {
-				return 0, fmt.Errorf("unexpected MemTotal line: %s", line)
-			}
-			return strconv.ParseInt(fields[1], 10, 64)
+// doKill ends the process of foci's that holds the most memory, or reports
+// once per episode that none is large enough for that to help.
+func (g *MemoryGuard) doKill(cfg MemoryGuardConfig, r reading) {
+	var victim procinfo.Proc
+	var victimKB int64
+	for _, p := range g.candidatesFn(r.procs, g.uid, os.Getpid()) {
+		kb, err := g.footprintFn(p.PID)
+		if err != nil {
+			continue // gone since the reading
+		}
+		if kb > victimKB {
+			victim, victimKB = p, kb
 		}
 	}
-	return 0, fmt.Errorf("MemTotal not found in /proc/meminfo")
-}
+	victimPct := float64(victimKB) / float64(r.totalKB) * 100
+	conditions := fmt.Sprintf("%s (threshold %.1f), kill at %d%% after %v", r, cfg.PressureThreshold, cfg.KillPercent, cfg.KillAfter)
 
-// readUserRSS sums VmRSS (in kB) for all processes owned by the given UID.
-// Reads /proc/[pid]/status directly — no external commands.
-func readUserRSS(procDir string, uid int) (int64, error) {
-	entries, err := os.ReadDir(procDir)
-	if err != nil {
-		return 0, fmt.Errorf("read %s: %w", procDir, err)
+	if victim.PID == 0 || victimPct < float64(cfg.KillMinPercent) {
+		g.mu.Lock()
+		reported := g.heldFired
+		g.heldFired, g.warnFired = true, true
+		g.mu.Unlock()
+		if reported {
+			return
+		}
+		largest := "foci has no process to kill"
+		if victim.PID != 0 {
+			largest = fmt.Sprintf("the largest is %s (pid %d, %dMB, %.1f%% of RAM), under the %d%% minimum",
+				g.clean(victim.Comm), victim.PID, victimKB/1024, victimPct, cfg.KillMinPercent)
+		}
+		msg := fmt.Sprintf("system memory CRITICAL: %s — nothing killed: %s", conditions, largest)
+		memory_guardLog.Errorf("%s", msg)
+		g.notify(msg)
+		return
 	}
 
-	var totalRSS int64
-	uidStr := strconv.Itoa(uid)
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		// Only numeric directories (PIDs)
-		if len(e.Name()) == 0 || e.Name()[0] < '0' || e.Name()[0] > '9' {
-			continue
-		}
+	msg := fmt.Sprintf("system memory KILL: %s — killing %s (pid %d, %dMB, %.1f%% of RAM, %dMB of it resident)%s",
+		conditions, g.clean(victim.Comm), victim.PID, victimKB/1024, victimPct, victim.RSSKB/1024, g.describeFn(victim.PID, r.procs))
+	memory_guardLog.Errorf("%s", msg)
+	g.notify(msg)
 
-		statusPath := filepath.Join(procDir, e.Name(), "status")
-		rss, owned := readStatusRSS(statusPath, uidStr)
-		if owned {
-			totalRSS += rss
-		}
+	if err := g.killProcessFn(victim.PID); err != nil {
+		memory_guardLog.Errorf("kill pid %d: %v", victim.PID, err)
 	}
-	return totalRSS, nil
-}
-
-// readSelfRSS reads VmRSS (in kB) for the calling process (foci-gw) from
-// procDir/<pid>/status. Returns -1 in the error path is left to callers; here
-// we surface the read error. The status file is the calling process's own, so
-// the UID ownership check is skipped.
-func readSelfRSS(procDir string) (int64, error) {
-	pidStr := strconv.Itoa(os.Getpid())
-	statusPath := filepath.Join(procDir, pidStr, "status")
-	f, err := os.Open(statusPath)
-	if err != nil {
-		return 0, fmt.Errorf("read %s: %w", statusPath, err)
-	}
-	defer func() { _ = f.Close() }()
-
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.HasPrefix(line, "VmRSS:") {
-			fields := strings.Fields(line)
-			if len(fields) >= 2 {
-				return strconv.ParseInt(fields[1], 10, 64)
-			}
-		}
-	}
-	return 0, fmt.Errorf("VmRSS not found in %s", statusPath)
-}
-
-// readStatusRSS reads a /proc/[pid]/status file and returns (VmRSS in kB, isOwnedByUID).
-func readStatusRSS(path, uidStr string) (rssKB int64, owned bool) {
-	f, err := os.Open(path)
-	if err != nil {
-		return 0, false
-	}
-	defer func() { _ = f.Close() }()
-
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.HasPrefix(line, "Uid:") {
-			fields := strings.Fields(line)
-			if len(fields) >= 2 && fields[1] == uidStr {
-				owned = true
-			}
-		}
-		if strings.HasPrefix(line, "VmRSS:") {
-			fields := strings.Fields(line)
-			if len(fields) >= 2 {
-				rssKB, _ = strconv.ParseInt(fields[1], 10, 64)
-			}
-		}
-	}
-	return
+	// The next kill needs the conditions to hold again without this process.
+	g.mu.Lock()
+	g.warnFired, g.criticalSince = true, time.Time{}
+	g.mu.Unlock()
 }
 
 // readMemoryPressure reads PSI memory avg10 from procDir/pressure/memory.
@@ -356,79 +354,6 @@ func readMemoryPressure(procDir string) (float64, error) {
 		}
 	}
 	return 0, fmt.Errorf("avg10 not found in /proc/pressure/memory")
-}
-
-// findLargestProcess finds the process with the largest RSS owned by uid,
-// excluding selfPid (the foci process itself). Returns pid, comm, rssKB.
-func findLargestProcess(procDir string, uid, selfPid int) (int, string, int64, error) {
-	entries, err := os.ReadDir(procDir)
-	if err != nil {
-		return 0, "", 0, fmt.Errorf("read %s: %w", procDir, err)
-	}
-
-	var bestPid int
-	var bestComm string
-	var bestRSS int64
-	uidStr := strconv.Itoa(uid)
-
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
-		}
-		if pid == selfPid {
-			continue
-		}
-
-		statusPath := filepath.Join(procDir, e.Name(), "status")
-		rss, owned, comm := readStatusFull(statusPath, uidStr)
-		if owned && rss > bestRSS {
-			bestPid = pid
-			bestComm = comm
-			bestRSS = rss
-		}
-	}
-
-	if bestPid == 0 {
-		return 0, "", 0, fmt.Errorf("no eligible process found for uid %d", uid)
-	}
-	return bestPid, bestComm, bestRSS, nil
-}
-
-// readStatusFull reads a /proc/[pid]/status file and returns (VmRSS in kB, isOwnedByUID, comm).
-func readStatusFull(path, uidStr string) (rssKB int64, owned bool, comm string) {
-	f, err := os.Open(path)
-	if err != nil {
-		return 0, false, ""
-	}
-	defer func() { _ = f.Close() }()
-
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		line := scanner.Text()
-		if strings.HasPrefix(line, "Name:") {
-			fields := strings.Fields(line)
-			if len(fields) >= 2 {
-				comm = fields[1]
-			}
-		}
-		if strings.HasPrefix(line, "Uid:") {
-			fields := strings.Fields(line)
-			if len(fields) >= 2 && fields[1] == uidStr {
-				owned = true
-			}
-		}
-		if strings.HasPrefix(line, "VmRSS:") {
-			fields := strings.Fields(line)
-			if len(fields) >= 2 {
-				rssKB, _ = strconv.ParseInt(fields[1], 10, 64)
-			}
-		}
-	}
-	return
 }
 
 // killProcess sends SIGTERM, waits 5s, then SIGKILL if the process still exists.

@@ -21,3 +21,12 @@ func Cmdline(int) ([]string, error) { return nil, ErrUnsupported }
 
 // Uptime is unsupported on this platform.
 func Uptime() (time.Duration, error) { return 0, ErrUnsupported }
+
+// FootprintKB is unsupported on this platform.
+func FootprintKB(int) (int64, error) { return 0, ErrUnsupported }
+
+// EnvValue is unsupported on this platform.
+func EnvValue(int, string) (string, error) { return "", ErrUnsupported }
+
+// Cwd is unsupported on this platform.
+func Cwd(int) (string, error) { return "", ErrUnsupported }

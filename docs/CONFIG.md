@@ -585,16 +585,20 @@ System resource monitoring.
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `memory_guard_enabled` | bool | `true` | Enable system memory guard. Monitors total RSS of all foci user processes, warns/kills under memory pressure. |
-| `memory_guard_interval` | string | `"60s"` | Check interval. Go duration format. |
-| `memory_warn_percent` | int | `25` | Warn threshold as % of total RAM. Requires memory pressure (PSI) to fire. |
-| `memory_kill_percent` | int | `40` | Kill threshold as % of total RAM. Kills the largest non-foci process owned by the foci user. Requires memory pressure (PSI) to fire. |
-| `memory_pressure_threshold` | float | `10.0` | Minimum PSI memory avg10 value required before warn/kill actions fire. Prevents false alarms when RSS is high but free RAM is available. |
+| `memory_guard_enabled` | bool | `true` | Enable the system memory guard. Monitors total RSS of all the foci user's processes, warns and kills under memory pressure. |
+| `memory_guard_interval` | string | `"60s"` | Check interval. Go duration format. `"0"` turns the guard off. |
+| `memory_warn_percent` | int | `25` | Warn threshold as % of total RAM. |
+| `memory_kill_percent` | int | `40` | Kill threshold as % of total RAM. |
+| `memory_kill_after` | string | `"60s"` | How long usage and pressure must both stay over their thresholds before a kill. The guard then checks more often than `memory_guard_interval` (six times in this period). One reading under a threshold starts the count again. `"0"`: the first reading kills. |
+| `memory_kill_min_percent` | int | `10` | Smallest process the guard kills, as % of total RAM, counting swapped and compressed memory. With no process this large it warns once instead: ending a small test run or build only makes it run again. `0`: any size. |
+| `memory_pressure_threshold` | float | `10.0` | Memory pressure required before the guard warns or kills. Linux: PSI `avg10`. macOS: normal = 0, warning = 5, critical = 100. |
 | `goroutine_monitor_enabled` | bool | `false` | Warn in the log when `runtime.NumGoroutine()` exceeds `goroutine_monitor_threshold` (a possible leak). Off by default (#2649): the auto threshold flapped on small hosts. Applies live. Process-global. |
 | `goroutine_monitor_interval` | string | `"60s"` | Goroutine count check interval. Set to `"0"` to remove the monitor entirely (then `goroutine_monitor_enabled` has no effect until a restart with a non-zero interval). Go duration format. |
 | `goroutine_monitor_threshold` | int | `0` (auto) | Warn when `runtime.NumGoroutine()` exceeds this value. `0` = auto: `30 + 25×agents + 5×telegram_bots`. |
 
-Both thresholds require memory pressure (PSI `avg10` from `/proc/pressure/memory` exceeding `memory_pressure_threshold`) before acting. This avoids false alarms when the system has ample free RAM despite high RSS. The guard reads `/proc` directly — no external commands.
+All `memory_*` settings apply live; a change restarts the `memory_kill_after` count.
+
+The guard kills the foci process that holds the most memory: on Linux any process of the foci user, on macOS only a descendant of foci-gw. The message names its command line (secrets redacted, cut at 300 characters), its working directory and the session it was started for.
 
 ### `[debug]`
 

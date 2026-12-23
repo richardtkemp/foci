@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 
@@ -70,11 +71,78 @@ func ChildrenFunc() func(pid int) []int {
 
 // Cmdline returns pid's argv, read from sysctl kern.procargs2 (no exec).
 func Cmdline(pid int) ([]string, error) {
+	args, _, err := procargs(pid)
+	return args, err
+}
+
+// EnvValue returns the value of name in the environment pid was started with,
+// "" when it is not set there. macOS leaves the environment out for its own
+// protected programs (/bin/bash), which reads as not set.
+func EnvValue(pid int, name string) (string, error) {
+	_, env, err := procargs(pid)
+	if err != nil {
+		return "", err
+	}
+	return envLookup(env, name), nil
+}
+
+func procargs(pid int) (args, env []string, err error) {
 	raw, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil {
-		return nil, fmt.Errorf("sysctl kern.procargs2 %d: %w", pid, err)
+		return nil, nil, fmt.Errorf("sysctl kern.procargs2 %d: %w", pid, err)
 	}
 	return parseProcargs2(raw)
+}
+
+// The proc_info syscall is what libproc's proc_pid_rusage and proc_pidinfo
+// call. foci is built without cgo, so it makes the syscall itself. The
+// constants and offsets are from <sys/proc_info.h> and <sys/resource.h>.
+const (
+	procInfoCallPidInfo   = 2 // PROC_INFO_CALL_PIDINFO
+	procInfoCallPidRusage = 9 // PROC_INFO_CALL_PIDRUSAGE
+
+	rusageInfoV0      = 0  // RUSAGE_INFO_V0
+	rusageInfoV0Size  = 96 // sizeof(struct rusage_info_v0)
+	ruPhysFootprintAt = 72 // ri_phys_footprint: uuid[16], then 7 uint64 fields
+
+	pidVnodePathInfo     = 9    // PROC_PIDVNODEPATHINFO
+	pidVnodePathInfoSize = 2352 // sizeof(struct proc_vnodepathinfo)
+	cdirPathAt           = 152  // pvi_cdir.vip_path: after one struct vnode_info
+	maxPathLen           = 1024 // MAXPATHLEN
+)
+
+func procInfo(call, pid, flavor int, buf []byte) (int, error) {
+	n, _, errno := unix.Syscall6(unix.SYS_PROC_INFO, uintptr(call), uintptr(pid), uintptr(flavor), 0,
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if errno != 0 {
+		return 0, fmt.Errorf("proc_info call %d flavor %d pid %d: %w", call, flavor, pid, errno)
+	}
+	return int(n), nil
+}
+
+// FootprintKB returns the memory pid holds in kB, compressed and swapped pages
+// included: what ending it would give back, and the figure Activity Monitor
+// and top show. RSSKB alone hides most of a process on a Mac that swaps.
+func FootprintKB(pid int) (int64, error) {
+	buf := make([]byte, rusageInfoV0Size)
+	if _, err := procInfo(procInfoCallPidRusage, pid, rusageInfoV0, buf); err != nil {
+		return 0, err
+	}
+	return int64(binary.LittleEndian.Uint64(buf[ruPhysFootprintAt:]) / 1024), nil //nolint:gosec // kB fits in int64
+}
+
+// Cwd returns pid's working directory.
+func Cwd(pid int) (string, error) {
+	buf := make([]byte, pidVnodePathInfoSize)
+	n, err := procInfo(procInfoCallPidInfo, pid, pidVnodePathInfo, buf)
+	if err != nil {
+		return "", err
+	}
+	if n < cdirPathAt+maxPathLen {
+		return "", fmt.Errorf("proc_info vnode path pid %d: short answer (%d bytes)", pid, n)
+	}
+	path, _, _ := bytes.Cut(buf[cdirPathAt:cdirPathAt+maxPathLen], []byte{0})
+	return string(path), nil
 }
 
 // Uptime returns the time since boot, from sysctl kern.boottime.
@@ -125,32 +193,30 @@ func parsePS(out string) []Proc {
 }
 
 // parseProcargs2 decodes the kern.procargs2 buffer: a native-endian int32
-// argc, the executable path, NUL padding, then argc NUL-terminated args
-// (followed by the environment, which is ignored).
-func parseProcargs2(raw []byte) ([]string, error) {
+// argc, the executable path, NUL padding, argc NUL-terminated args, then the
+// NUL-terminated environment up to an empty string.
+func parseProcargs2(raw []byte) (args, env []string, err error) {
 	if len(raw) < 4 {
-		return nil, errors.New("procargs2: short buffer")
+		return nil, nil, errors.New("procargs2: short buffer")
 	}
 	argc := int(binary.LittleEndian.Uint32(raw[:4])) // darwin is little-endian on arm64 and amd64
 	rest := raw[4:]
 	// Skip the exec path and its NUL padding.
 	i := bytes.IndexByte(rest, 0)
 	if i < 0 {
-		return nil, errors.New("procargs2: no exec path terminator")
+		return nil, nil, errors.New("procargs2: no exec path terminator")
 	}
-	rest = rest[i:]
-	for len(rest) > 0 && rest[0] == 0 {
-		rest = rest[1:]
+	rest = bytes.TrimLeft(rest[i:], "\x00")
+	next := func() string {
+		s, after, _ := bytes.Cut(rest, []byte{0})
+		rest = after
+		return string(s)
 	}
-	args := make([]string, 0, argc)
 	for len(args) < argc && len(rest) > 0 {
-		j := bytes.IndexByte(rest, 0)
-		if j < 0 {
-			args = append(args, string(rest))
-			break
-		}
-		args = append(args, string(rest[:j]))
-		rest = rest[j+1:]
+		args = append(args, next())
 	}
-	return args, nil
+	for len(rest) > 0 && rest[0] != 0 {
+		env = append(env, next())
+	}
+	return args, env, nil
 }

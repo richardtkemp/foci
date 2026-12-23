@@ -10,7 +10,7 @@ import (
 	"foci/internal/procinfo"
 )
 
-func TestLargestOwned(t *testing.T) {
+func TestPlatformCandidates(t *testing.T) {
 	procs := []procinfo.Proc{
 		{PID: 1, PPID: 0, UID: 0, RSSKB: 10, Comm: "launchd"},
 		{PID: 10, PPID: 1, UID: 501, RSSKB: 900, Comm: "foci-gw"},
@@ -20,12 +20,15 @@ func TestLargestOwned(t *testing.T) {
 		{PID: 20, PPID: 1, UID: 501, RSSKB: 20000, Comm: "firefox"},
 		{PID: 21, PPID: 1, UID: 501, RSSKB: 19000, Comm: "golangci-lint"},
 	}
-	pid, comm, rss, err := largestOwned(procs, 501, 10)
-	if err != nil || pid != 13 || comm != "claude" || rss != 700 {
-		t.Errorf("largestOwned = (%d, %q, %d, %v), want (13, claude, 700, nil): only foci-gw's own descendants of the uid, never the user's other apps", pid, comm, rss, err)
+	got := map[int]bool{}
+	for _, p := range platformCandidates(procs, 501, 10) {
+		got[p.PID] = true
 	}
-	if _, _, _, err := largestOwned(procs[:2], 501, 10); err == nil {
-		t.Error("largestOwned with no descendants: want error")
+	if len(got) != 2 || !got[11] || !got[13] {
+		t.Errorf("platformCandidates = %v, want 11 and 13: only foci-gw's own descendants of the uid, never the user's other apps", got)
+	}
+	if c := platformCandidates(procs[:2], 501, 10); len(c) != 0 {
+		t.Errorf("no descendants: got %+v", c)
 	}
 }
 
@@ -47,17 +50,6 @@ func TestDarwinPressure(t *testing.T) {
 
 // The live sources must work on a real Mac: these are what the guard reads.
 func TestDarwinLiveSources(t *testing.T) {
-	total, err := platformMemTotal()
-	if err != nil || total <= 0 {
-		t.Fatalf("platformMemTotal = (%d, %v), want > 0", total, err)
-	}
-	user, err := platformUserRSS(os.Getuid())
-	if err != nil || user <= 0 {
-		t.Fatalf("platformUserRSS = (%d, %v), want > 0", user, err)
-	}
-	if user > total {
-		t.Errorf("user RSS %d kB > total RAM %d kB: unit mismatch", user, total)
-	}
 	if _, err := platformPressure(); err != nil {
 		t.Errorf("platformPressure: %v", err)
 	}
@@ -66,8 +58,18 @@ func TestDarwinLiveSources(t *testing.T) {
 		t.Fatalf("start child: %v", err)
 	}
 	defer func() { _ = child.Process.Kill(); _ = child.Wait() }()
-	pid, _, _, err := platformFindLargest(os.Getuid(), os.Getpid())
-	if err != nil || pid != child.Process.Pid {
-		t.Errorf("platformFindLargest = (%d, %v), want our only child %d", pid, err, child.Process.Pid)
+	procs, err := procinfo.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, p := range platformCandidates(procs, os.Getuid(), os.Getpid()) {
+		found = found || p.PID == child.Process.Pid
+	}
+	if !found {
+		t.Errorf("our child %d is not a candidate", child.Process.Pid)
+	}
+	if kb, err := procinfo.FootprintKB(child.Process.Pid); err != nil || kb <= 0 {
+		t.Errorf("FootprintKB(child) = (%d, %v), want > 0", kb, err)
 	}
 }

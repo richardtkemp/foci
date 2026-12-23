@@ -2,16 +2,15 @@
 
 package resources
 
-import "errors"
+import (
+	"errors"
 
-// errNoMemorySource is returned on platforms with no implemented source. The
-// guard logs it once per tick at Warn (memtotal) and takes no action.
+	"foci/internal/procinfo"
+)
+
+// errNoMemorySource is returned on platforms with no implemented source.
 var errNoMemorySource = errors.New("memory guard: no memory source on this platform")
 
-func platformMemTotal() (int64, error)   { return 0, errNoMemorySource }
-func platformUserRSS(int) (int64, error) { return 0, errNoMemorySource }
-func platformSelfRSS() (int64, error)    { return 0, errNoMemorySource }
 func platformPressure() (float64, error) { return 0, errNoMemorySource }
-func platformFindLargest(int, int) (int, string, int64, error) {
-	return 0, "", 0, errNoMemorySource
-}
+
+func platformCandidates([]procinfo.Proc, int, int) []procinfo.Proc { return nil }

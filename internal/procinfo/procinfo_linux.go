@@ -5,6 +5,7 @@ package procinfo
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -22,6 +23,55 @@ func MemTotalKB() (int64, error) {
 // RSSKB returns the resident set size of pid in kB.
 func RSSKB(pid int) (int64, error) {
 	return scanField(filepath.Join(procDir, strconv.Itoa(pid), "status"), "VmRSS")
+}
+
+// FootprintKB returns the memory pid holds in kB, in RAM or swapped out: what
+// ending it would give back. RSSKB alone hides the swapped part.
+func FootprintKB(pid int) (int64, error) {
+	f, err := os.Open(filepath.Join(procDir, strconv.Itoa(pid), "status"))
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = f.Close() }()
+	return parseFootprint(f)
+}
+
+// parseFootprint sums VmRSS and VmSwap of a status file. A kernel thread has
+// neither: 0.
+func parseFootprint(r io.Reader) (int64, error) {
+	var total int64
+	sc := bufio.NewScanner(r)
+	for sc.Scan() {
+		k, v, _ := strings.Cut(sc.Text(), ":")
+		if k != "VmRSS" && k != "VmSwap" {
+			continue
+		}
+		fields := strings.Fields(v)
+		if len(fields) == 0 {
+			return 0, fmt.Errorf("unexpected %s line: %s", k, sc.Text())
+		}
+		n, err := strconv.ParseInt(fields[0], 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("parse %s: %w", k, err)
+		}
+		total += n
+	}
+	return total, sc.Err()
+}
+
+// Cwd returns pid's working directory.
+func Cwd(pid int) (string, error) {
+	return os.Readlink(filepath.Join(procDir, strconv.Itoa(pid), "cwd"))
+}
+
+// EnvValue returns the value of name in the environment pid was started with,
+// "" when it is not set there.
+func EnvValue(pid int, name string) (string, error) {
+	data, err := os.ReadFile(filepath.Join(procDir, strconv.Itoa(pid), "environ"))
+	if err != nil {
+		return "", err
+	}
+	return envLookup(strings.Split(string(data), "\x00"), name), nil
 }
 
 // Snapshot returns every process whose status file is readable.

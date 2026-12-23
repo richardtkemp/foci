@@ -29,15 +29,18 @@ func TestParsePS(t *testing.T) {
 func TestParseProcargs2(t *testing.T) {
 	buf := make([]byte, 4)
 	binary.LittleEndian.PutUint32(buf, 3)
-	buf = append(buf, []byte("/usr/local/bin/opencode\x00\x00\x00\x00opencode\x00serve\x00--port=1\x00HOME=/x\x00")...)
-	args, err := parseProcargs2(buf)
+	buf = append(buf, []byte("/usr/local/bin/opencode\x00\x00\x00\x00opencode\x00serve\x00--port=1\x00HOME=/x\x00FOCI_SESSION_KEY=a/c1\x00\x00junk")...)
+	args, env, err := parseProcargs2(buf)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(args) != 3 || args[0] != "opencode" || args[1] != "serve" || args[2] != "--port=1" {
 		t.Errorf("parseProcargs2 = %q, want [opencode serve --port=1] (env excluded)", args)
 	}
-	if _, err := parseProcargs2([]byte{1}); err == nil {
+	if len(env) != 2 || envLookup(env, "FOCI_SESSION_KEY") != "a/c1" {
+		t.Errorf("env = %q, want HOME and FOCI_SESSION_KEY only", env)
+	}
+	if _, _, err := parseProcargs2([]byte{1}); err == nil {
 		t.Error("short buffer: want error")
 	}
 }

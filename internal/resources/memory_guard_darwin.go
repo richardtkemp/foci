@@ -4,76 +4,44 @@ package resources
 
 import (
 	"fmt"
-	"os"
 
 	"golang.org/x/sys/unix"
 
 	"foci/internal/procinfo"
 )
 
-// macOS has no procfs. Total RAM and the process table come from procinfo
-// (sysctl hw.memsize and one ps snapshot). Pressure comes from sysctl
+// Pressure comes from sysctl
 // kern.memorystatus_vm_pressure_level, mapped onto the PSI avg10 scale the
 // threshold is configured in (see darwinPressure).
 
-func platformMemTotal() (int64, error) { return procinfo.MemTotalKB() }
-
-func platformUserRSS(uid int) (int64, error) {
-	procs, err := procinfo.Snapshot()
-	if err != nil {
-		return 0, err
-	}
-	var total int64
+// platformCandidates are the uid's processes that descend from selfPid
+// (foci-gw). On macOS foci runs as the login user, so "owned by uid" alone
+// covers the user's own apps (browser, IDE, a build over ssh): the guard once
+// killed a 20 GB golangci-lint that foci had not started. Only foci's own
+// process tree is foci's to kill.
+func platformCandidates(procs []procinfo.Proc, uid, selfPid int) []procinfo.Proc {
+	children := make(map[int][]procinfo.Proc)
 	for _, p := range procs {
-		if p.UID == uid {
-			total += p.RSSKB
-		}
+		children[p.PPID] = append(children[p.PPID], p)
 	}
-	return total, nil
-}
-
-func platformSelfRSS() (int64, error) { return procinfo.RSSKB(os.Getpid()) }
-
-func platformFindLargest(uid, selfPid int) (int, string, int64, error) {
-	procs, err := procinfo.Snapshot()
-	if err != nil {
-		return 0, "", 0, err
-	}
-	return largestOwned(procs, uid, selfPid)
-}
-
-// largestOwned picks the largest-RSS process owned by uid that descends from
-// selfPid (foci-gw). On macOS foci runs as the login user, so "owned by uid"
-// alone covers the user's own apps (browser, IDE, a build over ssh): the guard
-// once killed a 20 GB golangci-lint that foci had not started. Only foci's own
-// process tree is foci's to kill. (On Linux the uid is the dedicated foci user,
-// so ownership already means foci's.)
-func largestOwned(procs []procinfo.Proc, uid, selfPid int) (int, string, int64, error) {
-	children := make(map[int][]int)
-	for _, p := range procs {
-		children[p.PPID] = append(children[p.PPID], p.PID)
-	}
-	ours := make(map[int]bool)
-	stack := append([]int(nil), children[selfPid]...)
+	var out []procinfo.Proc
+	seen := map[int]bool{selfPid: true}
+	stack := []int{selfPid}
 	for len(stack) > 0 {
 		pid := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
-		if ours[pid] {
-			continue
+		for _, c := range children[pid] {
+			if seen[c.PID] {
+				continue
+			}
+			seen[c.PID] = true
+			stack = append(stack, c.PID)
+			if c.UID == uid {
+				out = append(out, c)
+			}
 		}
-		ours[pid] = true
-		stack = append(stack, children[pid]...)
 	}
-	var best procinfo.Proc
-	for _, p := range procs {
-		if ours[p.PID] && p.UID == uid && p.RSSKB > best.RSSKB {
-			best = p
-		}
-	}
-	if best.PID == 0 {
-		return 0, "", 0, fmt.Errorf("no eligible process found for uid %d under pid %d", uid, selfPid)
-	}
-	return best.PID, best.Comm, best.RSSKB, nil
+	return out
 }
 
 func platformPressure() (float64, error) {
