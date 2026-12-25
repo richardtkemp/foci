@@ -590,6 +590,8 @@ type CompactionConfig struct {
 	CompactionPrecold          *bool    `toml:"compaction_precold"           hot:"event" default:"false" desc:"Compact an idle open session shortly before its prompt cache goes cold, when keepalive will not warm it again (keepalive off, or its max_user_idle has run out), so the next turn writes a smaller cache. Off by default"`
 	CompactionPrecoldThreshold *float64 `toml:"compaction_precold_threshold" hot:"event" default:"0.5" desc:"Fraction of the session's usable context (0 to 1), with the same meaning as compaction_quiet_threshold, at or above which compaction_precold compacts an idle session" min:"0" max:"1"`
 	CompactionPrecoldLead      *string  `toml:"compaction_precold_lead"      hot:"event" default:"10m" desc:"How long before the session's prompt cache expires compaction_precold may compact it. Capped at half the cache lifetime, so it never acts in the first half of a cache's life" type:"duration"`
+	ContextWindowTTL           *string  `toml:"context_window_ttl"     hot:"event" default:"24h" desc:"How long foci reuses the context window size a backend last reported for an account and model before a turn's end asks again. 0 = ask once in every session" type:"duration"`
+	ContextWindowTimeout       *string  `toml:"context_window_timeout" hot:"event" default:"30s" desc:"How long foci waits for a backend to report its context window size. On a timeout foci uses the last size it knows for the model" type:"duration"`
 }
 
 // NudgeConfig holds nudge system settings.

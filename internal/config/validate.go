@@ -800,7 +800,9 @@ func validatePositiveDuration(where, v string) error {
 // validateQuietCompaction checks one scope's compaction_quiet_* values
 // (#2218): a set window must parse (ParseQuietWindow rejects malformed values
 // and start == end), a set threshold must be in (0, 1], and a set min-idle
-// must parse as a positive duration. where names the scope in the error.
+// must parse as a positive duration. It also checks context_window_timeout
+// (positive) and context_window_ttl (0 or more), #3540. where names the scope
+// in the error.
 func validateQuietCompaction(where string, c CompactionConfig) error {
 	if w := c.CompactionQuietHours; w != nil && *w != "" {
 		if _, err := ParseQuietWindow(*w); err != nil {
@@ -817,6 +819,14 @@ func validateQuietCompaction(where string, c CompactionConfig) error {
 		}
 		if v <= 0 {
 			return fmt.Errorf("%s compaction_quiet_min_idle = %q: must be a positive duration", where, *d)
+		}
+	}
+	if err := validatePositiveDuration(where+" context_window_timeout", DerefStr(c.ContextWindowTimeout)); err != nil {
+		return err
+	}
+	if v := DerefStr(c.ContextWindowTTL); v != "" {
+		if d, err := time.ParseDuration(v); err != nil || d < 0 {
+			return fmt.Errorf("%s context_window_ttl = %q: must be a duration of 0 or more", where, v)
 		}
 	}
 	return nil

@@ -247,7 +247,7 @@ func TestResolveQuietCompactionMergeOverrideAndOptOut(t *testing.T) {
 }
 
 func TestQuietCompactionFieldsHotEvent(t *testing.T) {
-	// Proves all six registry rows exist and are live-appliable
+	// Proves all these registry rows exist and are live-appliable
 	// (NeedsRestart=false) — a hot row without an applier is caught by
 	// cmd/foci-gw's TestLiveApplyCoversHotFields; this pins the tag side.
 	for _, addr := range []string{
@@ -257,6 +257,10 @@ func TestQuietCompactionFieldsHotEvent(t *testing.T) {
 		"agent.sessions.compaction_quiet_hours",
 		"agent.sessions.compaction_quiet_threshold",
 		"agent.sessions.compaction_quiet_min_idle",
+		"sessions.context_window_ttl",
+		"sessions.context_window_timeout",
+		"agent.sessions.context_window_ttl",
+		"agent.sessions.context_window_timeout",
 	} {
 		f, ok := LookupField(addr)
 		if !ok {

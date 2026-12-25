@@ -280,6 +280,8 @@ type ResolvedCompaction struct {
 	ReloadOnCompact            bool
 	Quiet                      ResolvedQuietCompaction
 	Precold                    ResolvedPrecoldCompaction
+	ContextWindowTTL           time.Duration // reuse a stored backend-reported window this long; 0 = never (#3540)
+	ContextWindowTimeout       time.Duration // wait for the backend's window report (#3540)
 }
 
 // ResolvedQuietCompaction is the resolved quiet-hours idle-compaction trigger
@@ -356,6 +358,22 @@ func resolvePrecoldCompaction(m CompactionConfig) ResolvedPrecoldCompaction {
 	}
 }
 
+// Built-in context-window report defaults (#3540, Dick 2026-12-25), applied
+// in resolveCompaction as well as by the tag defaults.
+const (
+	DefaultContextWindowTTL     = 24 * time.Hour
+	DefaultContextWindowTimeout = 30 * time.Second
+)
+
+// resolveContextWindowTTL parses context_window_ttl; a zero duration is kept
+// (it turns the reuse off), unlike durationOr.
+func resolveContextWindowTTL(s string) time.Duration {
+	if d, err := time.ParseDuration(s); err == nil && d >= 0 {
+		return d
+	}
+	return DefaultContextWindowTTL
+}
+
 func resolveCompaction(m CompactionConfig) ResolvedCompaction {
 	threshold := 0.8
 	if m.CompactionThreshold != nil {
@@ -370,6 +388,8 @@ func resolveCompaction(m CompactionConfig) ResolvedCompaction {
 		ReloadOnCompact:            m.ReloadOnCompact == nil || *m.ReloadOnCompact, // default ON
 		Quiet:                      resolveQuietCompaction(m),
 		Precold:                    resolvePrecoldCompaction(m),
+		ContextWindowTTL:           resolveContextWindowTTL(DerefStr(m.ContextWindowTTL)),
+		ContextWindowTimeout:       durationOr(DerefStr(m.ContextWindowTimeout), DefaultContextWindowTimeout),
 	}
 }
 

@@ -255,7 +255,9 @@ func (b *Backend) StatusDetail() string {
 }
 
 // GetContextWindow sends a get_context_usage control request and returns the
-// model's context window size. Zero API cost — CC computes this locally.
+// model's context window size. It makes no model call, but it is not local:
+// CC builds its category breakdown with about 27 /v1/messages/count_tokens
+// API calls, so a slow network can hold the answer for many seconds (#3540).
 func (b *Backend) GetContextWindow(ctx context.Context) (*delegator.ContextWindow, error) {
 	reqID := newRequestID()
 

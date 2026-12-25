@@ -369,6 +369,9 @@ var (
 		"environment.docs_path", "agent.environment.docs_path",
 		"sessions.compaction_threshold", "agent.sessions.compaction_threshold",
 		"sessions.compaction_preserve_messages", "agent.sessions.compaction_preserve_messages",
+		// #3540: read per query by Agent.contextWindowTTL/contextWindowTimeout.
+		"sessions.context_window_ttl", "agent.sessions.context_window_ttl",
+		"sessions.context_window_timeout", "agent.sessions.context_window_timeout",
 		"behavior.steer_mode", "agent.behavior.steer_mode",
 		"behavior.group_throttle", "agent.behavior.group_throttle",
 		"notify.compaction_notify", "agent.notify.compaction_notify", "platforms.notify.compaction_notify",

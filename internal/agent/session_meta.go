@@ -567,14 +567,39 @@ func (a *Agent) BackendModels() []string {
 	return modelcaps.ModelsFor(a.BackendType())
 }
 
-// SessionContextLimitKnown reports whether the session already has a
-// backend-reported context limit (sm.contextLimit). Used to decide whether a
-// lazy refreshContextFromBackend is worth doing before reading the limit.
+// SessionContextLimitKnown reports whether SessionContextLimit already has a
+// backend-reported window to use: this session's own (sm.contextLimit), or
+// one reported for its account and model within contextWindowTTL (#3540).
+// Used to decide whether a lazy refreshContextFromBackend is worth doing: the
+// report costs Claude Code about 27 token-count API calls.
 func (a *Agent) SessionContextLimitKnown(sessionKey string) bool {
 	sm := a.getSessionMeta(sessionKey)
 	a.metaMu.Lock()
-	defer a.metaMu.Unlock()
-	return sm.contextLimit > 0
+	known := sm.contextLimit > 0
+	a.metaMu.Unlock()
+	if known {
+		return true
+	}
+	ttl := a.contextWindowTTL()
+	return ttl > 0 && a.storedContextWindowSince(sessionKey, time.Now().Add(-ttl)) > 0
+}
+
+// contextWindowTTL is sessions.context_window_ttl, read live (#3540).
+func (a *Agent) contextWindowTTL() time.Duration {
+	if a.LiveConfigFn != nil {
+		return a.LiveConfigFn().Compaction.ContextWindowTTL
+	}
+	return config.DefaultContextWindowTTL
+}
+
+// contextWindowTimeout is sessions.context_window_timeout, read live (#3540).
+func (a *Agent) contextWindowTimeout() time.Duration {
+	if a.LiveConfigFn != nil {
+		if d := a.LiveConfigFn().Compaction.ContextWindowTimeout; d > 0 {
+			return d
+		}
+	}
+	return config.DefaultContextWindowTimeout
 }
 
 // LearnContextLimit learns sessionKey's context window from its live backend
@@ -742,7 +767,7 @@ func (a *Agent) SetModel(ctx context.Context, sessionKey string, model, endpoint
 	}
 
 	// Query context usage to get the real context window size and resolved
-	// model name. This is zero-cost (no API call) and resolves aliases
+	// model name. This makes no model call and resolves aliases
 	// immediately instead of waiting for the next turn's FinalModel.
 	a.refreshContextFromBackend(ctx, sessionKey)
 
@@ -823,8 +848,7 @@ func (a *Agent) refreshContextFromBackendAfter(ctx context.Context, sessionKey, 
 		return
 	}
 
-	// Use a short timeout — this is a convenience query, not critical path.
-	queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	queryCtx, cancel := context.WithTimeout(ctx, a.contextWindowTimeout())
 	defer cancel()
 
 	wnd, err := cwq.GetContextWindow(queryCtx)
@@ -901,6 +925,12 @@ func (a *Agent) saveReportedContextWindow(sessionKey string, tokens int, models 
 // none is stored. It is what SessionContextLimit uses after a restart,
 // before the backend reports again.
 func (a *Agent) storedContextWindow(sessionKey string) int {
+	return a.storedContextWindowSince(sessionKey, time.Time{})
+}
+
+// storedContextWindowSince is storedContextWindow, limited to a window
+// reported at or after since.
+func (a *Agent) storedContextWindowSince(sessionKey string, since time.Time) int {
 	if a.SessionIndex == nil {
 		return 0
 	}
@@ -916,7 +946,7 @@ func (a *Agent) storedContextWindow(sessionKey string) int {
 		if m == "" || (i > 0 && m == models[0]) {
 			continue
 		}
-		n, err := a.SessionIndex.ReportedContextWindow(acct, m)
+		n, err := a.SessionIndex.ReportedContextWindowSince(acct, m, since)
 		if err != nil {
 			a.logger().Warnf("session=%s read reported context window: %v", sessionKey, err)
 			return 0

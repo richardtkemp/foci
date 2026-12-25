@@ -50,22 +50,40 @@ func (idx *SessionIndex) SaveReportedContextWindow(account, model string, tokens
 // for account running model, or 0 when none is recorded or the row predates
 // model_window (#3350).
 func (idx *SessionIndex) ReportedContextWindow(account, model string) (int, error) {
+	return idx.ReportedContextWindowSince(account, model, time.Time{})
+}
+
+// ReportedContextWindowSince is ReportedContextWindow, limited to a window
+// reported at or after since (#3540).
+func (idx *SessionIndex) ReportedContextWindowSince(account, model string, since time.Time) (int, error) {
 	if account == "" || model == "" {
 		return 0, nil
 	}
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 	var tokens int
+	var reportedAt string
 	err := idx.db.QueryRow(
-		`SELECT context_window FROM reported_context_window
+		`SELECT context_window, reported_at FROM reported_context_window
 		 WHERE account = ? AND model = ? AND model_window = 1`,
 		account, model,
-	).Scan(&tokens)
+	).Scan(&tokens, &reportedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, nil
 	}
 	if err != nil {
 		return 0, fmt.Errorf("reported_context_window: read %q/%q: %w", account, model, err)
+	}
+	if since.IsZero() {
+		return tokens, nil
+	}
+	// Compared as times, not text: the stored offset changes with DST.
+	at, err := time.Parse(time.RFC3339, reportedAt)
+	if err != nil {
+		return 0, fmt.Errorf("reported_context_window: reported_at %q/%q: %w", account, model, err)
+	}
+	if at.Before(since) {
+		return 0, nil
 	}
 	return tokens, nil
 }

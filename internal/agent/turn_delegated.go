@@ -1154,8 +1154,9 @@ func (t *DelegatedTransport) RunCompaction(ts *TurnState) {
 	// get_context_usage; opencode's /config/providers lookup) report the true
 	// window; without it we'd fall back to modelinfo's generic 200k, which is
 	// wrong by up to 5× for non-Anthropic models (e.g. glm-5.2 = 1M) and fires
-	// compaction far too early. Guarded so it runs at most once per session
-	// (until the limit is cached) and uses a fresh context — ts.Ctx may be
+	// compaction far too early. Guarded so it runs at most once per session,
+	// and not at all while a window stored for the account and model is fresh
+	// (#3540), and uses a fresh context — ts.Ctx may be
 	// cancelled by the time the post-turn hook runs.
 	if !a.SessionContextLimitKnown(ts.SessionKey) {
 		a.refreshContextFromBackendAfter(context.Background(), ts.SessionKey, a.turnEndQueryExcuse(ts))

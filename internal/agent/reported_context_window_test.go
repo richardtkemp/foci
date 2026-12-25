@@ -3,9 +3,11 @@ package agent
 import (
 	"context"
 	"testing"
+	"time"
 
 	"foci/internal/account"
 	"foci/internal/compaction"
+	"foci/internal/config"
 	"foci/internal/delegator"
 	"foci/internal/modelinfo"
 	"foci/internal/session"
@@ -16,9 +18,15 @@ import (
 type windowMock struct {
 	*mockBackendDM
 	wnd delegator.ContextWindow
+	// asked, when set, gets each query's context deadline.
+	asked func(time.Time)
 }
 
-func (m *windowMock) GetContextWindow(context.Context) (*delegator.ContextWindow, error) {
+func (m *windowMock) GetContextWindow(ctx context.Context) (*delegator.ContextWindow, error) {
+	if m.asked != nil {
+		d, _ := ctx.Deadline()
+		m.asked(d)
+	}
 	w := m.wnd
 	return &w, nil
 }
@@ -89,9 +97,6 @@ func TestReportedContextWindow_SurvivesRestartPerAccount(t *testing.T) {
 
 	// Restart: a fresh Agent; no backend has reported in this process.
 	after := newWindowAgent(t, idx, delegator.ContextWindow{MaxTokens: 500_000, Model: rcwReported})
-	if after.SessionContextLimitKnown(skA) {
-		t.Fatal("the fresh Agent already holds a reported limit in memory: not a restart")
-	}
 	if got := after.SessionContextLimit(skA); got != 475_000 {
 		t.Errorf("after restart, A+M session: limit %d, want the stored 475000 (catalogue is %d)", got, rcwCatalogue)
 	}
@@ -102,7 +107,13 @@ func TestReportedContextWindow_SurvivesRestartPerAccount(t *testing.T) {
 		t.Errorf("after restart, B+M session: limit %d, want the catalogue %d (A's window must not apply to B)", got, rcwCatalogue)
 	}
 
-	// A newer report overwrites the stored value.
+	// Once the stored value is older than the TTL the backend is asked again,
+	// and the newer report overwrites it.
+	for _, m := range []string{rcwModel, rcwReported} {
+		if err := idx.SaveReportedContextWindow("acct-a", m, 475_000, time.Now().Add(-25*time.Hour)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	report(t, after, skA2)
 	again := newWindowAgent(t, idx, delegator.ContextWindow{})
 	if got := again.SessionContextLimit(skA); got != 500_000 {
@@ -193,5 +204,73 @@ func TestUnreducedContextWindow_BackendWindowKept(t *testing.T) {
 	report(t, a, sk)
 	if got := a.SessionContextLimit(sk); got != 200_000 {
 		t.Errorf("unreduced report: limit %d, want the reported 200000 (catalogue %d)", got, rcwCatalogue)
+	}
+}
+
+// TestStoredContextWindow_ReusedWithinTTL (#3540): a new session whose account
+// and model have a window stored within context_window_ttl does not ask its
+// backend; a missing, older or other-account one does, and TTL 0 always asks.
+// The query's deadline is context_window_timeout.
+func TestStoredContextWindow_ReusedWithinTTL(t *testing.T) {
+	t.Parallel()
+	const sk = "test-agent/a1"
+	live := func(ttl, timeout time.Duration) *config.ResolvedCompaction {
+		return &config.ResolvedCompaction{ContextWindowTTL: ttl, ContextWindowTimeout: timeout}
+	}
+	for _, tc := range []struct {
+		name    string
+		acct    string        // account the stored row is for; "" = no row
+		age     time.Duration // the row's age
+		live    *config.ResolvedCompaction
+		asks    bool
+		timeout time.Duration
+	}{
+		{"nothing stored", "", 0, nil, true, 30 * time.Second},
+		{"fresh", "acct-a", 23 * time.Hour, nil, false, 0},
+		{"older than 24h", "acct-a", 25 * time.Hour, nil, true, 30 * time.Second},
+		{"other account", "acct-b", time.Hour, nil, true, 30 * time.Second},
+		{"ttl 0", "acct-a", time.Minute, live(0, 7*time.Minute), true, 7 * time.Minute},
+		{"ttl 1h, row 2h old", "acct-a", 2 * time.Hour, live(time.Hour, 7*time.Minute), true, 7 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			idx := newTestSessionIndex(t)
+			if err := idx.SetSessionMetadata(sk, session.MetaKeyAccount, "acct-a"); err != nil {
+				t.Fatal(err)
+			}
+			if err := idx.SaveReportedContextWindow(tc.acct, rcwModel, 475_000, time.Now().Add(-tc.age)); err != nil {
+				t.Fatal(err)
+			}
+			a := newWindowAgent(t, idx, delegator.ContextWindow{})
+			if tc.live != nil {
+				a.LiveConfigFn = func() *config.ResolvedAgentConfig {
+					return &config.ResolvedAgentConfig{Compaction: *tc.live}
+				}
+			}
+			var asks int
+			var deadline time.Time
+			a.DelegatedManager.NewBackend = func() (delegator.Delegator, error) {
+				return &windowMock{
+					mockBackendDM: &mockBackendDM{running: true},
+					wnd:           delegator.ContextWindow{MaxTokens: 500_000, Model: rcwReported},
+					asked:         func(d time.Time) { asks++; deadline = d },
+				}, nil
+			}
+			start := time.Now()
+			report(t, a, sk)
+			want, wantAsks := 475_000, 0
+			if tc.asks {
+				want, wantAsks = 500_000, 1
+			}
+			if asks != wantAsks {
+				t.Fatalf("backend asked %d times, want %d", asks, wantAsks)
+			}
+			if got := a.SessionContextLimit(sk); got != want {
+				t.Errorf("limit %d, want %d", got, want)
+			}
+			if tc.asks && (deadline.Before(start.Add(tc.timeout)) || deadline.After(time.Now().Add(tc.timeout))) {
+				t.Errorf("query deadline is %v after the start, want %v", deadline.Sub(start), tc.timeout)
+			}
+		})
 	}
 }
