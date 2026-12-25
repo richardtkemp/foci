@@ -1816,6 +1816,16 @@ type UsageHoldConfig struct {
 	ResumeMaxIdle *string `toml:"resume_max_idle" default:"12h" hot:"event" scope:"global" type:"duration" desc:"When a usage hold interrupts a conversation's turn, the turn resumes when the hold lifts. If the conversation has been idle longer than this by then, the agent is instead told to ask the user what to do. 0 means always resume. Applies to the next lift"`
 }
 
+// UsageResetConfig is the automatic use of banked usage resets (#3530).
+// Global only, like [usage_hold]: a reset belongs to the account, not to an
+// agent (Dick 2026-12-25: "this is an account-level feature, not agent-level").
+type UsageResetConfig struct {
+	AutoUseBefore *string `toml:"auto_use_before" default:"2h" hot:"event" scope:"global" type:"duration" desc:"How long before a banked usage reset expires foci uses it by itself, once for the whole account, so it is not lost. A usage reset is a free refill of the plan's limits that the provider keeps for you until you use it (Codex). A failed try is repeated until the reset expires. 0 never uses one by itself"`
+}
+
+// DefaultUsageResetAutoUse is the default [usage_reset] auto_use_before.
+const DefaultUsageResetAutoUse = 2 * time.Hour
+
 // DebugConfig holds developer/debugging knobs that can be configured at
 // any scope level. Resolution follows the 5-level cascade via Merge.
 // All fields are nillable so nil means "not set, inherit from wider scope."
@@ -1868,7 +1878,8 @@ type Config struct {
 	Skills             SkillsConfig              `toml:"skills"`
 	Resources          ResourcesConfig           `toml:"resources"`
 	Debug              DebugConfig               `toml:"debug"`
-	UsageHold          UsageHoldConfig           `toml:"usage_hold"` // global only: the account-wide usage hold (#2491)
+	UsageHold          UsageHoldConfig           `toml:"usage_hold"`  // global only: the account-wide usage hold (#2491)
+	UsageReset         UsageResetConfig          `toml:"usage_reset"` // global only: the automatic use of banked usage resets (#3530)
 	Tools              ToolsConfig               `toml:"tools"`
 	Browser            BrowserConfig             `toml:"browser"`
 	Depth              DepthConfig               `toml:"depth"`

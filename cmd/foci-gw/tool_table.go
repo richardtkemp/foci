@@ -943,20 +943,30 @@ func (d *toolDeps) getSpawner() *tools.Spawner {
 							func() []int { return live.Load().Notify.UsageWarningLevels },
 							app.OpenSessionsForAgent, hist))
 				}
-				// #3519: a banked reset about to expire unused is announced.
+				// #3519: a banked reset about to expire is announced, and
+				// #3530: used, once for the account.
 				if spec.Supports(delegator.CapUsageResets) && hist != nil {
-					tools.OnSpawnUsageRead(acct.Key(), acfg.ID+"/resets",
-						usageResetWarner(d.connMgr, acfg.ID, acct, func() *account.Pool {
-							if d.agLazy != nil {
-								if ag := d.agLazy(); ag != nil {
-									return ag.Accounts()
-								}
+					notify := accountNotifier(d.connMgr, acfg.ID, acct, func() *account.Pool {
+						if d.agLazy != nil {
+							if ag := d.agLazy(); ag != nil {
+								return ag.Accounts()
 							}
-							return nil
+						}
+						return nil
+					}, func() string { return live.Load().Notify.RateLimitNotifyTo }, app.OpenSessionsForAgent)
+					tools.OnSpawnUsageRead(acct.Key(), acfg.ID+"/resets",
+						usageResetWarner(notify, acct, func() time.Duration { return live.Load().Notify.UsageResetWarn }, usageResets.autoBefore, hist))
+					target := usageTarget(d.p.cfg, acfg, acct)
+					usageResets.register(&resetAccount{
+						name: resetPlanName(hist, acct),
+						hist: hist,
+						use: func(ctx context.Context, id string) (delegator.ResetOutcome, *delegator.UsageInfo, error) {
+							return spec.RedeemReset(ctx, target, id)
 						},
-							func() time.Duration { return live.Load().Notify.UsageResetWarn },
-							func() string { return live.Load().Notify.RateLimitNotifyTo },
-							app.OpenSessionsForAgent, hist))
+						lift:    func() { acct.ClearHold() },
+						changed: app.AgentUsageChanged,
+						notify:  notify,
+					})
 				}
 			}
 			// The check reads the account the spawn runs on (#3292, #3296):

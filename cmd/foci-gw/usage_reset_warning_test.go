@@ -29,18 +29,18 @@ func TestDueResetWarnings(t *testing.T) {
 		{ID: "a", ExpiresAt: now.Add(50 * time.Hour)}, {ID: "b", ExpiresAt: now.Add(100 * time.Hour)}, {ID: "c"},
 	}}})
 	const limit = 48 * time.Hour
-	if n := dueResetWarnings(h, "Codex", limit); len(n) != 0 {
+	if n := dueResetWarnings(h, "Codex", limit, 0); len(n) != 0 {
 		t.Fatalf("too early: %q", n)
 	}
 	now = now.Add(3 * time.Hour)
-	if n := dueResetWarnings(h, "Codex", 0); len(n) != 0 {
+	if n := dueResetWarnings(h, "Codex", 0, 0); len(n) != 0 {
 		t.Fatalf("off: %q", n)
 	}
-	n := dueResetWarnings(h, "Codex", limit)
+	n := dueResetWarnings(h, "Codex", limit, 0)
 	if len(n) != 1 || !strings.Contains(n[0], "Codex usage reset expires in 1d 23h") {
 		t.Fatalf("warnings = %q, want one for a", n)
 	}
-	if n := dueResetWarnings(h, "Codex", limit); len(n) != 0 {
+	if n := dueResetWarnings(h, "Codex", limit, 0); len(n) != 0 {
 		t.Fatalf("repeated: %q", n)
 	}
 }

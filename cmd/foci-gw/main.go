@@ -401,6 +401,9 @@ Subcommands:
 	// usage account every 4-14 min, for the accounts agents register as
 	// their spawn tools are built.
 	tools.StartSpawnUsageRefresh(ctx)
+	// The automatic use of banked usage resets (#3530), for the same accounts.
+	usageResets.configure(cfg)
+	go usageResets.run(ctx)
 
 	// ========== Per-agent setup ==========
 	// Every [[agents]] block becomes an agent here, at boot. `/agents new`

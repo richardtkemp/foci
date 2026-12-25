@@ -1434,6 +1434,14 @@ When a Claude Code or Codex usage window (Claude Code: the 5-hour and 7-day wind
 | `threshold` | int | `98` | Usage percentage (1 to 100) at which the account holds. Live-appliable: the next usage report uses the new value. |
 | `resume_max_idle` | duration | `"12h"` | A conversation whose turn the hold interrupted resumes it when the hold lifts. If the conversation has been idle longer than this at the lift (idle since the interruption, or since your latest message held during the hold), the agent does not resume on its own: it tells you what it was doing and asks what to do. `"0"` means always resume. Live-appliable: the next lift uses the new value. Spawns and background work are not affected. |
 
+### Banked usage resets (`[usage_reset]`, global only)
+
+A banked usage reset is a free refill of the plan's limits that the provider keeps for the account until it is used or expires (Codex; see `/usage_reset`). foci uses each one by itself shortly before it expires, so it is not lost (#3530). It is used once for the account, whichever agents share it, and then foci's own usage hold on that account is lifted and a notice says so. If the use fails, or the provider says there is nothing to refill yet, foci tries again every 5 minutes until the reset expires. The host must be awake in that time. There is no per-agent setting: the reset belongs to the account.
+
+| Key | Type | Default | Description |
+|-----|------|---------|-------------|
+| `auto_use_before` | duration | `"2h"` | How long before its expiry a reset is used. `"0"` = never. Live-appliable. |
+
 ### Keepalive (`[keepalive]` / `[[agents.keepalive]]`)
 
 Cache keepalive timer. Fires a lightweight branch session to keep the prompt cache warm. For Anthropic, the interval defaults to 55 minutes (just under the 1-hour cache TTL). For OpenAI and DeepSeek models, keepalive is auto-detected by developer name and fires at 95% of the model's prompt cache TTL: 30 minutes for OpenAI GPT-5.6 and later (every ~28m30s), 5 minutes for earlier OpenAI models and DeepSeek (every ~4m45s). Keepalive yields to a running quiet-hours or pre-cold compaction (see [Compaction & Sessions](#compaction--sessions)): re-warming a full context that is about to be compacted is the exact waste that trigger exists to remove.

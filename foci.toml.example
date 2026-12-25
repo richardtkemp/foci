@@ -881,6 +881,12 @@ bind = "127.0.0.1"
 # threshold = 98                          # 1-100; live-appliable
 # resume_max_idle = "12h"                 # idle at lift past this: ask the user instead of resuming; "0" = always resume; live-appliable
 
+# ─── Banked usage resets (global only) ───────────────────────────────
+# A free refill of the plan's limits that the provider keeps for the account
+# (Codex) is used by foci shortly before it expires. No per-agent setting.
+# [usage_reset]
+# auto_use_before = "2h"                  # this long before the expiry; "0" = never; live-appliable
+
 # ─── Global Keepalive ────────────────────────────────────────────────
 # [keepalive]
 # enabled = false

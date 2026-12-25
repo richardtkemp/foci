@@ -228,6 +228,7 @@ func collectGlobalConfigRows(cfg *Config) []configRow {
 	add("logging", "level", cfg.Logging.Level)
 	add("usage_hold", "threshold", cfg.UsageHold.Threshold)
 	add("usage_hold", "resume_max_idle", cfg.UsageHold.ResumeMaxIdle)
+	add("usage_reset", "auto_use_before", cfg.UsageReset.AutoUseBefore)
 	add("logging", "event_file", cfg.Logging.EventFile)
 	add("logging", "api_file", cfg.Logging.APIFile)
 	add("logging", "api_db", cfg.Logging.APIDB)

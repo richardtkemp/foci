@@ -14,36 +14,50 @@ import (
 )
 
 // usageResetWarner is the listener that warns when a banked usage reset of
-// acct is about to expire unused (#3519). It runs on every scheduled usage
-// read of the account, whether or not that read was fresh: the resets come
-// from the usage history, and their expiry does not depend on a new figure.
-// Each reset is warned of once for the whole account, across its agents and
-// restarts (Binding.ClaimResetWarning). before() is [notify]
-// usage_reset_warning_hours and target() rate_limit_notify_to, read live.
-func usageResetWarner(connMgr platform.ConnectionManager, agentID string, acct *account.Account, pool func() *account.Pool, before func() time.Duration, target func() string, openSessions func(agentID string) []string, hist *usagelog.Binding) tools.UsageRecorder {
-	name := acct.Key()
-	if s, ok := delegator.SpecFor(hist.Backend); ok && s.DisplayName != "" {
-		name = s.DisplayName
-	}
+// acct is about to expire (#3519). It runs on every scheduled usage read of
+// the account, whether or not that read was fresh: the resets come from the
+// usage history, and their expiry does not depend on a new figure. Each reset
+// is warned of once for the whole account, across its agents and restarts
+// (Binding.ClaimResetWarning). before() is [notify] usage_reset_warning_hours
+// and auto() [usage_reset] auto_use_before, read live.
+func usageResetWarner(notify func(text string), acct *account.Account, before, auto func() time.Duration, hist *usagelog.Binding) tools.UsageRecorder {
+	name := resetPlanName(hist, acct)
 	return func(*delegator.UsageInfo, string) {
-		notices := dueResetWarnings(hist, name, before())
+		notices := dueResetWarnings(hist, name, before(), auto())
 		if len(notices) == 0 {
 			return
 		}
-		to := target()
 		go func() {
 			for _, n := range notices {
-				deliverAccountNotice(connMgr, agentID, "", nameUsageNotice(acct, n), to, openSessions, usageNoticeChats(pool(), acct), func(conn platform.Connection, text string) {
-					conn.SendNotification(text)
-				})
+				notify(n)
 			}
 		}()
 	}
 }
 
+// resetPlanName is what a reset notice calls acct's plan: its backend's name.
+func resetPlanName(hist *usagelog.Binding, acct *account.Account) string {
+	if s, ok := delegator.SpecFor(hist.Backend); ok && s.DisplayName != "" {
+		return s.DisplayName
+	}
+	return acct.Key()
+}
+
+// accountNotifier sends a notice about acct through agentID, routed as the
+// usage warnings are: to target() ([notify] rate_limit_notify_to, read live),
+// and only to chats on acct.
+func accountNotifier(connMgr platform.ConnectionManager, agentID string, acct *account.Account, pool func() *account.Pool, target func() string, openSessions func(agentID string) []string) func(text string) {
+	return func(text string) {
+		deliverAccountNotice(connMgr, agentID, "", nameUsageNotice(acct, text), target(), openSessions, usageNoticeChats(pool(), acct), func(conn platform.Connection, text string) {
+			conn.SendNotification(text)
+		})
+	}
+}
+
 // dueResetWarnings claims and words the warnings of the resets in hist that
-// expire within before and have none yet.
-func dueResetWarnings(hist *usagelog.Binding, name string, before time.Duration) []string {
+// expire within before and have none yet. auto is how long before the expiry
+// foci uses a reset by itself; 0 = it does not.
+func dueResetWarnings(hist *usagelog.Binding, name string, before, auto time.Duration) []string {
 	if before <= 0 {
 		return nil
 	}
@@ -64,9 +78,21 @@ func dueResetWarnings(hist *usagelog.Binding, name string, before time.Duration)
 			continue
 		}
 		if first {
-			out = append(out, fmt.Sprintf("⏳ A banked %s usage reset expires in %s (%s). To use it: /usage_reset",
-				name, command.UntilPhrase(left), c.ExpiresAt.In(timeutil.Location()).Format("Mon 2 Jan 15:04")))
+			use := "To use it: /usage_reset"
+			if auto > 0 {
+				use = "foci uses it automatically before then. To use it now: /usage_reset"
+				if left > auto {
+					use = fmt.Sprintf("foci uses it automatically at %s. To use it sooner: /usage_reset", resetTime(c.ExpiresAt.Add(-auto)))
+				}
+			}
+			out = append(out, fmt.Sprintf("⏳ A banked %s usage reset expires in %s (%s). %s",
+				name, command.UntilPhrase(left), resetTime(c.ExpiresAt), use))
 		}
 	}
 	return out
+}
+
+// resetTime renders t for a reset notice.
+func resetTime(t time.Time) string {
+	return t.In(timeutil.Location()).Format("Mon 2 Jan 15:04")
 }

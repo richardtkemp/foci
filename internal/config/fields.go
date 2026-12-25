@@ -153,6 +153,7 @@ var globalSections = map[string]reflect.Type{
 	"reflection":       reflect.TypeOf(ReflectionConfig{}),
 	"debug":            reflect.TypeOf(DebugConfig{}),
 	"usage_hold":       reflect.TypeOf(UsageHoldConfig{}),
+	"usage_reset":      reflect.TypeOf(UsageResetConfig{}),
 	"logging":          reflect.TypeOf(LoggingConfig{}),
 	"memory":           reflect.TypeOf(MemoryConfig{}),
 	"http":             reflect.TypeOf(HTTPConfig{}),
