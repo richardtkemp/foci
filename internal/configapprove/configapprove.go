@@ -21,6 +21,11 @@
 // prompt, the timeout, the request ids and the GET /config/request follow
 // with path edits, and its function runs under the same write lock.
 //
+// The requesting agent can withdraw its own request while it is pending
+// (Cancel, #3479): `foci config cancel <id>`. Stopping the waiting command
+// does not withdraw it: the prompt stays live until it is answered, cancelled
+// or timed out.
+//
 // Requests live in memory only: after a gateway restart a waiting client
 // gets "unknown request" and reports the request failed.
 package configapprove
@@ -29,6 +34,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -57,13 +63,14 @@ const (
 // Outcome is where a request stands.
 type Outcome string
 
-// Outcomes. Every request ends in exactly one of the last four.
+// Outcomes. Every request ends in exactly one of those after Pending.
 const (
-	Pending  Outcome = "pending"
-	Applied  Outcome = "applied"
-	Denied   Outcome = "denied"
-	TimedOut Outcome = "timed_out"
-	Failed   Outcome = "failed"
+	Pending   Outcome = "pending"
+	Applied   Outcome = "applied"
+	Denied    Outcome = "denied"
+	TimedOut  Outcome = "timed_out"
+	Withdrawn Outcome = "withdrawn" // cancelled by the requesting agent (#3479)
+	Failed    Outcome = "failed"
 )
 
 // Timeout bounds for one request's wait for the user's answer. The CLI may
@@ -103,6 +110,10 @@ type Status struct {
 	// It says exactly when the change takes effect. Empty when the change
 	// has no such caveat, or did not apply live (Restart is set instead).
 	Live string `json:"live,omitempty"`
+	// TooLate is set only on a Cancel's answer: the cancel withdrew nothing,
+	// because the request had already ended (Outcome says how) or the user
+	// had approved it and it is still being applied (Outcome is Pending).
+	TooLate bool `json:"too_late,omitempty"`
 }
 
 // Prompt is what the presenter shows the user.
@@ -188,6 +199,9 @@ type request struct {
 	done     chan struct{}
 	stop     func() bool
 	resolved time.Time
+	// applying is set, under Service.mu, once an approval starts to act:
+	// from then on a cancel is too late, although the status is still Pending.
+	applying bool
 }
 
 // Service holds the pending requests.
@@ -508,6 +522,11 @@ func (s *Service) statusOf(r *request) Status {
 func (s *Service) resolve(r *request, o Outcome, reason string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.resolveLocked(r, o, reason)
+}
+
+// resolveLocked is resolve for a caller that holds s.mu.
+func (s *Service) resolveLocked(r *request, o Outcome, reason string) bool {
 	if r.status.Outcome != Pending {
 		return false
 	}
@@ -528,15 +547,32 @@ func (s *Service) get(id string) *request {
 	return s.reqs[id]
 }
 
+// withdrawnText is the prompt's final text once its request was cancelled.
+func withdrawnText(path string) string {
+	return "↩️ Withdrawn by the agent, nothing was changed: " + path
+}
+
 // answer handles the user's button press and returns the prompt's new text.
 func (s *Service) answer(id string, approve bool) string {
+	const notPending = "⏱ This config request is no longer pending; nothing was changed."
 	r := s.get(id)
-	if r == nil || s.statusOf(r).Outcome != Pending {
-		return "⏱ This config request is no longer pending; nothing was changed."
+	if r == nil {
+		return notPending
+	}
+	// A press that lost the race to a cancel edits the prompt itself (the
+	// platform drops a pressed prompt, so Close no longer reaches it).
+	ended := func() string {
+		if st := s.statusOf(r); st.Outcome == Withdrawn {
+			return withdrawnText(st.Path)
+		}
+		return notPending
+	}
+	if s.statusOf(r).Outcome != Pending {
+		return ended()
 	}
 	if !approve {
 		if !s.resolve(r, Denied, "the user denied the change") {
-			return "⏱ This config request is no longer pending; nothing was changed."
+			return ended()
 		}
 		return "❌ Denied: " + r.status.Path + " not changed"
 	}
@@ -557,7 +593,7 @@ func (s *Service) answer(id string, approve bool) string {
 	case Failed:
 		return "⚠️ Approved, but not applied: " + s.statusOf(r).Reason
 	default:
-		return "⏱ This config request is no longer pending; nothing was changed."
+		return ended()
 	}
 }
 
@@ -566,8 +602,8 @@ func (s *Service) answer(id string, approve bool) string {
 func (s *Service) approve(r *request) Outcome {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
-	if s.statusOf(r).Outcome != Pending {
-		return s.statusOf(r).Outcome
+	if o := s.startApplying(r); o != Pending {
+		return o
 	}
 	if r.run != nil {
 		return s.runAction(r)
@@ -594,6 +630,18 @@ func (s *Service) approve(r *request) Outcome {
 	}
 	s.resolve(r, Applied, "")
 	return Applied
+}
+
+// startApplying claims a pending request for its approval, so a cancel from
+// here on is too late, and returns Pending; a request that has already ended
+// is left alone and its outcome returned.
+func (s *Service) startApplying(r *request) Outcome {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r.status.Outcome == Pending {
+		r.applying = true
+	}
+	return r.status.Outcome
 }
 
 // joinNonEmpty joins the non-empty parts with a blank line.
@@ -698,6 +746,43 @@ func (s *Service) timeout(id string) {
 	if s.resolve(r, TimedOut, "nobody answered the approval prompt in time") && s.d.Close != nil {
 		s.d.Close(id, "⏱ Timed out: "+r.status.Path+" not changed")
 	}
+}
+
+// The ways Cancel refuses.
+var (
+	// ErrUnknownRequest: no request by this id (never issued, issued before
+	// a gateway restart, or ended long enough ago to be forgotten).
+	ErrUnknownRequest = errors.New("unknown request: the id is wrong, the gateway restarted since, or it ended a while ago; there is nothing left to cancel")
+	// ErrNotOwner: another agent made the request.
+	ErrNotOwner = errors.New("this request belongs to another agent; an agent can cancel only its own requests")
+)
+
+// Cancel withdraws the pending request id on behalf of agentID, which must
+// be the agent that made it (#3479): it ends as Withdrawn and its prompt is
+// closed, so a later press changes nothing. A request that has already ended,
+// or is being applied, is left alone and its status returned with TooLate set.
+// Cancel does not take writeMu: a slow approval (of this or another request)
+// must not hold it up.
+func (s *Service) Cancel(agentID, id string) (Status, error) {
+	r := s.get(id)
+	if r == nil {
+		return Status{}, ErrUnknownRequest
+	}
+	if r.AgentID != agentID {
+		return Status{}, ErrNotOwner
+	}
+	s.mu.Lock()
+	withdrawn := !r.applying && s.resolveLocked(r, Withdrawn, "the agent cancelled the request")
+	st := r.status
+	s.mu.Unlock()
+	if !withdrawn {
+		st.TooLate = true
+		return st, nil
+	}
+	if s.d.Close != nil {
+		s.d.Close(id, withdrawnText(st.Path))
+	}
+	return st, nil
 }
 
 // Wait returns the request's status once it is no longer pending, or after

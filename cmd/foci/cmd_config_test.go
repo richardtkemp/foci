@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +25,10 @@ type fakeConfigGateway struct {
 		st   configapprove.Status
 	}
 	posted map[string]any
+	// cancel answers a DELETE, whose query lands in cancelled.
+	cancel     configapprove.Status
+	cancelCode int
+	cancelled  url.Values
 }
 
 func (f *fakeConfigGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -33,6 +38,12 @@ func (f *fakeConfigGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPost {
 		_ = json.NewDecoder(r.Body).Decode(&f.posted)
 		_ = json.NewEncoder(w).Encode(f.submit)
+		return
+	}
+	if r.Method == http.MethodDelete {
+		f.cancelled = r.URL.Query()
+		w.WriteHeader(f.cancelCode)
+		_ = json.NewEncoder(w).Encode(f.cancel)
 		return
 	}
 	p := f.polls[0]
@@ -51,7 +62,7 @@ func (f *fakeConfigGateway) poll(code int, o configapprove.Outcome, reason strin
 }
 
 // TestConfigSet_PrintsEachOutcome proves `foci config set` against a gateway
-// prints each of the four outcomes on one line, exits 0 only for applied,
+// prints each outcome on one line, exits 0 only for applied,
 // follows pending polls until the outcome, and reports a gateway restart
 // (404 on the poll) as failed instead of hanging.
 func TestConfigSet_PrintsEachOutcome(t *testing.T) {
@@ -72,6 +83,7 @@ func TestConfigSet_PrintsEachOutcome(t *testing.T) {
 		}, "applied: agent_loop.max_tool_loops = 20 (was 10)", 0},
 		{"denied", func(f *fakeConfigGateway) { f.poll(200, configapprove.Denied, "x") }, "denied:", 1},
 		{"timed out", func(f *fakeConfigGateway) { f.poll(200, configapprove.TimedOut, "x") }, "timed out:", 1},
+		{"withdrawn", func(f *fakeConfigGateway) { f.poll(200, configapprove.Withdrawn, "x") }, "withdrawn:", 1},
 		{"failed", func(f *fakeConfigGateway) { f.poll(200, configapprove.Failed, "the file changed") }, "failed: the file changed", 1},
 		{"restart", func(f *fakeConfigGateway) { f.poll(404, configapprove.Failed, "unknown request") }, "failed: the gateway restarted", 1},
 	}
@@ -89,10 +101,73 @@ func TestConfigSet_PrintsEachOutcome(t *testing.T) {
 			if strings.Count(strings.TrimSpace(out.String()), "\n") != 0 {
 				t.Errorf("want one outcome line, got %q", out.String())
 			}
+			if !strings.Contains(errOut.String(), "foci config cancel cfg-1") {
+				t.Errorf("stderr does not say how to withdraw the request: %q", errOut.String())
+			}
 			if f.posted["session"] != "main/app/1" || f.posted["op"] != "set" || f.posted["value"] != "20" {
 				t.Errorf("posted %v", f.posted)
 			}
 		})
+	}
+}
+
+// TestConfigCancel proves `foci config cancel` (#3479) sends the id and the
+// session, exits 0 only when it withdrew the request, reports how an ended
+// request ended, follows an approved one still being applied to its end, and
+// passes on a refusal.
+func TestConfigCancel(t *testing.T) {
+	t.Setenv("FOCI_SESSION_KEY", "main/app/1")
+	status := func(o configapprove.Outcome, tooLate bool, reason string) configapprove.Status {
+		return configapprove.Status{ID: "cfg-1", Outcome: o, Path: "a.b", Old: "10", New: "20", TooLate: tooLate, Reason: reason}
+	}
+	const late = "not cancelled, the request had already been answered or ended: "
+	for _, tc := range []struct {
+		name     string
+		code     int
+		answer   configapprove.Status
+		want     string
+		wantCode int
+	}{
+		{"withdrawn", 200, status(configapprove.Withdrawn, false, ""), "withdrawn: the agent cancelled the request for a.b; nothing was changed\n", 0},
+		{"applied before", 200, status(configapprove.Applied, true, ""), late + "applied: a.b = 20 (was 10)\n", 1},
+		{"withdrawn before", 200, status(configapprove.Withdrawn, true, ""), late + "withdrawn: ", 1},
+		{"being applied", 200, status(configapprove.Pending, true, ""), late + "applied: agent_loop.max_tool_loops = 20 (was 10)\n", 1},
+		{"refused", 403, status(configapprove.Failed, false, "another agent"), "failed: another agent\n", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeConfigGateway{cancel: tc.answer, cancelCode: tc.code}
+			f.poll(200, configapprove.Pending, "")
+			f.poll(200, configapprove.Applied, "")
+			srv := httptest.NewServer(f)
+			defer srv.Close()
+			var out, errOut strings.Builder
+			code := cmdConfig(srv.URL, []string{"cancel", "cfg-1"}, &out, &errOut)
+			if code != tc.wantCode || !strings.HasPrefix(out.String(), tc.want) {
+				t.Errorf("exit %d stdout %q, want %d %q (stderr %q)", code, out.String(), tc.wantCode, tc.want, errOut.String())
+			}
+			if f.cancelled.Get("id") != "cfg-1" || f.cancelled.Get("session") != "main/app/1" {
+				t.Errorf("sent %v", f.cancelled)
+			}
+		})
+	}
+}
+
+// TestConfigCancel_Usage proves cancel without an id, with an unknown flag, or
+// without a session is a usage error.
+func TestConfigCancel_Usage(t *testing.T) {
+	t.Setenv("FOCI_SESSION_KEY", "")
+	for _, tc := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"cancel"}, "usage: foci config cancel"},
+		{[]string{"cancel", "cfg-1", "--wait", "5m"}, "unknown flag --wait"},
+		{[]string{"cancel", "cfg-1"}, "FOCI_SESSION_KEY"},
+	} {
+		var out, errOut strings.Builder
+		if code := cmdConfig("http://unused", tc.args, &out, &errOut); code != 2 || !strings.Contains(errOut.String(), tc.want) {
+			t.Errorf("%v: exit %d stderr %q, want 2 %q", tc.args, code, errOut.String(), tc.want)
+		}
 	}
 }
 
@@ -165,7 +240,7 @@ func TestConfigHelp(t *testing.T) {
 	if code := cmdConfig("", []string{"-h"}, &out, &errOut); code != 0 {
 		t.Errorf("exit %d", code)
 	}
-	for _, want := range []string{"show", "get <path>", "set <path> <value>", "unset <path>", "wait <request-id>", "applied, denied, timed out"} {
+	for _, want := range []string{"show", "get <path>", "set <path> <value>", "unset <path>", "wait <request-id>", "cancel <request-id>", "does NOT withdraw", "applied, denied, timed out"} {
 		if !strings.Contains(errOut.String(), want) {
 			t.Errorf("help lacks %q", want)
 		}

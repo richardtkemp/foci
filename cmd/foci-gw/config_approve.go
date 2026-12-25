@@ -17,7 +17,8 @@ import (
 
 // config_approve.go wires the agent config tool (#479): the approval service
 // (internal/configapprove), its HTTP API — POST /config/request to ask,
-// GET /config/request?id=…&wait=N to follow — and the hook the command
+// GET /config/request?id=…&wait=N to follow, DELETE
+// /config/request?id=…&session=… to cancel (#3479) — and the hook the command
 // registry uses for /config set over HTTP. The prompt goes to the requesting
 // agent's owner's default chat, the chat its other approval prompts use.
 
@@ -59,7 +60,7 @@ func newConfigApproveService(cfg *config.Config, configPath string, agents *agen
 		},
 		Close: func(id, finalText string) {
 			if err := platform.CancelInteractiveMessage(id, finalText); err != nil {
-				configLog.Warnf("config request %s: edit timed-out prompt: %v", id, err)
+				configLog.Warnf("config request %s: close prompt: %v", id, err)
 			}
 		},
 		Apply: func(p config.KeyPath) (bool, error) {
@@ -125,6 +126,9 @@ type configRequestBody struct {
 // validation); GET ?id=…&wait=N returns the status once it is no longer
 // pending or after N seconds (capped below the server's WriteTimeout). An
 // unknown id answers 404 with outcome failed: the gateway restarted.
+// DELETE ?id=…&session=… withdraws a pending request made by the session's
+// agent and answers with its status (too_late when it had already been
+// answered or ended); another agent's request is 403, an unknown id 404.
 func handleConfigRequest(svc func() *configapprove.Service, agentKnown func(string) bool) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		s := svc()
@@ -132,15 +136,24 @@ func handleConfigRequest(svc func() *configapprove.Service, agentKnown func(stri
 			http.Error(w, "config approval is not available", http.StatusServiceUnavailable)
 			return
 		}
+		// agentOf is the session's agent (its key's first segment); a session
+		// naming no known agent is answered here with a 400.
+		agentOf := func(session string) (string, bool) {
+			agentID, _, _ := strings.Cut(session, "/")
+			if agentID == "" || !agentKnown(agentID) {
+				http.Error(w, fmt.Sprintf("bad request: session %q names no known agent", session), http.StatusBadRequest)
+				return "", false
+			}
+			return agentID, true
+		}
 		switch r.Method {
 		case http.MethodPost:
 			var body configRequestBody
 			if !decodeCappedJSON(w, r, &body) {
 				return
 			}
-			agentID, _, _ := strings.Cut(body.Session, "/")
-			if agentID == "" || !agentKnown(agentID) {
-				http.Error(w, fmt.Sprintf("bad request: session %q names no known agent", body.Session), http.StatusBadRequest)
+			agentID, ok := agentOf(body.Session)
+			if !ok {
 				return
 			}
 			st := s.Submit(configapprove.Submission{
@@ -171,6 +184,26 @@ func handleConfigRequest(svc func() *configapprove.Service, agentKnown func(stri
 			code := http.StatusOK
 			if !known {
 				code = http.StatusNotFound
+			}
+			writeJSON(w, code, st)
+		case http.MethodDelete:
+			id := r.URL.Query().Get("id")
+			if id == "" {
+				http.Error(w, "bad request: need ?id=", http.StatusBadRequest)
+				return
+			}
+			agentID, ok := agentOf(r.URL.Query().Get("session"))
+			if !ok {
+				return
+			}
+			st, err := s.Cancel(agentID, id)
+			code := http.StatusOK
+			if err != nil {
+				st = configapprove.Status{ID: id, Outcome: configapprove.Failed, Reason: err.Error()}
+				code = http.StatusNotFound
+				if errors.Is(err, configapprove.ErrNotOwner) {
+					code = http.StatusForbidden
+				}
 			}
 			writeJSON(w, code, st)
 		default:

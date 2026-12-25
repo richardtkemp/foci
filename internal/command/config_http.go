@@ -88,8 +88,8 @@ func approvalReply(st configapprove.Status) string {
 	if st.Warning != "" {
 		warning = " " + st.Warning
 	}
-	return fmt.Sprintf("Config change sent to the user for approval (request %s): %s, current %s, new %s.%s Nothing changes unless they approve. Follow it with: foci config wait %s",
-		st.ID, st.Path, st.Old, st.New, warning, st.ID)
+	return fmt.Sprintf("Config change sent to the user for approval (request %s): %s, current %s, new %s.%s Nothing changes unless they approve. Follow it with: foci config wait %s. Withdraw it with: foci config cancel %s",
+		st.ID, st.Path, st.Old, st.New, warning, st.ID, st.ID)
 }
 
 // configWriteReply turns an HTTP-mode writer's approvalRequested error into

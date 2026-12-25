@@ -33,6 +33,9 @@ Ask for one change per request. Say in chat why you are asking before you run it
 | `foci config unset <path>` | Ask the user to approve removing `<path>`; waits for the answer. |
 | `foci config add <path> <value>` | Ask the user to approve appending one element to the array at `<path>`; waits for the answer. |
 | `foci config wait <id>` | Follow a request made earlier, e.g. one `/config set` made over the HTTP API. |
+| `foci config cancel <id>` | Withdraw a request you made that is still waiting for the user. |
+
+**Cancel a request as soon as you no longer want it** (the value was wrong, the need went away): `foci config cancel <id>`. Stopping the waiting command does NOT withdraw the request: the prompt stays in the user's chat, and an Approve still writes the change. The id (`cfg-…`) is in the `waiting for the user to approve …` line the command prints first. To correct a value, cancel, then ask again. You can cancel only your own agent's requests.
 
 Flags: `--wait <duration>` sets how long the user has to answer (default 10m, at most 1h); `--session <key>` overrides `$FOCI_SESSION_KEY`; `--config <file>` points `get` at another file.
 
@@ -89,14 +92,17 @@ A message in their chat with **Approve** and **Deny** buttons: the session askin
 
 ## Outcomes
 
-The command prints one line and exits 0 only for the first:
+`set`, `unset`, `add` and `wait` print one outcome and exit 0 only for the first:
 
 | Outcome | Meaning |
 |---|---|
 | `applied: <path> = <new> (was <old>)` | Approved and written. A live-appliable setting takes effect now. A setting that does not apply live (or whose live apply failed) adds a second line, `restart needed: <why>`: it takes effect only after a foci restart, so tell the user before you rely on it. |
 | `denied: ...` | The user said no. Do not ask again for the same change unless they tell you to. |
 | `timed out: ...` | Nobody answered in time. Nothing changed. |
+| `withdrawn: ...` | The request was cancelled with `foci config cancel`. Nothing changed. |
 | `failed: <reason>` | Refused or not written: an invalid path or value, a change the config check rejects, the setting changed since you asked, or the gateway restarted. Read the reason. |
+
+`cancel` prints `withdrawn: ...` and exits 0 when it withdrew the request. When the request had already been answered or ended, it prints `not cancelled, ...` with how it ended, and exits 1. If that says `applied`, the change is written: tell the user, and undo it with a new request if it was wrong.
 
 ## /config set over HTTP
 

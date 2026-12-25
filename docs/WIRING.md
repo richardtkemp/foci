@@ -451,7 +451,7 @@ Callers of `fociroot.Dir()`: `config.ResolvePath` / `DefaultConfigPath`, the `da
 
 ```
 main
- ├── configapprove → config, log (agent-requested config changes, #479: validate → Approve/Deny prompt → re-check → in-place write → live apply; action requests (SubmitAction, #3122) run a caller's function on Approve instead; requests are in-memory, keyed by id, polled over /config/request)
+ ├── configapprove → config, log (agent-requested config changes, #479: validate → Approve/Deny prompt → re-check → in-place write → live apply; action requests (SubmitAction, #3122) run a caller's function on Approve instead; requests are in-memory, keyed by id, polled over /config/request; the requesting agent can Cancel its own, #3479)
  ├── configcheck   → config, delegator, delegator/autoapprove, delegator/pretool, execguard, procx, secrets, shellenv (the one config validity check, #2223: `Run` backs `foci check config`, the one entry point — the deploy gate `make check-config-built` and scripts/macos-install.sh run it, foci-gw has none (#2788); also the config-derived auto-approve helpers the gateway's startup reports share with the preview — `AgentConsultsAllowlist`, `SubstitutableBuiltinsFor`, `ApplySubstitutabilityMode`, `IgnoredBackendConfig`)
  ├── config        → delegator/pretool, delegator/stoprule, display, execguard, fociroot, log, modelinfo, procx, provider, timeutil, BurntSushi/toml, pelletier/go-toml/v2 (strict syntax check only, #3363)
  ├── sqlite        → modernc.org/sqlite (shared Open, AgentPath, MigrateFile utilities)
@@ -4175,7 +4175,15 @@ foci config set|unset|add <path> [<value>]   (cmd/foci/cmd_config.go)
             + CancelInteractiveMessage
   ← {id, outcome: pending, old, new, warning?}
   → GET /config/request?id=…&wait=20  (long-poll, capped below the 30s WriteTimeout; repeated)
-      ← pending | applied | denied | timed_out | failed;  404 = unknown id (gateway restarted)
+      ← pending | applied | denied | timed_out | withdrawn | failed;  404 = unknown id (gateway restarted)
+
+foci config cancel <id>   (#3479; the only way an agent withdraws a request: stopping the CLI does not)
+  → DELETE /config/request?id=…&session=…  → Service.Cancel(the session's agent, id)
+      another agent's request → 403;  unknown id → 404
+      pending → resolve(withdrawn) + Deps.Close (CancelInteractiveMessage); waiters get withdrawn
+      already ended, or approved and being applied (request.applying, claimed under Service.mu by
+      startApplying) → its status with too_late; the CLI follows a still-applying one to its end.
+      Cancel does not take writeMu, so a slow approval cannot hold it past the WriteTimeout
 
 Approve press → Service.approve (under writeMu, so a timeout cannot land between write and outcome):
   CheckProtected → re-read → value at path still the old value? → re-plan → CheckContent

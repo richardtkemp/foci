@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -38,6 +39,7 @@ type approveRig struct {
 	mux     *http.ServeMux
 	mu      sync.Mutex
 	prompts []configapprove.Prompt
+	closed  []string
 	timers  []func()
 }
 
@@ -56,7 +58,11 @@ func newApproveRig(t *testing.T) *approveRig {
 			r.prompts = append(r.prompts, p)
 			return nil
 		},
-		Close: func(string, string) {},
+		Close: func(id, text string) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.closed = append(r.closed, id+": "+text)
+		},
 		AfterFunc: func(_ time.Duration, f func()) func() bool {
 			r.mu.Lock()
 			defer r.mu.Unlock()
@@ -67,7 +73,7 @@ func newApproveRig(t *testing.T) *approveRig {
 	r.mux = http.NewServeMux()
 	r.mux.HandleFunc("/config/request", handleConfigRequest(
 		func() *configapprove.Service { return r.svc },
-		func(id string) bool { return id == testAgentID },
+		func(id string) bool { return id == testAgentID || id == "other-agent" },
 	))
 	return r
 }
@@ -344,6 +350,67 @@ func TestConfigRequestHTTP_UnknownAgentRejected(t *testing.T) {
 	w := postJSON(r.mux, "/config/request", `{"session":"ghost/app/1","op":"set","path":"a.b","value":"1"}`)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("code %d", w.Code)
+	}
+}
+
+// cancel sends DELETE /config/request and returns the raw answer.
+func (r *approveRig) cancel(id, session string) *httptest.ResponseRecorder {
+	q := url.Values{"id": {id}, "session": {session}}
+	w := httptest.NewRecorder()
+	r.mux.ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/config/request?"+q.Encode(), nil))
+	return w
+}
+
+// TestConfigRequestHTTP_Cancel proves DELETE end to end (#3479): another
+// agent's cancel is a 403 that leaves the request pending; the requesting
+// agent's (from another of its sessions) withdraws it, closes the prompt, and
+// a later Approve writes nothing; a second cancel says it came too late; an
+// unknown id is a 404, and a missing id or an unknown agent a 400.
+func TestConfigRequestHTTP_Cancel(t *testing.T) {
+	t.Parallel()
+	r := newApproveRig(t)
+	st := r.submit(t, setLoops)
+
+	if w := r.cancel(st.ID, "other-agent/app/1"); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "another agent") {
+		t.Fatalf("other agent: %d %s", w.Code, w.Body.String())
+	}
+	if _, got := r.poll(t, st.ID); got.Outcome != configapprove.Pending {
+		t.Fatalf("after a refused cancel: %+v", got)
+	}
+
+	for i, tooLate := range []bool{false, true} {
+		w := r.cancel(st.ID, "test-agent/app/2")
+		var got configapprove.Status
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != http.StatusOK || got.Outcome != configapprove.Withdrawn || got.TooLate != tooLate {
+			t.Errorf("cancel %d: %d %+v, want withdrawn, too late %v", i+1, w.Code, got, tooLate)
+		}
+	}
+	if len(r.closed) != 1 || !strings.Contains(r.closed[0], "Withdrawn") {
+		t.Errorf("closes = %v", r.closed)
+	}
+	r.prompt(t).OnAnswer(true)
+	if r.file(t) != approveTestConfig {
+		t.Error("a press after the cancel wrote the file")
+	}
+	if _, got := r.poll(t, st.ID); got.Outcome != configapprove.Withdrawn {
+		t.Errorf("poll = %+v", got)
+	}
+
+	for _, tc := range []struct {
+		id, session string
+		want        int
+	}{
+		{"cfg-nope", "test-agent/app/1", http.StatusNotFound},
+		{"", "test-agent/app/1", http.StatusBadRequest},
+		{st.ID, "ghost/app/1", http.StatusBadRequest},
+		{st.ID, "", http.StatusBadRequest},
+	} {
+		if w := r.cancel(tc.id, tc.session); w.Code != tc.want {
+			t.Errorf("cancel id %q session %q: %d, want %d", tc.id, tc.session, w.Code, tc.want)
+		}
 	}
 }
 

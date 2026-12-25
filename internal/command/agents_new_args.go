@@ -297,7 +297,7 @@ func agentsNewDirect(req Request, deps *AgentNewDeps, args string) Response {
 	if st.Outcome == configapprove.Failed {
 		return Response{Text: "Agent not created, nothing written: " + st.Reason}
 	}
-	return Response{Text: fmt.Sprintf("New agent %s sent to the user for approval (request %s). Nothing is created unless they approve. Follow it with: foci config wait %s", w.id, st.ID, st.ID)}
+	return Response{Text: fmt.Sprintf("New agent %s sent to the user for approval (request %s). Nothing is created unless they approve. Follow it with: foci config wait %s. Withdraw it with: foci config cancel %s", w.id, st.ID, st.ID, st.ID)}
 }
 
 // prefixNL is a blank line after non-empty preflight warnings.

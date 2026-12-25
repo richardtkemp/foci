@@ -27,6 +27,7 @@ import (
 //	foci config unset <path>             ask the user to approve removing <path>
 //	foci config add <path> <value>       ask the user to approve appending one element to the array at <path>
 //	foci config wait <id>                follow a request made earlier (e.g. by /config set or /agents new over HTTP)
+//	foci config cancel <id>              withdraw a still-pending request this agent made (#3479)
 //
 // A path may end in an element selector (rules[name], rules[3],
 // rules[field=value], #2938): set replaces that one element, unset removes
@@ -34,8 +35,10 @@ import (
 // selector (tts[groq-playai].fallback, #2991) names a key inside that
 // element: get, set and unset then act on that key alone.
 //
-// set, unset, add and wait print exactly one outcome — applied, denied, timed out
-// or failed (with a reason) — and exit 0 only for applied.
+// set, unset, add and wait print exactly one outcome — applied, denied, timed out,
+// withdrawn or failed (with a reason) — and exit 0 only for applied. cancel
+// exits 0 only when it withdrew the request; one that had already ended is
+// reported with how it ended. Stopping a waiting command withdraws nothing.
 
 // Poll pacing, swappable in tests.
 var (
@@ -50,6 +53,10 @@ const configRetryEvery = 2 * time.Second
 // configWaitGrace is how much longer than the request's own timeout the CLI
 // keeps polling before it gives up on a gateway that never answers.
 const configWaitGrace = 30 * time.Second
+
+// configCancelFollow is how long a cancel that came too late follows an
+// approved change still being applied, to report how it ended.
+const configCancelFollow = 2 * time.Minute
 
 // cmdConfig runs `foci config` and returns the exit code.
 func cmdConfig(base string, args []string, stdout, stderr io.Writer) int {
@@ -72,6 +79,8 @@ func cmdConfig(base string, args []string, stdout, stderr io.Writer) int {
 		return configGetCmd(rest, stdout, stderr)
 	case "set", "unset", "add", "wait":
 		return configRequestCmd(base, sub, rest, stdout, stderr)
+	case "cancel":
+		return configCancelCmd(base, rest, stdout, stderr)
 	default:
 		_, _ = fmt.Fprintf(stderr, "config: unknown subcommand %q\n", sub)
 		configUsage(stderr)
@@ -155,11 +164,7 @@ func configRequestCmd(base, sub string, args []string, stdout, stderr io.Writer)
 			_, _ = fmt.Fprintf(stderr, "usage: foci config %s\n", map[string]string{"set": "set <path> <value> [--wait <duration>] [--session <key>]", "add": "add <path> <value> [--wait <duration>] [--session <key>]", "unset": "unset <path> [--wait <duration>] [--session <key>]"}[sub])
 			return 2
 		}
-		if session == "" {
-			session = os.Getenv("FOCI_SESSION_KEY")
-		}
-		if session == "" {
-			_, _ = fmt.Fprintf(stderr, "config %s: no session: run it from an agent session (FOCI_SESSION_KEY) or pass --session <key>\n", sub)
+		if session = configSession(sub, session, stderr); session == "" {
 			return 2
 		}
 		body := map[string]any{"session": session, "op": sub, "path": args[0], "timeout_secs": int(timeout / time.Second)}
@@ -176,12 +181,60 @@ func configRequestCmd(base, sub string, args []string, stdout, stderr io.Writer)
 		}
 		if st.Outcome == configapprove.Pending {
 			_, _ = fmt.Fprintf(stderr, "waiting for the user to approve %s (request %s, up to %s)...\n", st.Path, st.ID, timeout)
+			_, _ = fmt.Fprintf(stderr, "stopping this command does not withdraw the request; to withdraw it: foci config cancel %s\n", st.ID)
 		}
 	}
 	if st.Outcome == configapprove.Pending {
 		st = pollConfigRequest(base, st, timeout+configWaitGrace)
 	}
 	return printConfigOutcome(stdout, st)
+}
+
+// configSession is the session a request is made for: the --session value,
+// else $FOCI_SESSION_KEY. With neither it says so on stderr and returns "".
+func configSession(sub, flag string, stderr io.Writer) string {
+	if flag != "" {
+		return flag
+	}
+	session := os.Getenv("FOCI_SESSION_KEY")
+	if session == "" {
+		_, _ = fmt.Fprintf(stderr, "config %s: no session: run it from an agent session (FOCI_SESSION_KEY) or pass --session <key>\n", sub)
+	}
+	return session
+}
+
+// configCancelCmd withdraws a pending request (#3479) and prints what became
+// of it. It exits 0 only when this call withdrew the request.
+func configCancelCmd(base string, args []string, stdout, stderr io.Writer) int {
+	session, args := parseFlagValue(args, "session")
+	if msg := strayFlag(args, "--session"); msg != "" {
+		_, _ = fmt.Fprintf(stderr, "config cancel: %s\n", msg)
+		return 2
+	}
+	if len(args) != 1 {
+		_, _ = fmt.Fprintln(stderr, "usage: foci config cancel <request-id> [--session <key>]")
+		return 2
+	}
+	if session = configSession("cancel", session, stderr); session == "" {
+		return 2
+	}
+	query := url.Values{"id": {args[0]}, "session": {session}}
+	st, err := sendConfigRequest(http.MethodDelete, base+"/config/request?"+query.Encode(), nil)
+	if err != nil {
+		st = configapprove.Status{Outcome: configapprove.Failed, Reason: err.Error()}
+	}
+	if st.TooLate {
+		if st.Outcome == configapprove.Pending { // approved, and still being applied
+			st = pollConfigRequest(base, st, configCancelFollow)
+		}
+		_, _ = fmt.Fprintln(stdout, "not cancelled, the request had already been answered or ended: "+configOutcomeText(st))
+		return 1
+	}
+	_, _ = fmt.Fprintln(stdout, configOutcomeText(st))
+	if st.Outcome == configapprove.Withdrawn {
+		return 0
+	}
+	return 1
 }
 
 // strayFlag names the first flag-shaped word left in args once the
@@ -209,16 +262,29 @@ func strayFlag(args []string, known ...string) string {
 	return ""
 }
 
-// postConfigRequest submits a request. A gateway that cannot be reached is
-// retried briefly (it may be restarting); a served error is final.
+// postConfigRequest submits a request.
 func postConfigRequest(base string, body map[string]any) (configapprove.Status, error) {
 	data, err := json.Marshal(body)
 	if err != nil {
 		return configapprove.Status{}, err
 	}
+	return sendConfigRequest(http.MethodPost, base+"/config/request", data)
+}
+
+// sendConfigRequest makes one /config/request call with an optional JSON
+// body. A gateway that cannot be reached is retried briefly (it may be
+// restarting); a served error is final.
+func sendConfigRequest(method, target string, body []byte) (configapprove.Status, error) {
 	deadline := configPollNow().Add(postSendGiveUpAfter)
 	for {
-		resp, err := client.Post(base+"/config/request", "application/json", bytes.NewReader(data))
+		req, err := http.NewRequest(method, target, bytes.NewReader(body))
+		if err != nil {
+			return configapprove.Status{}, err
+		}
+		if len(body) > 0 {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		resp, err := client.Do(req)
 		if err != nil {
 			if configPollNow().After(deadline) {
 				return configapprove.Status{}, fmt.Errorf("the gateway is unreachable: %w", err)
@@ -271,11 +337,20 @@ func pollConfigRequest(base string, st configapprove.Status, giveUp time.Duratio
 		st = got
 	}
 	return configapprove.Status{ID: st.ID, Path: st.Path, Outcome: configapprove.Failed,
-		Reason: "no outcome from the gateway in time; it may still be waiting for the user — follow it with: foci config wait " + st.ID}
+		Reason: "no outcome from the gateway in time; it may still be waiting for the user — follow it with: foci config wait " + st.ID + ", or withdraw it with: foci config cancel " + st.ID}
 }
 
-// printConfigOutcome prints one outcome line and returns the exit code.
+// printConfigOutcome prints one outcome and returns the exit code.
 func printConfigOutcome(w io.Writer, st configapprove.Status) int {
+	_, _ = fmt.Fprintln(w, configOutcomeText(st))
+	if st.Outcome == configapprove.Applied {
+		return 0
+	}
+	return 1
+}
+
+// configOutcomeText words an ended request's outcome.
+func configOutcomeText(st configapprove.Status) string {
 	var line string
 	switch st.Outcome {
 	case configapprove.Applied:
@@ -293,18 +368,16 @@ func printConfigOutcome(w io.Writer, st configapprove.Status) int {
 		line = fmt.Sprintf("denied: the user did not approve %s; nothing was changed", st.Path)
 	case configapprove.TimedOut:
 		line = fmt.Sprintf("timed out: nobody answered the approval prompt for %s; nothing was changed", st.Path)
+	case configapprove.Withdrawn:
+		line = fmt.Sprintf("withdrawn: the agent cancelled the request for %s; nothing was changed", st.Path)
 	default:
 		line = "failed: " + st.Reason
 	}
-	_, _ = fmt.Fprintln(w, line)
-	if st.Outcome == configapprove.Applied {
-		return 0
-	}
-	return 1
+	return line
 }
 
 func configUsage(w io.Writer) {
-	_, _ = fmt.Fprintf(w, `Usage: foci config <show|get|set|unset|add|wait> [args]
+	_, _ = fmt.Fprintf(w, `Usage: foci config <show|get|set|unset|add|wait|cancel> [args]
 
 foci.toml is read-only to agents. A change is a request: the user sees the
 setting, its current value and the new value in chat, and taps Approve or
@@ -318,6 +391,12 @@ Subcommands:
   add <path> <value>         Ask the user to approve appending one element to the array at <path>
   wait <request-id>          Follow a request made earlier (e.g. by /config set or
                              /agents new <name> ... over HTTP, via foci command)
+  cancel <request-id>        Withdraw a request you made that is still waiting for
+                             the user: its prompt closes as withdrawn
+
+Cancel a request as soon as you no longer want it. Stopping a waiting set,
+unset, add or wait does NOT withdraw the request: the prompt stays live, and
+the user can still approve it. An agent can cancel only its own requests.
 
 Paths are TOML dotted keys; agents[<id>] selects one agent's block:
   agent_loop.max_tool_loops   agents[main].nudge.enable   models."claude.fast".id
@@ -347,8 +426,9 @@ their layout and comments. Quote the value for your
 shell, and quote a path holding [...] (the brackets are a shell glob):
   foci config set 'agents[main].model' '"opus"'
 
-set, unset, add and wait print one outcome: applied, denied, timed out, or failed
-with a reason. Exit 0 only for applied.
+set, unset, add and wait print one outcome: applied, denied, timed out,
+withdrawn, or failed with a reason. Exit 0 only for applied. cancel exits 0
+only when it withdrew the request; for one that had already ended it says how.
 
 Flags:
   --wait <duration>          How long the user has to answer (default %s, at most %s)
