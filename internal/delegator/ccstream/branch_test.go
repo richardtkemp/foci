@@ -199,12 +199,14 @@ func assertAllValidJSONLines(t *testing.T, tag string, data []byte) int {
 	return n
 }
 
-// TestForkTranscriptTailHandling covers the append-safe cut: a fork copies only
-// whole, well-formed records and stops at a half-appended or torn trailing line.
+// TestForkTranscriptTailHandling covers which lines a fork copies: every whole,
+// well-formed record, without a half-appended or torn trailing line, and without
+// a damaged line that good records follow (#3527).
 func TestForkTranscriptTailHandling(t *testing.T) {
 	const oldID, newID = "OLD", "NEW"
 	l1 := `{"sessionId":"OLD","n":1}`
 	l2 := `{"sessionId":"OLD","n":2}`
+	nuls := strings.Repeat("\x00", 2812) // what a power cut leaves (#3527)
 
 	cases := []struct {
 		name      string
@@ -216,6 +218,9 @@ func TestForkTranscriptTailHandling(t *testing.T) {
 		{"torn boundary: complete but invalid-JSON tail", l1 + "\n" + l2 + "\n" + "half-written-garbage\n", 2},
 		{"single clean record", l1 + "\n", 1},
 		{"empty file", "", 0},
+		{"damaged interior line", l1 + "\n" + nuls + "\n" + l2 + "\n", 2},
+		{"two damaged interior lines", l1 + "\n" + nuls + "\n" + "garbage\n" + l2 + "\n", 2},
+		{"damaged interior line and partial tail", l1 + "\n" + nuls + "\n" + l2 + "\n" + `{"sessionId":"OLD","n":3`, 2},
 	}
 
 	for _, tc := range cases {
@@ -241,6 +246,37 @@ func TestForkTranscriptTailHandling(t *testing.T) {
 			}
 			if tc.wantLines > 0 && !bytes.Contains(data, []byte(newID)) {
 				t.Errorf("new id %q missing from fork:\n%s", newID, data)
+			}
+		})
+	}
+}
+
+// TestForkTranscriptDamagedLineIsLogged: a skipped interior line is reported at
+// INFO; an unfinished tail, normal while the parent writes, is not (#3527).
+func TestForkTranscriptDamagedLineIsLogged(t *testing.T) {
+	good := `{"sessionId":"OLD","n":1}` + "\n"
+	for name, tc := range map[string]struct {
+		raw  string
+		want bool
+	}{
+		"interior": {good + "\x00\x00\n" + good, true},
+		"tail":     {good + "\x00\x00\n", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var buf bytes.Buffer
+			log.SetOutput(&buf)
+			defer log.SetOutput(nil)
+			dir := t.TempDir()
+			src := filepath.Join(dir, "src.jsonl")
+			if err := os.WriteFile(src, []byte(tc.raw), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := forkTranscriptPlain(src, filepath.Join(dir, "dst.jsonl"), "OLD", "NEW", log.NewComponentLogger("test")); err != nil {
+				t.Fatal(err)
+			}
+			got := strings.Contains(buf.String(), "INFO") && strings.Contains(buf.String(), "damaged line")
+			if got != tc.want {
+				t.Errorf("damaged-line INFO logged = %v, want %v; log:\n%s", got, tc.want, buf.String())
 			}
 		})
 	}

@@ -162,13 +162,16 @@ func (b *Backend) CleanupSession(_ context.Context, req delegator.CleanupRequest
 //
 // The fork is safe to take WITHOUT quiescing the parent's writer. CC transcripts
 // are append-only (earlier bytes never change; new events only extend the file)
-// and one-JSON-object-per-line, so we copy only whole, well-formed records and
-// stop at the first line that is either unterminated (a half-appended trailing
-// record) or not valid JSON (a torn boundary from a non-atomic write). The prefix
-// we copy is immutable under append, so it can't tear even if the writer is busy;
-// the fork is simply taken as of the last good record, and any in-flight tail is
-// not part of it (it lands in the parent, never the branch). This is what lets a
-// fork run while the parent has pending background work in flight.
+// and one-JSON-object-per-line, so we copy only whole, well-formed records. A
+// tail that is unterminated (a half-appended record) or not valid JSON (a torn
+// boundary from a non-atomic write) is left out. A line that is not valid JSON
+// but has good records after it is damage, not a write in progress (a power cut
+// leaves a run of NUL bytes, #3527): CC resumes past it, so the fork skips that
+// line only and copies on. What we copy is immutable under append, so it can't
+// tear even if the writer is busy; the fork is simply taken as of the last good
+// record, and any in-flight tail is not part of it (it lands in the parent, never
+// the branch). This is what lets a fork run while the parent has pending
+// background work in flight.
 //
 // #1431/#2086: while copying, forkTranscript also tracks background tasks — async
 // subagents and background shell commands — whose launch never resolves within
@@ -203,6 +206,7 @@ func forkTranscript(src, dst, oldID, newID string, opening *delegator.ForkOpenin
 	r := bufio.NewReader(in)
 	w := bufio.NewWriter(out)
 	cutBeforeEOF := false
+	badRun, damaged := 0, 0 // invalid lines since the last good record; those a good record followed
 	scan := newForkScan()
 	for {
 		// ReadBytes (not bufio.Scanner) so multi-hundred-KB tool-result
@@ -217,15 +221,18 @@ func forkTranscript(src, dst, oldID, newID string, opening *delegator.ForkOpenin
 			}
 			break
 		}
-		// A complete line must parse as JSON. If it doesn't, the boundary was
-		// torn by a non-atomic write becoming partially visible — stop here and
-		// fork as of the previous good record. json.Valid tolerates the trailing
-		// newline. (Interior CC records are always valid JSON, so in practice this
-		// only ever trips on the tail.)
+		// A complete line must parse as JSON (json.Valid tolerates the trailing
+		// newline). One that doesn't is never copied; whether it is a torn tail
+		// or interior damage shows only when a good record follows it.
 		if !json.Valid(line) {
-			cutBeforeEOF = true
-			break
+			badRun++
+			if readErr != nil {
+				break
+			}
+			continue
 		}
+		damaged += badRun
+		badRun = 0
 		scan.observe(line)
 		if _, werr := w.Write(bytes.ReplaceAll(line, oldB, newB)); werr != nil {
 			return false, finishFork(out, w, dst, fmt.Errorf("ccstream fork: write: %w", werr))
@@ -258,9 +265,11 @@ func forkTranscript(src, dst, oldID, newID string, opening *delegator.ForkOpenin
 		_ = os.Remove(dst)
 		return false, fmt.Errorf("ccstream fork: close branch transcript: %w", err)
 	}
-	if cutBeforeEOF {
-		// Normal when forking a live session mid-write; logged so a genuinely
-		// corrupt interior record (which would also cut the fork short) is visible.
+	if damaged > 0 {
+		lg.Infof("fork: parent %s has %d damaged line(s) before good records; the branch skips them and keeps the rest", src, damaged)
+	}
+	if cutBeforeEOF || badRun > 0 {
+		// Normal when forking a live session mid-write.
 		lg.Debugf("fork: parent %s had an in-flight/partial tail record; branch taken as of the last complete record", src)
 	}
 	if opening != nil && opened == nil {
