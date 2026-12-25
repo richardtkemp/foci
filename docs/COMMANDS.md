@@ -267,9 +267,10 @@ endpoint edits apply live, model edits take effect on restart. An edit whose res
 starting (e.g. deleting a model one of your groups still uses) is refused with
 the reason. The one exception: when foci.toml already fails to load (e.g. a
 hand edit broke it), edits are written unchecked so the file can be repaired
-from the app. Entries whose names are not bare TOML keys, or that live in
-foci.toml as inline/dotted tables rather than `[models.<name>]` tables, must be
-edited by hand. Gated on the client's `configEdit` capability; see
+from the app. A refused edit is also logged (`config set <section>.<key> (scope …)
+refused: <reason>`, INFO), with the submitted value masked. Entries whose names
+are not bare TOML keys, or that live in foci.toml as inline/dotted tables rather
+than `[models.<name>]` tables, must be edited by hand. Gated on the client's `configEdit` capability; see
 `internal/app/configedit.go`.
 
 ### `/prompts <subcommand>`

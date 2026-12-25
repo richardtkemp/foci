@@ -4,8 +4,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"foci/internal/config"
 	"foci/internal/delegator"
@@ -33,12 +37,13 @@ func (h *Hub) handleConfigGet(client *wsClient) {
 
 // handleConfigPut validates and writes one key to foci.toml, then broadcasts
 // the fresh state to every configEdit-capable client. A failed edit answers
-// only the requester, with Error set and values unchanged.
+// only the requester, with Error set and values unchanged, and is logged.
 func (h *Hub) handleConfigPut(client *wsClient, f fap.ConfigPut) {
 	if !h.configEditAvailable() {
 		return
 	}
 	if err := h.applyConfigEdit(f.Scope, f.Section, f.Key, &f.Value); err != nil {
+		logConfigRefusal("set", f.Scope, f.Section, f.Key, f.Value, err)
 		client.sendRaw(h.buildConfigSchema(err.Error()))
 		return
 	}
@@ -52,11 +57,99 @@ func (h *Hub) handleConfigUnset(client *wsClient, f fap.ConfigUnset) {
 		return
 	}
 	if err := h.applyConfigEdit(f.Scope, f.Section, f.Key, nil); err != nil {
+		logConfigRefusal("unset", f.Scope, f.Section, f.Key, "", err)
 		client.sendRaw(h.buildConfigSchema(err.Error()))
 		return
 	}
 	appLog.Infof("config unset %s.%s (scope %q)", f.Section, f.Key, f.Scope)
 	h.broadcastConfigSchema()
+}
+
+// logConfigRefusal records an edit that did not take effect (#3477). INFO, like
+// the success line: a WARN is also injected into chats, and the person who made
+// the edit already gets the reason in the app.
+func logConfigRefusal(verb, scope, section, key, value string, err error) {
+	appLog.Infof("config %s %s.%s (scope %q) refused: %s", verb, section, key, scope,
+		logSafeReason(err.Error(), value, scope, section, key))
+}
+
+// quotedText matches one Go- or TOML-quoted string inside a message.
+var quotedText = regexp.MustCompile(`"(?:[^"\\]|\\.)*"`)
+
+// logSafeReason returns a refusal text with the submitted value masked: the
+// value can be a secret, and most validators quote it back (`level = "x": must
+// be …`). Two passes. The value itself (each scalar of it, when it is JSON) is
+// masked wherever it stands as a whole word, which covers unquoted numbers.
+// Then every quoted string is masked unless it is one of names, the edit's own
+// address: a validator may quote a changed form (trimmed, lower-cased, a
+// fragment) that the first pass cannot know.
+func logSafeReason(reason, value string, names ...string) string {
+	const mask = "…"
+	for _, v := range valueScalars(value) {
+		reason = replaceWholeWord(reason, v, mask)
+	}
+	return quotedText.ReplaceAllStringFunc(reason, func(q string) string {
+		if slices.Contains(names, q[1:len(q)-1]) {
+			return q
+		}
+		return `"` + mask + `"`
+	})
+}
+
+// valueScalars returns the non-empty texts to look for in a refusal: the value
+// as sent and, when it is a JSON list or object, every scalar inside it.
+// Longest first, so a value is masked before any part of it.
+func valueScalars(value string) []string {
+	out := []string{value, strings.TrimSpace(value)}
+	dec := json.NewDecoder(strings.NewReader(value))
+	dec.UseNumber()
+	var parsed any
+	if dec.Decode(&parsed) == nil {
+		var walk func(any)
+		walk = func(v any) {
+			switch v := v.(type) {
+			case map[string]any:
+				for _, e := range v {
+					walk(e)
+				}
+			case []any:
+				for _, e := range v {
+					walk(e)
+				}
+			case string:
+				out = append(out, v)
+			case json.Number:
+				out = append(out, v.String())
+			}
+		}
+		walk(parsed)
+	}
+	out = slices.DeleteFunc(out, func(s string) bool { return s == "" })
+	sort.Slice(out, func(i, j int) bool { return len(out[i]) > len(out[j]) })
+	return out
+}
+
+// replaceWholeWord replaces each occurrence of word in s that is not part of a
+// longer run of letters and digits.
+func replaceWholeWord(s, word, with string) string {
+	isWord := func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }
+	var b strings.Builder
+	prev := ' '
+	for len(s) > 0 {
+		if strings.HasPrefix(s, word) && !isWord(prev) {
+			next, _ := utf8.DecodeRuneInString(s[len(word):])
+			if !isWord(next) {
+				b.WriteString(with)
+				s = s[len(word):]
+				prev = ' '
+				continue
+			}
+		}
+		r, n := utf8.DecodeRuneInString(s)
+		b.WriteString(s[:n])
+		s, prev = s[n:], r
+	}
+	return b.String()
 }
 
 // handleServerRestart restarts the whole server on request from a config-editing
