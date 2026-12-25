@@ -103,8 +103,8 @@ func TestMergedAllowedTools_WhitespaceTrim(t *testing.T) {
 // each CLI path given, and skip an empty path.
 func TestFociConfigAllowedTools(t *testing.T) {
 	got := strings.Join(FociConfigAllowedTools("", "/usr/local/bin/foci"), ",")
-	want := "Bash(foci config set:*),Bash(foci config unset:*),Bash(foci config add:*)," +
-		"Bash(/usr/local/bin/foci config set:*),Bash(/usr/local/bin/foci config unset:*),Bash(/usr/local/bin/foci config add:*)"
+	want := "Bash(foci config set:*),Bash(foci config unset:*),Bash(foci config add:*),Bash(foci config cancel:*)," +
+		"Bash(/usr/local/bin/foci config set:*),Bash(/usr/local/bin/foci config unset:*),Bash(/usr/local/bin/foci config add:*),Bash(/usr/local/bin/foci config cancel:*)"
 	if got != want {
 		t.Errorf("got  %q\nwant %q", got, want)
 	}

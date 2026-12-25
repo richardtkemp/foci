@@ -13,9 +13,10 @@ var DefaultCCAllowedTools = []string{
 	"MultiEdit(/tmp/**)",
 }
 
-// fociConfigApprovalSubcommands are the `foci config` subcommands that change
-// foci.toml only after the user approves the change in chat (#3232).
-var fociConfigApprovalSubcommands = []string{"set", "unset", "add"}
+// fociConfigApprovalSubcommands are the `foci config` subcommands that ask the
+// user in chat before foci.toml changes (#3232), and cancel, which only
+// withdraws such a request (#3479; Dick, 2026-12-25: no prompt for cancel).
+var fociConfigApprovalSubcommands = []string{"set", "unset", "add", "cancel"}
 
 // FociConfigAllowedTools returns the Claude Code permission rules that
 // pre-approve the approval-gated `foci config` subcommands, for the bare

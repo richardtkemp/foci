@@ -26,7 +26,7 @@ func TestCCLaunchPreapprovesFociConfig(t *testing.T) {
 		t.Fatalf("operator rules not kept first: %v", bc.AllowedTools)
 	}
 	launched, _ := bc.ToMap()["allowed_tools"].(string)
-	for _, want := range []string{"Bash(foci config set:*)", "Bash(foci config unset:*)", "Bash(foci config add:*)"} {
+	for _, want := range []string{"Bash(foci config set:*)", "Bash(foci config unset:*)", "Bash(foci config add:*)", "Bash(foci config cancel:*)"} {
 		if !slices.Contains(strings.Split(launched, ","), want) {
 			t.Errorf("allowed_tools %q lacks %s", launched, want)
 		}
