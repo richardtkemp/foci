@@ -231,12 +231,13 @@ func setupDiscordBots(mgr *BotManager, p AgentSetupParams) {
 			discordLog.Infof("agent %q: group throttle live-updated to %q", acfg.ID, fresh.Behavior.GroupThrottle)
 		})
 
-		// Hot-tagged display/debug fields (display.stream_output,
+		// Hot-tagged display/debug fields (display.show_tool_calls, display.stream_output,
 		// display.table_wrap_lines/table_style, debug.messages_in_log): re-run
 		// ApplyAgentDisplaySettings with the fresh resolved values on any change.
 		p.ResolvedLive.OnChange(func(old, fresh *config.ResolvedAgentConfig) {
 			oldDC, freshDC := old.PlatformDisplay("discord"), fresh.PlatformDisplay("discord")
-			if oldDC.StreamOutput == freshDC.StreamOutput &&
+			if oldDC.ShowToolCalls == freshDC.ShowToolCalls &&
+				oldDC.StreamOutput == freshDC.StreamOutput &&
 				oldDC.TableWrapLines == freshDC.TableWrapLines &&
 				oldDC.TableStyle == freshDC.TableStyle &&
 				old.Debug.MessagesInLog == fresh.Debug.MessagesInLog {
@@ -335,7 +336,7 @@ func newGroupThrottle(durStr string, bot *Bot) *platform.GroupThrottle {
 
 // ApplyAgentDisplaySettings sets per-agent display settings on a bot using
 // pre-resolved config values. Called once at bot setup, and again from the
-// OnChange hook below whenever a hot-tagged field (stream_output,
+// OnChange hook below whenever a hot-tagged field (show_tool_calls, stream_output,
 // messages_in_log) changes live.
 func ApplyAgentDisplaySettings(bot *Bot, dc config.ResolvedDisplay, dbg config.ResolvedDebug) {
 	bot.updateDisplay(func(d BotDisplayConfig) BotDisplayConfig {

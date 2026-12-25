@@ -488,15 +488,15 @@ func DisplayCommand() *Command {
 				return Response{Text: "Display overrides cleared — using config defaults."}, nil
 			}
 
-			app := req.Source == SourceApp
+			platform := chatPlatform(req, cc, sk)
 			if args == "" {
-				return Response{Text: formatDisplayStatus(sk, cc, app)}, nil
+				return Response{Text: formatDisplayStatus(sk, cc, platform)}, nil
 			}
 
 			parts := strings.SplitN(args, " ", 2)
 			key := strings.ToLower(parts[0])
 			if len(parts) == 1 {
-				return formatSingleDisplay(sk, cc, key, app)
+				return formatSingleDisplay(sk, cc, key, platform)
 			}
 			value := strings.TrimSpace(parts[1])
 			return applyDisplaySetting(sk, cc, key, value)
@@ -541,35 +541,38 @@ func DisplayCommand() *Command {
 // config keys, and each device chooses in the app's settings.
 const perDeviceValue = "chosen per device in the app's settings"
 
-// displayFieldValue returns (override, effective) for a display field. app is
-// true in an app chat, where show_tool_calls and show_thinking come from each
-// device, not from config (#3478), unless the chat has its own override.
-func displayFieldValue(sessionKey string, cc CommandContext, key string, app bool) (override, effective string) {
+// chatPlatform is the platform of the chat a request is about: the chat
+// transport it arrived on, else (HTTP, unidentified) the platform that owns the
+// session's chat, "" when none does.
+func chatPlatform(req Request, cc CommandContext, sessionKey string) string {
+	switch req.Source {
+	case SourceTelegram, SourceDiscord, SourceApp:
+		return req.Source
+	}
+	return cc.SessionIndex.PlatformForSession(cc.AgentConfig.ID, sessionKey)
+}
+
+// displayFieldValue returns (override, effective) for a display field.
+// platform is the chat's (chatPlatform): in an app chat, show_tool_calls and
+// show_thinking come from each device, not from config (#3478), unless the
+// chat has its own override.
+func displayFieldValue(sessionKey string, cc CommandContext, key, platform string) (override, effective string) {
+	app := platform == SourceApp
 	switch key {
 	case "show_tool_calls":
-		if app {
-			// Only a stored per-chat value: SessionShowToolCalls falls back to
-			// the agent's config value, which the app ignores (#3484).
-			if override = cc.Agent.SessionShowToolCallsOverride(sessionKey); override != "" {
-				return override, override
-			}
-			return "", perDeviceValue
-		}
 		override = cc.Agent.SessionShowToolCalls(sessionKey)
 		if override != "" {
 			return override, override
 		}
-		effective = "off"
-		if cc.AgentConfig.Display.ShowToolCalls != nil {
-			effective = string(*cc.AgentConfig.Display.ShowToolCalls)
-		} else {
-			// Check platforms for default
-			for _, p := range cc.Config.Platforms {
-				if p.Display.ShowToolCalls != nil {
-					effective = string(*p.Display.ShowToolCalls)
-					break
-				}
-			}
+		if app {
+			return "", perDeviceValue
+		}
+		// The live value the platform's bot applies (#3485).
+		if cc.ResolvedLive != nil {
+			effective = cc.ResolvedLive.Load().DisplayFor(platform).ShowToolCalls
+		}
+		if effective == "" {
+			effective = string(config.ToolCallOff)
 		}
 		return "", effective
 	case "show_thinking":
@@ -627,21 +630,21 @@ func displayFieldValue(sessionKey string, cc CommandContext, key string, app boo
 }
 
 // allDisplayFields returns all display fields with their current status.
-func allDisplayFields(sessionKey string, cc CommandContext, app bool) []DisplayField {
+func allDisplayFields(sessionKey string, cc CommandContext, platform string) []DisplayField {
 	keys := []string{"show_tool_calls", "show_thinking", "stream_output", "display_width"}
 	fields := make([]DisplayField, len(keys))
 	for i, key := range keys {
-		override, effective := displayFieldValue(sessionKey, cc, key, app)
+		override, effective := displayFieldValue(sessionKey, cc, key, platform)
 		fields[i] = DisplayField{Key: key, Value: effective, Override: override}
 	}
 	return fields
 }
 
 // formatDisplayStatus builds the full status string for all display settings.
-func formatDisplayStatus(sessionKey string, cc CommandContext, app bool) string {
+func formatDisplayStatus(sessionKey string, cc CommandContext, platform string) string {
 	var b strings.Builder
 	b.WriteString("Display settings:\n")
-	for _, field := range allDisplayFields(sessionKey, cc, app) {
+	for _, field := range allDisplayFields(sessionKey, cc, platform) {
 		if field.Override != "" {
 			fmt.Fprintf(&b, "  %s: %s (override)\n", field.Key, field.Value)
 		} else {
@@ -659,11 +662,11 @@ var displayKeyAliases = map[string]string{
 }
 
 // formatSingleDisplay returns the status of a single display key.
-func formatSingleDisplay(sessionKey string, cc CommandContext, key string, app bool) (Response, error) {
+func formatSingleDisplay(sessionKey string, cc CommandContext, key, platform string) (Response, error) {
 	if canonical, ok := displayKeyAliases[key]; ok {
 		key = canonical
 	}
-	fields := allDisplayFields(sessionKey, cc, app)
+	fields := allDisplayFields(sessionKey, cc, platform)
 	for _, f := range fields {
 		if f.Key == key {
 			if f.Override != "" {

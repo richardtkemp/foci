@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"foci/internal/config"
 	"foci/internal/session"
 	"foci/internal/tools"
 )
@@ -98,29 +99,53 @@ func TestSessionDisplayOverrides_Restore(t *testing.T) {
 	}
 }
 
-func TestSessionShowToolCalls_AgentDefault(t *testing.T) {
+// TestEffectiveShowToolCalls proves #3484/#3485: the config value is never
+// reported as a session override, and the mode in effect is the stored
+// override, else the live value of the platform that owns the session's chat,
+// else (a session no platform owns) the agent's general value.
+func TestEffectiveShowToolCalls(t *testing.T) {
 	t.Parallel()
-	// Proves that SessionShowToolCalls returns the agent-level ShowToolCalls default
-	// when no per-session override is set, and that a per-session override takes precedence.
-	ag := &Agent{ShowToolCalls: "preview", AsyncNotifier: tools.NewAsyncNotifier(func(_, _, _, _ string, _ *tools.AgentOrigin) {})}
-	sk := "bot/c100"
-
-	// No per-session override → agent default
-	if v := ag.SessionShowToolCalls(sk); v != "preview" {
-		t.Errorf("agent default: SessionShowToolCalls = %q, want preview", v)
+	idx, err := session.NewSessionIndex(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatal(err)
 	}
-
-	// Per-session override takes precedence
-	ag.SetSessionShowToolCalls(sk, "full")
-	if v := ag.SessionShowToolCalls(sk); v != "full" {
-		t.Errorf("with override: SessionShowToolCalls = %q, want full", v)
+	defer idx.Close()
+	if err := idx.SetChatMetadata("bot", "telegram", 100, "registered", "true"); err != nil {
+		t.Fatal(err)
 	}
-
-	// Clear override → back to agent default
+	cfg := &config.Config{Platforms: []config.PlatformConfig{
+		{ID: "app", Display: config.DisplayConfig{ShowToolCalls: config.Ptr(config.ToolCallOff)}},
+	}}
+	rc := config.Resolve(cfg, config.AgentConfig{ID: "bot", Platforms: []config.PlatformConfig{
+		{ID: "telegram", Display: config.DisplayConfig{ShowToolCalls: config.Ptr(config.ToolCallFull)}},
+	}})
+	ag := &Agent{
+		AgentID:       "bot",
+		SessionIndex:  idx,
+		ShowToolCalls: "preview",
+		LiveConfigFn:  func() *config.ResolvedAgentConfig { return rc },
+	}
+	check := func(when, sk, wantOverride, wantEffective string) {
+		t.Helper()
+		if got := ag.SessionShowToolCalls(sk); got != wantOverride {
+			t.Errorf("%s: SessionShowToolCalls = %q, want %q", when, got, wantOverride)
+		}
+		if got := ag.SessionDisplaySettings(sk).ShowToolCalls; got != wantOverride {
+			t.Errorf("%s: SessionDisplaySettings.ShowToolCalls = %q, want %q", when, got, wantOverride)
+		}
+		if got := ag.effectiveShowToolCalls(sk); got != wantEffective {
+			t.Errorf("%s: effectiveShowToolCalls = %q, want %q", when, got, wantEffective)
+		}
+	}
+	sk := session.NewChatSessionKey("bot", 100)
+	check("telegram chat", sk, "", "full")
+	check("no platform", "bot/research", "", "off")
+	ag.SetSessionShowToolCalls(sk, "preview")
+	check("stored value", sk, "preview", "preview")
 	ag.SetSessionShowToolCalls(sk, "")
-	if v := ag.SessionShowToolCalls(sk); v != "preview" {
-		t.Errorf("after clear: SessionShowToolCalls = %q, want preview", v)
-	}
+	check("stored value cleared", sk, "", "full")
+	ag.LiveConfigFn = nil
+	check("no live config", sk, "", "preview")
 }
 
 func TestToolDisplayNote(t *testing.T) {

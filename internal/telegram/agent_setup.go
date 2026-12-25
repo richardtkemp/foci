@@ -92,7 +92,7 @@ func SetupAgent(mgr *BotManager, p AgentSetupParams) *platform.SetupResult {
 			tBot.SetCommandContext(p.CommandContext)
 			// bot.display is a per-bot baked fallback layer, overlaid by the
 			// per-session override path (DisplayOverrideFn/session_meta.go).
-			// The hot-tagged fields (stream_output, table settings,
+			// The hot-tagged fields (show_tool_calls, stream_output, table settings,
 			// messages_in_log) also live-update via the OnChange below.
 			ApplyAgentDisplaySettings(tBot, p.Resolved.PlatformDisplay("telegram"), p.Resolved.Debug, p.Resolved.TelegramLongPollTimeout) // static-cfg:ignore: see comment above
 			tBot.fileMode, _ = config.ParseFileMode(p.GlobalConfig.FileMode)
@@ -178,13 +178,14 @@ func setupTelegramBots(mgr *BotManager, p AgentSetupParams) {
 			telegramLog.Infof("agent %q: group throttle live-updated to %q", acfg.ID, fresh.Behavior.GroupThrottle)
 		})
 
-		// Hot-tagged display/table/debug fields (display.stream_output,
+		// Hot-tagged display/table/debug fields (display.show_tool_calls, display.stream_output,
 		// display.table_wrap_lines/table_style, platforms.telegram.long_poll_timeout,
 		// debug.messages_in_log): re-run ApplyAgentDisplaySettings with the fresh
 		// resolved values whenever any of them change.
 		p.ResolvedLive.OnChange(func(old, fresh *config.ResolvedAgentConfig) {
 			oldDC, freshDC := old.PlatformDisplay("telegram"), fresh.PlatformDisplay("telegram")
-			if oldDC.StreamOutput == freshDC.StreamOutput &&
+			if oldDC.ShowToolCalls == freshDC.ShowToolCalls &&
+				oldDC.StreamOutput == freshDC.StreamOutput &&
 				oldDC.TableWrapLines == freshDC.TableWrapLines &&
 				oldDC.TableStyle == freshDC.TableStyle &&
 				old.Debug.MessagesInLog == fresh.Debug.MessagesInLog &&
@@ -357,7 +358,7 @@ func ConfigureFacetBot(bot *Bot, mc FacetBotConfig) {
 
 // ApplyAgentDisplaySettings sets per-agent display settings on a bot using
 // pre-resolved config values. Called once at bot setup, and again from the
-// OnChange hook below whenever a hot-tagged field (stream_output, table
+// OnChange hook below whenever a hot-tagged field (show_tool_calls, stream_output, table
 // settings, messages_in_log, long_poll_timeout) changes live.
 // longPollTimeout is the getUpdates HTTP timeout, genuinely Telegram-only;
 // the table settings now live in dc (config.ResolvedDisplay, shared with

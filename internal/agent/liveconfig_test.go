@@ -96,8 +96,8 @@ func TestBucketEGettersPreferLiveThenFallBack(t *testing.T) {
 	if got := a.statusline(""); got != "live-line" {
 		t.Errorf("statusline() = %q, want live-line", got)
 	}
-	if got := a.showToolCalls(); got != "full" {
-		t.Errorf("showToolCalls() = %q, want full", got)
+	if got := a.effectiveShowToolCalls(""); got != "full" {
+		t.Errorf("effectiveShowToolCalls() = %q, want full", got)
 	}
 	if got := a.compactionHandoffMsg(); got != "live-handoff" {
 		t.Errorf("compactionHandoffMsg() = %q, want live-handoff", got)

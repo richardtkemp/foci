@@ -311,7 +311,7 @@ func configureAPI(ag *agent.Agent, p setupParams, shared *sharedAgentSetup, comp
 
 	// Per-agent environment block, rebuilt per session so the ## Platform block
 	// matches the session's messaging platform (resolved from the durable chat
-	// claim — see platformForSession) and its content tracks a live config
+	// claim — see SessionIndex.PlatformForSession) and its content tracks a live config
 	// edit. Crontab count is a subprocess spawn (crontab -l), too expensive to
 	// re-run per session — captured once from the startup value of
 	// Environment.Enabled; a live edit that turns Environment on after startup
@@ -327,7 +327,7 @@ func configureAPI(ag *agent.Agent, p setupParams, shared *sharedAgentSetup, comp
 		if !rc.Environment.Enabled {
 			return ""
 		}
-		sessionPlatform := platformForSession(envSessionIdx, envAgentID, sessionKey)
+		sessionPlatform := envSessionIdx.PlatformForSession(envAgentID, sessionKey)
 		return buildEnvironmentAPI(acfg, p.configPath, p.cfg, rc, crontabCount, p.plat.ActivePlatformNames(), shared.promptSearchDirs, sessionPlatform, spawn)
 	}
 

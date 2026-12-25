@@ -177,7 +177,7 @@ func (s *sharedAgentSetup) newAgent() *agent.Agent {
 		MessageTransforms: agent.CompileTransforms(resolveMessageTransforms(acfg, s.p.cfg)),
 		PromptSearchDirs:  s.promptSearchDirs,
 		// These all have live getters (reflection()/keepalive()/
-		// backgroundConfig()/maintenance()/showToolCalls()/statusline())
+		// backgroundConfig()/maintenance()/effectiveShowToolCalls()/statusline())
 		// that prefer LiveConfigFn when set; these static fields are only the
 		// nil-LiveConfigFn fallback for direct-constructed agents (tests).
 		Reflection:      s.p.resolved.Reflection,  // static-cfg:ignore: fallback, LiveConfigFn takes over — see comment above

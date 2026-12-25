@@ -1520,7 +1520,7 @@ func (m *DelegatedManager) BounceSession(sessionKey string) {
 // allowlist edits, shell-tool set, the session's platform claim) — but NOT
 // skill body-content edits (skill bodies are read on demand and never appear
 // in the prompt). The env block resolves the platform from the durable chat
-// claim rather than connection liveness (see cmd/foci-gw platformForSession),
+// claim rather than connection liveness (see SessionIndex.PlatformForSession),
 // so the fingerprint is stable across startup transients and a bounce here
 // always reflects a real change. Falls back to an unconditional bounce when no
 // SystemPromptFunc is configured (the prompt can't be fingerprinted).

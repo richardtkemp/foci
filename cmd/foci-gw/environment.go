@@ -13,39 +13,11 @@ import (
 	"foci/internal/delegator/autoapprove"
 	"foci/internal/log"
 	"foci/internal/procx"
-	"foci/internal/session"
 	"foci/internal/skills"
 	"foci/internal/tools"
 	"foci/internal/workspace"
 	"foci/shared/prompts"
 )
-
-// platformForSession resolves which messaging platform (telegram/app/discord)
-// a session belongs to, for the environment block's "## Platform" section.
-//
-// This is an identity question — "whose chat is this?" — answered from the
-// durable platform-ownership claim that chatmeta registers on first contact
-// (SessionIndex.PlatformForChat). It is deliberately NOT the routing question
-// ("which live connection can deliver right now?", ForSessionOrPrimary):
-// coupling the prompt to connection liveness made it time-sensitive — a block
-// built during a startup transient differed from the same block rebuilt at
-// the compaction prompt-fingerprint check, forcing a pointless session bounce
-// — and chat-less keys (named sessions like "main/research") hit the
-// ambiguous-routing WARN on every rebuild while being told another platform's
-// formatting rules. Returns "" (no section) for keys with no chat ID or no
-// registered claim; branch keys carry the parent's chat ID, so a branch
-// resolves identically to its parent and their prompts stay byte-identical
-// for cache sharing (docs/CACHING.md).
-func platformForSession(idx *session.SessionIndex, agentID, sessionKey string) string {
-	if idx == nil {
-		return ""
-	}
-	chatID := session.ChatIDFromKey(sessionKey)
-	if chatID == 0 {
-		return ""
-	}
-	return idx.PlatformForChat(agentID, chatID)
-}
 
 // checkSystemPromptSizes logs warnings if system prompt files exceed thresholds.
 // The thresholds are the per-agent effective values (override → global).
@@ -158,9 +130,10 @@ func writeEnvironmentCore(b *strings.Builder, acfg config.AgentConfig, configPat
 	fmt.Fprintf(b, "- You may schedule recurring tasks using crontab. You have %d jobs scheduled.\n", crontabCount)
 }
 
-// writeVisibility appends the display visibility section.
-func writeVisibility(b *strings.Builder, rc *config.ResolvedAgentConfig) {
-	dc := rc.Display
+// writeVisibility appends the display visibility section, from the display
+// config of the session's own platform (#3485).
+func writeVisibility(b *strings.Builder, rc *config.ResolvedAgentConfig, sessionPlatform string) {
+	dc := rc.DisplayFor(sessionPlatform)
 	toolCalls := config.ToolCallDisplay(dc.ShowToolCalls)
 	if toolCalls == "" {
 		toolCalls = config.ToolCallOff
@@ -467,7 +440,7 @@ func buildEnvironmentAPI(acfg config.AgentConfig, configPath string, cfg *config
 	b.WriteString("The state dashboard auto-injects progress into every message (e.g., \"tasks: 2/12 → current task\"), and tasks survive compaction.\n")
 	b.WriteString("Use it for collaborative step-tracking, not solo background work.\n")
 
-	writeVisibility(&b, rc)
+	writeVisibility(&b, rc, sessionPlatform)
 	return b.String()
 }
 
@@ -499,6 +472,6 @@ func buildEnvironmentDelegated(acfg config.AgentConfig, configPath string, cfg *
 		writeCommandApproval(&b, bakedPerms, preApproved)
 	}
 
-	writeVisibility(&b, rc)
+	writeVisibility(&b, rc, sessionPlatform)
 	return b.String()
 }

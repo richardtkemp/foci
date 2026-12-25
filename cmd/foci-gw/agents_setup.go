@@ -432,11 +432,9 @@ func setupPlatformConnections(
 				ag.DelegatedManager.ResetSession(sessionKey)
 			}
 		},
-		DisplayOverrideFn: func(sessionKey string) platform.DisplaySettings {
-			return sessionDisplaySettings(ag, sessionKey)
-		},
-		Resolved:     p.resolved, // static-cfg:ignore: plumbing — still consumed by the deliberately-baked display/voice setup above, see ResolvedLive for the live counterpart
-		ResolvedLive: p.resolvedLive,
+		DisplayOverrideFn: ag.SessionDisplaySettings,
+		Resolved:          p.resolved, // static-cfg:ignore: plumbing — still consumed by the deliberately-baked display/voice setup above, see ResolvedLive for the live counterpart
+		ResolvedLive:      p.resolvedLive,
 	})
 	for _, r := range results {
 		result.platforms = append(result.platforms, r.Platform)
@@ -468,17 +466,5 @@ func logRegisteredTools(registry *tools.Registry, serverTools []provider.ToolDef
 			stNames[i] = st.Name()
 		}
 		mainLog.Infof("agent %q: server tools: [%s]", agentID, strings.Join(stNames, ", "))
-	}
-}
-
-// sessionDisplaySettings is a session's display overrides, as every platform
-// reads them (platform.AgentConnectionParams.DisplayOverrideFn).
-func sessionDisplaySettings(ag *agent.Agent, sessionKey string) platform.DisplaySettings {
-	return platform.DisplaySettings{
-		ShowToolCalls:         ag.SessionShowToolCalls(sessionKey),
-		ShowToolCallsOverride: ag.SessionShowToolCallsOverride(sessionKey),
-		ShowThinking:          ag.SessionDisplayShowThinking(sessionKey),
-		StreamOutput:          ag.SessionStreamOutput(sessionKey),
-		DisplayWidth:          ag.SessionDisplayWidth(sessionKey),
 	}
 }

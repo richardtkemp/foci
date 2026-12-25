@@ -2,11 +2,14 @@ package command
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"foci/internal/agent"
 	"foci/internal/config"
+	"foci/internal/session"
+	"foci/internal/tools"
 )
 
 // displayCC returns a minimal CommandContext for display command tests.
@@ -367,7 +370,7 @@ func TestDisplayCommand_KeyboardOptions(t *testing.T) {
 // TestDisplayCommand_AppChatPerDevice (#3478 R7): in an app chat,
 // show_tool_calls and show_thinking are chosen per device, so with no
 // per-chat override /display reports that, not a config value; an override
-// is shown as before. Other chats keep the config value.
+// is shown as before.
 func TestDisplayCommand_AppChatPerDevice(t *testing.T) {
 	cmd := DisplayCommand()
 	cc := displayCC()
@@ -395,14 +398,6 @@ func TestDisplayCommand_AppChatPerDevice(t *testing.T) {
 		t.Errorf("single key = %q", res.Text)
 	}
 
-	// Outside the app the agent's value still reads as the effective one
-	// (Telegram applies it over its platform value): left as before #3484.
-	cc.Agent.ShowToolCalls = ""
-	res, _ = cmd.Execute(context.Background(), Request{Args: "show_tool_calls", SessionKey: "tg-session", Source: SourceTelegram}, cc)
-	if res.Text != "show_tool_calls: full" {
-		t.Errorf("telegram chat = %q, want the config value", res.Text)
-	}
-
 	if _, err := cmd.Execute(context.Background(), Request{Args: "show_tool_calls preview", SessionKey: sk, Source: SourceApp}, cc); err != nil {
 		t.Fatal(err)
 	}
@@ -411,4 +406,57 @@ func TestDisplayCommand_AppChatPerDevice(t *testing.T) {
 		t.Errorf("override in app chat = %q", res.Text)
 	}
 
+}
+
+// TestDisplayCommand_ToolCallsPerPlatform proves #3485: in a Telegram or
+// Discord chat with no stored value, /display reports that platform's own
+// resolved show_tool_calls (live config included) and does not call it an
+// override; a stored value is reported as one. A command from outside the chat
+// (HTTP) reports the value of the platform that owns the chat.
+func TestDisplayCommand_ToolCallsPerPlatform(t *testing.T) {
+	for _, plat := range []string{SourceTelegram, SourceDiscord} {
+		t.Run(plat, func(t *testing.T) {
+			cfg := &config.Config{Platforms: []config.PlatformConfig{
+				{ID: "app", Display: config.DisplayConfig{ShowToolCalls: config.Ptr(config.ToolCallOff)}},
+				{ID: plat, Display: config.DisplayConfig{ShowToolCalls: config.Ptr(config.ToolCallOff)}},
+			}}
+			resolve := func(v config.ToolCallDisplay) *config.ResolvedAgentConfig {
+				return config.Resolve(cfg, config.AgentConfig{ID: "a", Platforms: []config.PlatformConfig{
+					{ID: plat, Display: config.DisplayConfig{ShowToolCalls: &v}},
+				}})
+			}
+			live := config.NewLiveValue(resolve(config.ToolCallFull))
+			idx, err := session.NewSessionIndex(filepath.Join(t.TempDir(), "state.db"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer idx.Close()
+			if err := idx.SetChatMetadata("a", plat, 100, "registered", "true"); err != nil {
+				t.Fatal(err)
+			}
+			cc := displayCC()
+			cc.Config, cc.AgentConfig = cfg, config.AgentConfig{ID: "a"}
+			cc.ResolvedLive, cc.SessionIndex = live, idx
+			cc.Agent.LiveConfigFn = live.Load
+
+			sk := session.NewChatSessionKey("a", 100)
+			ctx := tools.WithSessionKey(context.Background(), sk)
+			check := func(when, source, want string) {
+				t.Helper()
+				res, err := DisplayCommand().Execute(ctx, Request{Args: "show_tool_calls", SessionKey: sk, Source: source}, cc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if res.Text != "show_tool_calls: "+want {
+					t.Errorf("%s: got %q, want %q", when, res.Text, want)
+				}
+			}
+			check("no stored value", plat, "full")
+			check("no stored value, over HTTP", SourceHTTP, "full")
+			live.Store(resolve(config.ToolCallPreview))
+			check("live config edit", plat, "preview")
+			cc.Agent.SetSessionShowToolCalls(sk, "off")
+			check("stored value", plat, "off (override)")
+		})
+	}
 }

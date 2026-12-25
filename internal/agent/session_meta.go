@@ -12,6 +12,7 @@ import (
 	"foci/internal/delegator/accounting"
 	"foci/internal/modelcaps"
 	"foci/internal/modelinfo"
+	"foci/internal/platform"
 	"foci/internal/provider"
 	"foci/internal/session"
 )
@@ -74,35 +75,31 @@ type sessionMeta struct {
 
 // sessionStringSetting describes a string field in sessionMeta for table-driven access.
 type sessionStringSetting struct {
-	prefix       string                     // session_metadata key (session.MetaKey* constant)
-	getter       func(*sessionMeta) string  // read field value
-	setter       func(*sessionMeta, string) // write field value
-	agentDefault func(*Agent) string        // agent-level default (nil = returns "")
+	prefix string                     // session_metadata key (session.MetaKey* constant)
+	getter func(*sessionMeta) string  // read field value
+	setter func(*sessionMeta, string) // write field value
 }
 
 var (
 	settingEffort = sessionStringSetting{
-		prefix:       session.MetaKeyEffort,
-		getter:       func(sm *sessionMeta) string { return sm.effort },
-		setter:       func(sm *sessionMeta, v string) { sm.effort = v },
-		agentDefault: nil,
+		prefix: session.MetaKeyEffort,
+		getter: func(sm *sessionMeta) string { return sm.effort },
+		setter: func(sm *sessionMeta, v string) { sm.effort = v },
 	}
 	settingThinking = sessionStringSetting{
-		prefix:       session.MetaKeyThinking,
-		getter:       func(sm *sessionMeta) string { return sm.thinking },
-		setter:       func(sm *sessionMeta, v string) { sm.thinking = v },
-		agentDefault: nil,
+		prefix: session.MetaKeyThinking,
+		getter: func(sm *sessionMeta) string { return sm.thinking },
+		setter: func(sm *sessionMeta, v string) { sm.thinking = v },
 	}
 	settingSpeed = sessionStringSetting{
-		prefix:       session.MetaKeySpeed,
-		getter:       func(sm *sessionMeta) string { return sm.speed },
-		setter:       func(sm *sessionMeta, v string) { sm.speed = v },
-		agentDefault: nil,
+		prefix: session.MetaKeySpeed,
+		getter: func(sm *sessionMeta) string { return sm.speed },
+		setter: func(sm *sessionMeta, v string) { sm.speed = v },
 	}
 	// The model tuple (model/endpoint/format) stays in this table so restore,
 	// /overrides and clear iterate over it, but its RESOLUTION is not
 	// per-field: SessionModelTuple resolves all four legs (client included)
-	// from one owning session. No agentDefault for these entries.
+	// from one owning session.
 	settingModel = sessionStringSetting{
 		prefix: session.MetaKeyModel,
 		getter: func(sm *sessionMeta) string { return sm.model },
@@ -119,10 +116,9 @@ var (
 		setter: func(sm *sessionMeta, v string) { sm.modelFormat = v },
 	}
 	settingShowToolCalls = sessionStringSetting{
-		prefix:       session.MetaKeyShowToolCalls,
-		getter:       func(sm *sessionMeta) string { return sm.showToolCalls },
-		setter:       func(sm *sessionMeta, v string) { sm.showToolCalls = v },
-		agentDefault: func(a *Agent) string { return a.showToolCalls() },
+		prefix: session.MetaKeyShowToolCalls,
+		getter: func(sm *sessionMeta) string { return sm.showToolCalls },
+		setter: func(sm *sessionMeta, v string) { sm.showToolCalls = v },
 	}
 	settingDisplayShowThinking = sessionStringSetting{
 		prefix: session.MetaKeyDisplayShowThinking,
@@ -143,7 +139,7 @@ var (
 		prefix: session.MetaKeyPermissionMode,
 		getter: func(sm *sessionMeta) string { return sm.permissionMode },
 		setter: func(sm *sessionMeta, v string) { sm.permissionMode = v },
-		// No agentDefault — CC's intrinsic default is "default"; we
+		// CC's intrinsic default is "default"; we
 		// surface "" as that in the UI rather than persisting it.
 	}
 )
@@ -164,19 +160,13 @@ func (a *Agent) setSessionString(sessionKey, prefix, value string, setter func(*
 	a.persistSessionString(sessionKey, prefix, value)
 }
 
-// getStringSetting returns the session-specific value for a string setting.
-// Resolution order: own override → the agent default. The model tuple
-// (model/endpoint/format/client) is NOT read this way — its one-owner rule,
-// which inherits the root's whole tuple for a model-less child, lives in
-// SessionModelTuple.
+// getStringSetting returns the session's own stored value for a string
+// setting, "" when it has none: a config default is the caller's to apply. The
+// model tuple (model/endpoint/format/client) is NOT read this way — its
+// one-owner rule, which inherits the root's whole tuple for a model-less child,
+// lives in SessionModelTuple.
 func (a *Agent) getStringSetting(sessionKey string, s sessionStringSetting) string {
-	if val := a.readSessionString(sessionKey, s.getter); val != "" {
-		return val
-	}
-	if s.agentDefault != nil {
-		return s.agentDefault(a)
-	}
-	return ""
+	return a.readSessionString(sessionKey, s.getter)
 }
 
 // readSessionString reads a single string field from a session's meta under lock.
@@ -973,17 +963,11 @@ func (a *Agent) SetSessionNoCompact(sessionKey string, value bool) {
 }
 
 // SessionShowToolCalls returns the per-session show_tool_calls override (empty = not overridden).
+// It never falls back to config: read as a per-chat choice, a config value hid
+// each app device's choice (#3484) and the platform's own value (#3485). The
+// value in effect is effectiveShowToolCalls.
 func (a *Agent) SessionShowToolCalls(sessionKey string) string {
 	return a.getStringSetting(sessionKey, settingShowToolCalls)
-}
-
-// SessionShowToolCallsOverride returns the chat's own stored show_tool_calls
-// (session_metadata) only, "" when it has none (#3484). Unlike
-// SessionShowToolCalls it never falls back to the agent's resolved config
-// value: in the app that value is the provider's code default "off", and read
-// as a per-chat choice it hid every device's choice.
-func (a *Agent) SessionShowToolCallsOverride(sessionKey string) string {
-	return a.readSessionString(sessionKey, settingShowToolCalls.getter)
 }
 
 // SetSessionShowToolCalls sets the per-session show_tool_calls override and persists it.
@@ -1019,6 +1003,19 @@ func (a *Agent) SessionDisplayWidth(sessionKey string) string {
 // SetSessionDisplayWidth sets the per-session display_width override and persists it.
 func (a *Agent) SetSessionDisplayWidth(sessionKey, value string) {
 	a.setStringSetting(sessionKey, value, settingDisplayWidth)
+}
+
+// SessionDisplaySettings returns the session's stored display overrides, as
+// every platform reads them (platform.AgentConnectionParams.DisplayOverrideFn).
+// An empty field means the session stores none: the platform's own resolved
+// config applies.
+func (a *Agent) SessionDisplaySettings(sessionKey string) platform.DisplaySettings {
+	return platform.DisplaySettings{
+		ShowToolCalls: a.SessionShowToolCalls(sessionKey),
+		ShowThinking:  a.SessionDisplayShowThinking(sessionKey),
+		StreamOutput:  a.SessionStreamOutput(sessionKey),
+		DisplayWidth:  a.SessionDisplayWidth(sessionKey),
+	}
 }
 
 // ClearSessionDisplayOverrides removes all per-session display overrides.

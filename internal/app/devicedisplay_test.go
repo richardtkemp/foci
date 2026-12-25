@@ -57,14 +57,7 @@ func newDisplayRig(t *testing.T, store bool) *displayRig {
 		hub:     h,
 		agentID: "ag",
 		displayOverride: func(string) platform.DisplaySettings {
-			// ShowToolCalls is the agent's resolved value, as live: the app
-			// provider's code default "off" when the chat stores none. Only
-			// ShowToolCallsOverride is the chat's own (#3484).
-			stc := r.tool
-			if stc == "" {
-				stc = "off"
-			}
-			return platform.DisplaySettings{ShowToolCalls: stc, ShowToolCallsOverride: r.tool, ShowThinking: r.think}
+			return platform.DisplaySettings{ShowToolCalls: r.tool, ShowThinking: r.think}
 		},
 	}
 	return r

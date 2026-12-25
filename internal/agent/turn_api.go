@@ -552,7 +552,7 @@ func (t *APITransport) RunInference(ts *TurnState) error {
 		if !displayNoted {
 			toolResults = append(toolResults, provider.ContentBlock{
 				Type: "text",
-				Text: toolDisplayNote(a.SessionShowToolCalls(ts.SessionKey)),
+				Text: toolDisplayNote(a.effectiveShowToolCalls(ts.SessionKey)),
 			})
 			displayNoted = true
 		}

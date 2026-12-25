@@ -265,6 +265,35 @@ func TestBuildEnvironmentBlock_AgentOverridesGlobal(t *testing.T) {
 	}
 }
 
+// TestBuildEnvironmentBlock_VisibilityFollowsSessionPlatform proves the
+// Visibility section describes what the session's own platform shows (#3485):
+// a Telegram chat with its own show_tool_calls is told tool calls are visible,
+// while the same agent's app chat is not.
+func TestBuildEnvironmentBlock_VisibilityFollowsSessionPlatform(t *testing.T) {
+	t.Parallel()
+	cfg := &config.Config{
+		Platforms: []config.PlatformConfig{
+			{ID: "app", Display: config.DisplayConfig{ShowToolCalls: config.Ptr(config.ToolCallOff)}},
+		},
+		Logging: config.LoggingConfig{EventFile: "/tmp/foci.log"},
+	}
+	acfg := config.AgentConfig{ID: "test", Workspace: "/tmp/test", Platforms: []config.PlatformConfig{
+		{ID: "telegram", Display: config.DisplayConfig{ShowToolCalls: config.Ptr(config.ToolCallFull)}},
+	}}
+	rc := config.Resolve(cfg, acfg)
+	for platform, want := range map[string]string{
+		"telegram": "Tool calls are fully visible",
+		"app":      "Tool calls are hidden from the user",
+		"":         "Tool calls are hidden from the user",
+	} {
+		api := buildEnvironmentAPI(acfg, "/tmp/foci.toml", cfg, rc, 0, nil, nil, platform, false)
+		delegated := buildEnvironmentDelegated(acfg, "/tmp/foci.toml", cfg, rc, rc.Permissions, 0, nil, nil, nil, platform, false)
+		if !strings.Contains(api, want) || !strings.Contains(delegated, want) {
+			t.Errorf("platform %q: Visibility section lacks %q", platform, want)
+		}
+	}
+}
+
 func TestBuildEnvironmentBlock_CrontabInfo(t *testing.T) {
 	t.Parallel()
 	acfg := config.AgentConfig{

@@ -151,10 +151,10 @@ func configureDelegated(ag *agent.Agent, p setupParams, shared *sharedAgentSetup
 	// Resolve a session's messaging platform (telegram/app/discord) for the
 	// per-session ## Platform block from the durable chat claim, so the prompt
 	// (and its compaction-time fingerprint) never depends on connection
-	// liveness. See platformForSession.
+	// liveness. See SessionIndex.PlatformForSession.
 	sessionIdx := p.sessionIndex
 	platformFor := func(sessionKey string) string {
-		return platformForSession(sessionIdx, agentID, sessionKey)
+		return sessionIdx.PlatformForSession(agentID, sessionKey)
 	}
 	// Idle timeout (#2280): the agent's backend_config.idle_timeout, else
 	// [sessions] idle_timeout, else agent.DefaultIdleTimeout (0 here). Config

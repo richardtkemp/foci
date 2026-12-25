@@ -1166,7 +1166,7 @@ Available in both `[nudge]` and `[agents.nudge]`.
 
 ### Display
 
-Set in `[platforms.display]`, overridable per-agent via `[agents.platforms.display]`. At runtime, the `/display` command sets per-session overrides without modifying the config file:
+Set in `[platforms.display]`, overridable per-agent via `[agents.platforms.display]`. A chat follows its own platform's value (agent-platform → agent → global-platform → global → default). At runtime, the `/display` command sets per-session overrides without modifying the config file; it marks a value `(override)` only when the chat stores one:
 
 ```
 /display                          # show current effective values

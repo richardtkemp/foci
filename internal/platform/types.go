@@ -875,15 +875,9 @@ type ProviderDeps struct {
 // Empty strings mean "not set" / "not overridden".
 type DisplaySettings struct {
 	ShowToolCalls string // "off"/"preview"/"full"
-	// ShowToolCallsOverride is the chat's own stored show_tool_calls
-	// (session_metadata) only; "" = the chat has none. ShowToolCalls falls
-	// back to the agent's resolved config value, which is not a per-chat
-	// choice: the app, where only a per-chat value may override each device's
-	// choice (#3478), reads this field instead (#3484).
-	ShowToolCallsOverride string
-	ShowThinking          string // "off"/"compact"/"true"
-	StreamOutput          string // "on"/"off"
-	DisplayWidth          string // e.g. "44"
+	ShowThinking  string // "off"/"compact"/"true"
+	StreamOutput  string // "on"/"off"
+	DisplayWidth  string // e.g. "44"
 }
 
 // AgentConnectionParams holds the per-agent parameters for setting up platform connections.

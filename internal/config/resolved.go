@@ -54,6 +54,16 @@ func (r *ResolvedAgentConfig) PlatformDisplay(name string) ResolvedDisplay {
 	return ResolvedDisplay{}
 }
 
+// DisplayFor returns the display config in effect for a chat on platform: that
+// platform's own cascade (PlatformDisplay) when it is configured, else (no
+// platform, or one that is not in the config) the general Display.
+func (r *ResolvedAgentConfig) DisplayFor(platform string) ResolvedDisplay {
+	if d, ok := r.platformDisplay[platform]; ok {
+		return d
+	}
+	return r.Display
+}
+
 // StatuslineFor returns the statusline template for a turn arriving via
 // platform (#2185). A configured platform uses its 4-layer cascade
 // (agent-platform → agent → global-platform → global); anything else (cron,

@@ -593,9 +593,15 @@ func (a *Agent) statusline(platform string) string {
 	return a.Statusline
 }
 
-func (a *Agent) showToolCalls() string {
+// effectiveShowToolCalls is the show_tool_calls mode in effect in a session's
+// chat: its stored override, else the resolved config value of the platform
+// that owns the chat (#3485).
+func (a *Agent) effectiveShowToolCalls(sessionKey string) string {
+	if v := a.SessionShowToolCalls(sessionKey); v != "" {
+		return v
+	}
 	if a.LiveConfigFn != nil {
-		return a.LiveConfigFn().Display.ShowToolCalls
+		return a.LiveConfigFn().DisplayFor(a.SessionIndex.PlatformForSession(a.AgentID, sessionKey)).ShowToolCalls
 	}
 	return a.ShowToolCalls
 }

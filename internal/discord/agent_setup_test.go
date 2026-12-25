@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"foci/internal/agent"
+	"foci/internal/command"
 	"foci/internal/config"
 	"foci/internal/platform"
 )
@@ -187,4 +189,54 @@ func TestSetupAgentMissingToken(t *testing.T) {
 	if res != nil || mgr.PrimaryBot("a") != nil {
 		t.Error("expected no setup without a token secret")
 	}
+}
+
+// TestSetupAgent_ToolCallsFollowPlatformConfig proves #3485: with no stored
+// per-chat value, a Discord chat shows tool calls as [[agents.platforms]]
+// says, not as the agent's general value says; a stored value still wins; and
+// a live config edit of the platform value applies. The override comes from a
+// real agent, wired as the gateway wires it.
+func TestSetupAgent_ToolCallsFollowPlatformConfig(t *testing.T) {
+	p := AgentSetupParams{
+		Commands:     command.NewRegistry(),
+		LastMsgStore: command.NewLastMessageStore(),
+		AgentConfig: config.AgentConfig{ID: "a", Platforms: []config.PlatformConfig{{
+			ID: "discord", Bot: "mybot",
+		}}},
+		GlobalConfig: &config.Config{Platforms: []config.PlatformConfig{{ID: "discord"}}},
+		SecretStore:  testSecretStore(t, "[discord]\nmybot = \"tok\"\n"),
+		Ctx:          t.Context(),
+	}
+	resolve := func(platformValue config.ToolCallDisplay) *config.ResolvedAgentConfig {
+		p.AgentConfig.Platforms[0].Display.ShowToolCalls = &platformValue
+		return config.Resolve(p.GlobalConfig, p.AgentConfig)
+	}
+	// The provider default: it is also what the agent's general value becomes.
+	p.GlobalConfig.Platforms[0].Display.ShowToolCalls = config.Ptr(config.ToolCallOff)
+	live := config.NewLiveValue(resolve(config.ToolCallFull))
+	p.Resolved, p.ResolvedLive = live.Load(), live
+	ag := &agent.Agent{LiveConfigFn: live.Load}
+	p.DisplayOverrideFn = ag.SessionDisplaySettings
+
+	mgr := NewBotManager()
+	SetupAgent(mgr, p)
+	primary := mgr.RegisteredPrimary(p.AgentConfig.ID)
+	if primary == nil {
+		t.Fatal("primary bot not registered")
+	}
+	sk := p.AgentConfig.ID + "/c100"
+	check := func(when, want string) {
+		t.Helper()
+		if got := primary.resolveDisplay(sk).ShowToolCalls; got != want {
+			t.Errorf("%s: ShowToolCalls = %q, want %q", when, got, want)
+		}
+	}
+
+	check("no stored value", "full")
+	ag.SetSessionShowToolCalls(sk, "off")
+	check("stored off", "off")
+	ag.SetSessionShowToolCalls(sk, "")
+	check("stored value cleared", "full")
+	live.Store(resolve(config.ToolCallPreview))
+	check("live config edit", "preview")
 }
