@@ -529,6 +529,12 @@ var toolTable = []toolEntry{
 					ag := d.agLazy()
 					return ag != nil && ag.SystemInputHeld(sk)
 				}),
+				tools.WithChatName(func(sk string) string {
+					if d.p.sessionIndex == nil {
+						return ""
+					}
+					return d.p.sessionIndex.SessionChatName(sk)
+				}),
 				tools.WithRemindDefaultTime(func() timeutil.ClockTime { return live.Load().Tools.RemindDefaultTime }))
 		}},
 

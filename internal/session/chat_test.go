@@ -302,3 +302,35 @@ func TestSetChatAliasIfUnchanged(t *testing.T) {
 		t.Errorf("alias = %q after a refused write", get(1, "alias"))
 	}
 }
+
+// #3531: a session is named by its own chat's alias: through the chat's
+// session_key row (an adopted session, a depth leaf) or, for a root chat key,
+// the chat itself. A branch does not take its root's name.
+func TestSessionChatName(t *testing.T) {
+	idx := newAliasTestIndex(t)
+	for _, r := range []struct {
+		chat     int64
+		key, val string
+	}{
+		{1, "alias", "Mac deploys"},
+		{2, "alias", "Leaf title"},
+		{2, "session_key", "bot/c1/b123"},
+		{3, "session_key", "bot/iresearch"},
+	} {
+		if err := idx.SetChatMetadata("bot", "app", r.chat, r.key, r.val); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for key, want := range map[string]string{
+		"bot/c1":        "Mac deploys",
+		"bot/c1/b123":   "Leaf title",
+		"bot/c1/b999":   "",
+		"bot/iresearch": "",
+		"bot/c4":        "",
+		"nonsense":      "",
+	} {
+		if got := idx.SessionChatName(key); got != want {
+			t.Errorf("SessionChatName(%q) = %q, want %q", key, got, want)
+		}
+	}
+}

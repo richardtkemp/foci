@@ -9,6 +9,7 @@ import (
 
 	"foci/internal/config"
 	"foci/internal/memory"
+	"foci/internal/session"
 	"foci/internal/timeutil"
 )
 
@@ -36,7 +37,8 @@ type RemindOption func(*remindConfig)
 
 // remindConfig is the accumulated RemindOption state.
 type remindConfig struct {
-	held SessionHeldFn
+	held     SessionHeldFn
+	chatName ChatNameFn
 	// defaultTime is the clock time of a when that names a day but no time.
 	defaultTime func() timeutil.ClockTime
 }
@@ -45,6 +47,16 @@ type remindConfig struct {
 // and cancel paths consult for a fired wake (#2233). Nil-safe.
 func WithSessionHeld(fn SessionHeldFn) RemindOption {
 	return func(c *remindConfig) { c.held = fn }
+}
+
+// ChatNameFn returns the name the user sees for a session's own chat (its
+// alias), or "" when it has none.
+type ChatNameFn func(sessionKey string) string
+
+// WithChatName wires the chat names the list and cancel paths show beside a
+// wake's session key (#3531). Without it only the key is shown.
+func WithChatName(fn ChatNameFn) RemindOption {
+	return func(c *remindConfig) { c.chatName = fn }
 }
 
 // WithRemindDefaultTime wires the clock time at which a when that names a day
@@ -79,12 +91,12 @@ func NewRemindTool(rs *memory.ReminderStore, agentID string, wakeFn ScheduleWake
 	}
 	return &Tool{
 		Name:        "remind",
-		Description: "Defer a thought for later. By default (passive) the reminder is added as context to the next message to ANY of your root chats once it is due: not at an exact time, and possibly in a different chat of yours. Use wake=true ONLY when (a) it must happen at a specific time rather than just \"later\", or (b) it must come back to THIS exact session rather than any of your chats; a wake sends this session a message to yourself at the specified time. Set list=true to show pending wakes, or cancel=<id> to cancel one.",
+		Description: "Defer a thought for later. By default (passive) the reminder is added as context to the next message to ANY of your root chats once it is due: not at an exact time, and possibly in a different chat of yours. Use wake=true ONLY when (a) it must happen at a specific time rather than just \"later\", or (b) it must come back to THIS exact session rather than any of your chats; a wake sends this session a message to yourself at the specified time. Set list=true to show the pending wakes of ALL your chats, each marked with the chat it fires in, or cancel=<id> to cancel one.",
 		ExecExport:  true,
 		// #3392 (Dick 2026-12-16): --at and --message are the names callers
 		// reach for first; they set when and text.
 		Aliases:    map[string][]string{"when": {"at"}, "text": {"message"}},
-		JSONOutput: `list: [{"id", "due_at" (RFC 3339), "text" (full), "state" ("pending" until the timer fires, then "held" while background work delays the wake or "fired" while it waits to run)}], [] when none pending. Otherwise one object: {"set": "reminder", "when", "text"} for a passive reminder, {"set": "wake", "id", "due_at", "text"} for wake=true, {"cancelled": id, "due_at", "text"} for cancel.`,
+		JSONOutput: `list: [{"id", "due_at" (RFC 3339), "text" (full), "state" ("pending" until the timer fires, then "held" while background work delays the wake or "fired" while it waits to run), "this_session" (true when it fires in the session that ran the command), "session_key" (the session it fires in; "" = your default chat), "session_name" (that chat's name, "" when it has none)}] for all your chats, [] when none pending. Otherwise one object: {"set": "reminder", "when", "text"} for a passive reminder, {"set": "wake", "id", "due_at", "text"} for wake=true, {"cancelled": id, "due_at", "text", "this_session", "session_key", "session_name"} for cancel.`,
 		Parameters: json.RawMessage(`{
 			"type": "object",
 			"properties": {
@@ -102,11 +114,11 @@ func NewRemindTool(rs *memory.ReminderStore, agentID string, wakeFn ScheduleWake
 				},
 				"list": {
 					"type": "boolean",
-					"description": "If true, list pending scheduled wakes (id, due time, text) instead of setting a reminder"
+					"description": "If true, list the pending scheduled wakes of ALL your chats, not only this one, instead of setting a reminder. Each shows its id, due time, text and the chat it fires in: this chat, or another chat by name and session key. Passive reminders are not listed."
 				},
 				"cancel": {
 					"type": "integer",
-					"description": "Cancel the pending scheduled wake with this id (from list). Stops the timer and removes the stored reminder."
+					"description": "Cancel the pending scheduled wake with this id (from list). Stops the timer and removes the stored reminder. It also cancels a wake of another of your chats, so check in list which chat the id belongs to first."
 				}
 			}
 		}`),
@@ -126,10 +138,10 @@ func NewRemindTool(rs *memory.ReminderStore, agentID string, wakeFn ScheduleWake
 			}
 
 			if p.List {
-				return remindListWakes(rs, agentID, cfg.held, WantsJSON(ctx))
+				return remindListWakes(rs, agentID, SessionKeyFromContext(ctx), cfg, WantsJSON(ctx))
 			}
 			if p.Cancel != 0 {
-				return remindCancelWake(rs, agentID, p.Cancel, cancelFn, cfg.held, WantsJSON(ctx))
+				return remindCancelWake(rs, agentID, SessionKeyFromContext(ctx), p.Cancel, cancelFn, cfg, WantsJSON(ctx))
 			}
 
 			if p.Text == "" {
@@ -195,12 +207,77 @@ func remindWake(sessionKey string, rs *memory.ReminderStore, agentID, text, when
 	return TextResult(fmt.Sprintf("Wake scheduled in %v (id=%d): %q", dur, id, text)), nil
 }
 
-// remindListWakes renders this agent's pending scheduled wakes, newest due
-// first. A wake whose timer has fired but whose turn has not run reads as
+// wakeTarget says which session a pending wake fires in, as seen from the
+// session that asked (#3531). Embedded in the JSON rows of list and cancel.
+type wakeTarget struct {
+	This bool   `json:"this_session"`
+	Key  string `json:"session_key"`
+	Name string `json:"session_name"`
+}
+
+// wakeTargetOf resolves the session wake r fires in now: the one it already
+// fired on, else the owner of the session that set it (WakeOwner, so a wake of
+// a closed depth leaf reads as its live owner's). A legacy row with no session
+// key goes to the agent's default chat and keeps an empty Key.
+func wakeTargetOf(rs *memory.ReminderStore, r memory.Reminder, caller string, chatName ChatNameFn) wakeTarget {
+	key, fired := rs.FiredWake(r.ID)
+	if !fired && r.SessionKey != "" {
+		key = WakeOwner(r.SessionKey)
+	}
+	if key == "" {
+		return wakeTarget{}
+	}
+	return wakeTarget{This: key == caller, Key: key, Name: sessionLabel(key, chatName)}
+}
+
+// sessionLabel names a session in words the user would recognise: its chat's
+// alias, else the depth leaf's title, else the chat it is a branch of. "" when
+// none of them has a name.
+func sessionLabel(key string, chatName ChatNameFn) string {
+	name := func(k string) string {
+		if chatName == nil {
+			return ""
+		}
+		return chatName(k)
+	}
+	if n := name(key); n != "" {
+		return n
+	}
+	if m := DepthManagerFor(key); m != nil {
+		if t := m.LeafTitle(key); t != "" {
+			return t
+		}
+	}
+	sk, err := session.ParseSessionKey(key)
+	if err != nil || sk.IsRoot() {
+		return ""
+	}
+	if n := name(sk.Root().String()); n != "" {
+		return "branch of " + n
+	}
+	return ""
+}
+
+// String is the target in the text output.
+func (t wakeTarget) String() string {
+	switch {
+	case t.This:
+		return "this chat"
+	case t.Key == "":
+		return "your default chat"
+	case t.Name == "":
+		return "another chat: " + t.Key
+	}
+	return fmt.Sprintf("another chat: %q (%s)", t.Name, t.Key)
+}
+
+// remindListWakes renders this agent's pending scheduled wakes, soonest due
+// first. The list covers every chat of the agent, so each wake names the chat
+// it fires in (#3531). A wake whose timer has fired but whose turn has not run reads as
 // "fired" — held behind background work when held says so, otherwise waiting
 // to run — never as "overdue" (#2233); the JSON list carries the same
 // classification in each row's "state".
-func remindListWakes(rs *memory.ReminderStore, agentID string, held SessionHeldFn, asJSON bool) (ToolResult, error) {
+func remindListWakes(rs *memory.ReminderStore, agentID, caller string, cfg remindConfig, asJSON bool) (ToolResult, error) {
 	pending, err := rs.PendingWakes(agentID)
 	if err != nil {
 		return ToolResult{}, fmt.Errorf("list wakes: %w", err)
@@ -211,10 +288,11 @@ func remindListWakes(rs *memory.ReminderStore, agentID string, held SessionHeldF
 			DueAt string `json:"due_at"`
 			Text  string `json:"text"`
 			State string `json:"state"`
+			wakeTarget
 		}
 		out := make([]wake, 0, len(pending))
 		for _, r := range pending {
-			out = append(out, wake{r.ID, r.DueAt.Format(time.RFC3339), r.Text, wakeStateOf(rs, r, held)})
+			out = append(out, wake{r.ID, r.DueAt.Format(time.RFC3339), r.Text, wakeStateOf(rs, r, cfg.held), wakeTargetOf(rs, r, caller, cfg.chatName)})
 		}
 		return JSONResult(out)
 	}
@@ -222,12 +300,21 @@ func remindListWakes(rs *memory.ReminderStore, agentID string, held SessionHeldF
 		return TextResult("No pending wakes."), nil
 	}
 
+	targets := make([]wakeTarget, len(pending))
+	here := 0
+	for i, r := range pending {
+		targets[i] = wakeTargetOf(rs, r, caller, cfg.chatName)
+		if targets[i].This {
+			here++
+		}
+	}
+
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d pending wake(s):\n", len(pending))
+	fmt.Fprintf(&b, "%d pending wake(s) in all your chats: %d in this chat, %d elsewhere\n", len(pending), here, len(pending)-here)
 	now := time.Now()
-	for _, r := range pending {
+	for i, r := range pending {
 		var when string
-		switch wakeStateOf(rs, r, held) {
+		switch wakeStateOf(rs, r, cfg.held) {
 		case wakeStateHeld:
 			when = "fired, held behind background work"
 		case wakeStateFired:
@@ -239,8 +326,8 @@ func remindListWakes(rs *memory.ReminderStore, agentID string, held SessionHeldF
 				when = "overdue"
 			}
 		}
-		fmt.Fprintf(&b, "  id=%d  due %s (%s)  %q\n",
-			r.ID, r.DueAt.Format(time.RFC3339), when, truncateWakeText(r.Text))
+		fmt.Fprintf(&b, "  id=%d  due %s (%s)  [%s]  %q\n",
+			r.ID, r.DueAt.Format(time.RFC3339), when, targets[i], truncateWakeText(r.Text))
 	}
 	return TextResult(strings.TrimRight(b.String(), "\n")), nil
 }
@@ -248,10 +335,12 @@ func remindListWakes(rs *memory.ReminderStore, agentID string, held SessionHeldF
 // remindCancelWake stops a pending wake's timer and removes its stored row.
 // The id must belong to this agent — PendingWakes is agent-scoped, so an id
 // from another agent reads as not found rather than cancelling across agents.
+// A wake of another chat of the same agent IS cancelled; the reply names that
+// chat (#3531).
 // A wake that already fired is NOT cancellable (#2036 claim rule): the error
 // says it fired and whether it is held behind background work (it will run
 // when that work ends) or merely waiting to run (#2233).
-func remindCancelWake(rs *memory.ReminderStore, agentID string, id int64, cancelFn CancelWakeFn, held SessionHeldFn, asJSON bool) (ToolResult, error) {
+func remindCancelWake(rs *memory.ReminderStore, agentID, caller string, id int64, cancelFn CancelWakeFn, cfg remindConfig, asJSON bool) (ToolResult, error) {
 	if cancelFn == nil {
 		return ToolResult{}, fmt.Errorf("wake not configured")
 	}
@@ -271,12 +360,15 @@ func remindCancelWake(rs *memory.ReminderStore, agentID string, id int64, cancel
 		return ToolResult{}, fmt.Errorf("no pending wake with id %d", id)
 	}
 
+	// Read before the cancel: the fired overlay goes with the row.
+	where := wakeTargetOf(rs, *target, caller, cfg.chatName)
+
 	// The timer owns the DB row: cancelling it makes the scheduler dismiss the
 	// row itself. Deleting here as well would race that cleanup for no gain.
 	if !cancelFn(id) {
 		// One classifier for list and cancel alike (wakeStateOf), so the
 		// fired/held wording of the two paths cannot drift (#2233).
-		switch wakeStateOf(rs, *target, held) {
+		switch wakeStateOf(rs, *target, cfg.held) {
 		case wakeStateHeld:
 			return ToolResult{}, fmt.Errorf("wake id %d has fired and is held behind background work; it will run when that work ends", id)
 		case wakeStateFired:
@@ -291,10 +383,11 @@ func remindCancelWake(rs *memory.ReminderStore, agentID string, id int64, cancel
 			Cancelled int64  `json:"cancelled"`
 			DueAt     string `json:"due_at"`
 			Text      string `json:"text"`
-		}{id, target.DueAt.Format(time.RFC3339), target.Text})
+			wakeTarget
+		}{id, target.DueAt.Format(time.RFC3339), target.Text, where})
 	}
-	return TextResult(fmt.Sprintf("Cancelled wake id=%d (was due %s): %q",
-		id, target.DueAt.Format(time.RFC3339), truncateWakeText(target.Text))), nil
+	return TextResult(fmt.Sprintf("Cancelled wake id=%d of %s (was due %s): %q",
+		id, where, target.DueAt.Format(time.RFC3339), truncateWakeText(target.Text))), nil
 }
 
 // truncateWakeText shortens reminder text so a list stays scannable; wake

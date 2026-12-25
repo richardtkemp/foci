@@ -65,6 +65,17 @@ func WakeOwner(sessionKey string) string {
 	return sessionKey
 }
 
+// LeafTitle returns the title of the depth leaf sessionKey, or "" when the
+// session is not a leaf.
+func (m *DepthManager) LeafTitle(sessionKey string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if n := m.lookupLocked()(sessionKey); n != nil && n.LeafID != "" {
+		return n.Title
+	}
+	return ""
+}
+
 // ReparentedWakeNote heads a wake delivered to a session that did not set it;
 // via names the depth leaf that did (SpawnRoute.Via).
 func ReparentedWakeNote(via string) string {

@@ -1377,6 +1377,34 @@ func (idx *SessionIndex) GetChatMetadataAnyPlatform(agentID string, chatID int64
 	return value, err
 }
 
+// SessionChatName returns the name (alias) of the chat sessionKey itself runs
+// in: the chat whose session_key row names the session (an adopted named
+// session, a depth leaf), else its own chat for a root chat key. "" when there
+// is no such chat or it has no name; a branch does not take its root's name.
+func (idx *SessionIndex) SessionChatName(sessionKey string) string {
+	sk, err := ParseSessionKey(sessionKey)
+	if err != nil {
+		return ""
+	}
+	var name string
+	idx.mu.Lock()
+	err = idx.db.QueryRow(
+		`SELECT a.value FROM chat_metadata s
+		 JOIN chat_metadata a ON a.agent_id = s.agent_id AND a.platform = s.platform AND a.chat_id = s.chat_id AND a.key = 'alias'
+		 WHERE s.agent_id = ? AND s.key = 'session_key' AND s.value = ? AND a.value != '' LIMIT 1`,
+		sk.AgentID, sessionKey,
+	).Scan(&name)
+	idx.mu.Unlock()
+	if err == nil {
+		return name
+	}
+	if !sk.IsRoot() || sk.ChatID() == 0 {
+		return ""
+	}
+	name, _ = idx.GetChatMetadataAnyPlatform(sk.AgentID, sk.ChatID(), "alias")
+	return name
+}
+
 // CurrentSessionKeys returns the set of session keys that are the current
 // session for any known agent+chat combination. Keys are derived from the
 // registered chats in chat_metadata (deterministic agent/c<chatID> keys).

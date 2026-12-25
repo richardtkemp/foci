@@ -18,7 +18,8 @@ Per-tool reference for the Claude Code (shell) backend. How `foci_*` shell funct
 - A day with no time (`tomorrow`, `YYYY-MM-DD`) is due at 08:00 that day in foci's timezone, or at `tools.remind_default_time` if that is set (global or per agent). Today's date after that time is refused as past: give a time.
 - Passive (default): once due, the reminder is added as context to the next message to ANY of your root chats — not at an exact time, and maybe in another chat of yours.
 - `--wake`: wakes THIS session at the given time with a message to yourself. Use it ONLY when (a) the reminder must come at a specific time rather than "later", or (b) it must come to this exact session rather than any of your chats.
-- `--list`: each wake shows its state — `pending` until its timer fires, then `held` ("fired, held behind background work") while a running subagent or background command delays it, or `fired` ("waiting to run"). A wake in either fired state is NOT cancellable; it WILL run when the work ends.
+- `--list` covers the wakes of ALL your chats. Each names the chat it fires in: `this chat`, or another chat by name and session key (`--json`: `this_session`, `session_key`, `session_name`). `--cancel` also cancels another chat's wake. Closing a chat does not cancel its wakes: they still fire in it.
+- Each wake in `--list` shows its state — `pending` until its timer fires, then `held` ("fired, held behind background work") while a running subagent or background command delays it, or `fired` ("waiting to run"). A wake in either fired state is NOT cancellable; it WILL run when the work ends.
 
 ### `foci_memory_search` — full-text search of memory + conversation history
 - Positional `query`, stemmed FTS. Memory files rank above chat history.
