@@ -2102,9 +2102,14 @@ func InDepthLeaf(sessionKey string) bool {
 
 // DepthManagerFor returns the depth manager of sessionKey's agent, or nil.
 func DepthManagerFor(sessionKey string) *DepthManager {
+	return DepthManagerForAgent(session.AgentIDFromAnyKey(sessionKey))
+}
+
+// DepthManagerForAgent returns the agent's depth manager, or nil.
+func DepthManagerForAgent(agentID string) *DepthManager {
 	depthMgrMu.RLock()
 	defer depthMgrMu.RUnlock()
-	return depthMgrs[session.AgentIDFromAnyKey(sessionKey)]
+	return depthMgrs[agentID]
 }
 
 // DepthDispatch implements app.DepthController: it hands each hub callback

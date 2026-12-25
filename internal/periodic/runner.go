@@ -172,6 +172,12 @@ type Runner struct {
 	// (default session only).
 	openChatSessionsFn func() []string
 
+	// openLeavesFn returns the agent's open depth leaves, each with its
+	// fan-out time (#3529). A leaf is not on the app's open-chat list, so
+	// keepalive takes these beside it, under the same warm_open_app_chats
+	// flag. nil = no leaves.
+	openLeavesFn func() map[string]time.Time
+
 	// holdIdleTimeout bounds the wait for a session's interrupted turn to end
 	// before the hold's compaction (#2491); 0 = defaultHoldIdleTimeout.
 	holdIdleTimeout time.Duration
@@ -402,6 +408,11 @@ type RunnerConfig struct {
 	// no app chats (the default session only).
 	OpenChatSessionsFn func() []string
 
+	// OpenLeavesFn returns the agent's depth leaves that have not reported,
+	// each with its fan-out time: keepalive's further targets while
+	// warm_open_app_chats is on (#3529). nil = none.
+	OpenLeavesFn func() map[string]time.Time
+
 	// QuietCompaction is the resolved quiet-hours compaction trigger (#2218).
 	// Window "" = off (the default). Hot-reloadable via Settings.
 	QuietCompaction config.ResolvedQuietCompaction
@@ -481,6 +492,7 @@ func New(cfg RunnerConfig) *Runner {
 		sessionIndex:        cfg.SessionIndex,
 
 		openChatSessionsFn: cfg.OpenChatSessionsFn,
+		openLeavesFn:       cfg.OpenLeavesFn,
 		quietCfg:           cfg.QuietCompaction,
 		precoldCfg:         cfg.PrecoldCompaction,
 		clock:              cfg.Clock,

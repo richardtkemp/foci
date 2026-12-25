@@ -2,6 +2,7 @@ package periodic
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"sync"
 	"time"
@@ -240,7 +241,8 @@ func (r *Runner) keepaliveRunningFor(sk string) bool {
 }
 
 // keepaliveTargets returns the sessions to warm this cycle. Candidates are the
-// open app chats (with warm_open_app_chats) or else the default session; each is
+// open app chats (with warm_open_app_chats) or else the default session, plus
+// the open depth leaves (with warm_open_app_chats, #3529); each is
 // kept only if it's in the warm WINDOW: its cache was touched at least `interval`
 // ago (due for a refresh) but less than cacheTTL ago (not yet expired). A
 // session with no recorded cache-touch — never warmed, or just reset — is skipped:
@@ -346,7 +348,8 @@ func (r *Runner) keepaliveStopped(sk string) bool {
 
 // keepaliveCandidates returns the sessions keepalive considers: the open app
 // chats while warm_open_app_chats is on, else (or when none are open) the
-// default session.
+// default session; and, while it is on, the depth leaves that have not
+// reported, whether or not their root chat is open (#3529).
 func (r *Runner) keepaliveCandidates() []string {
 	var candidates []string
 	if r.kaCfg.WarmOpenAppChats && r.openChatSessionsFn != nil {
@@ -357,7 +360,21 @@ func (r *Runner) keepaliveCandidates() []string {
 			candidates = []string{parentKey}
 		}
 	}
+	for _, sk := range slices.Sorted(maps.Keys(r.openLeaves())) {
+		if !slices.Contains(candidates, sk) {
+			candidates = append(candidates, sk)
+		}
+	}
 	return candidates
+}
+
+// openLeaves is the open depth leaves keepalive warms, each with its fan-out
+// time; none while warm_open_app_chats is off (#3529).
+func (r *Runner) openLeaves() map[string]time.Time {
+	if !r.kaCfg.WarmOpenAppChats || r.openLeavesFn == nil {
+		return nil
+	}
+	return r.openLeavesFn()
 }
 
 // keepaliveMaxUserIdle is the parsed max_user_idle; 0 = no limit (unset, "0",
@@ -377,13 +394,18 @@ func (r *Runner) keepaliveMaxUserIdle() time.Duration {
 
 // keepaliveUserIdleAllows reports whether keepalive's max_user_idle gate lets
 // it warm sk at the moment at: no limit, or a human touched sk within maxIdle
-// of at. No recorded human activity fails the gate when a limit is set.
+// of at. No recorded human activity fails the gate when a limit is set, except
+// on an open depth leaf: its window starts at its fan-out, because a task leaf
+// works without the user ever writing in it (#3529).
 func (r *Runner) keepaliveUserIdleAllows(sk string, at time.Time, maxIdle time.Duration) bool {
 	if maxIdle <= 0 {
 		return true
 	}
-	ua, ok := r.sessionIndex.LastUserActivity(sk)
-	return ok && at.Sub(ua) <= maxIdle
+	since, ok := r.sessionIndex.LastUserActivity(sk)
+	if fannedOut, leaf := r.openLeaves()[sk]; leaf && (!ok || fannedOut.After(since)) {
+		since, ok = fannedOut, true
+	}
+	return ok && at.Sub(since) <= maxIdle
 }
 
 // keepaliveWarmWindow reports whether a cache last touched touchAge ago is in

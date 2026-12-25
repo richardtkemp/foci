@@ -793,6 +793,16 @@ func depthSessionLive(sessionKey string) bool {
 	return m == nil || m.SessionLive(sessionKey)
 }
 
+// openDepthLeaves is the agent's depth leaves that have not reported, each
+// with its fan-out time; none for an agent without depth mode (#3529).
+func openDepthLeaves(agentID string) map[string]time.Time {
+	m := tools.DepthManagerForAgent(agentID)
+	if m == nil {
+		return nil
+	}
+	return m.OpenLeaves()
+}
+
 // closeExpired is deps.closeOnExpiry with the nil fallback applied: the
 // agent's delegated manager closes a backend still waiting on an expired
 // prompt (#3149).

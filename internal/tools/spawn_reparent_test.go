@@ -270,6 +270,37 @@ func TestDepthSessionLive(t *testing.T) {
 	}
 }
 
+// #3529: the leaves keepalive warms are those that have not reported, with
+// their fan-out time: not the root, a reported leaf or a side thread, and none
+// while depth mode is off.
+func TestDepthOpenLeaves(t *testing.T) {
+	h := newDepthHarness(t, nil)
+	kids := h.fanout(t, depthRoot, "Alpha", "Beta", "Gamma", "Delta")
+	inner := h.fanout(t, kids[2], "Gamma one")
+	for _, k := range kids[:2] {
+		if err := h.report(t, k, "settled"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.m.LeafUserMessage(kids[1]) // reopened: a side thread
+
+	got := h.m.OpenLeaves()
+	want := []string{kids[2], kids[3], inner[0]} // fanned, open, open
+	if len(got) != len(want) {
+		t.Errorf("OpenLeaves = %v, want the keys %v", got, want)
+	}
+	for _, k := range want {
+		if at, ok := got[k]; !ok || at.IsZero() || !at.Equal(h.node(k).Created) {
+			t.Errorf("OpenLeaves[%s] = %v, %v; want its fan-out time %v", k, at, ok, h.node(k).Created)
+		}
+	}
+
+	h.off.Store(true)
+	if got := h.m.OpenLeaves(); len(got) != 0 {
+		t.Errorf("OpenLeaves with depth mode off = %v, want none", got)
+	}
+}
+
 // #2630: a spawn's current owner, which its foci_ask is shown to, follows
 // the same walk as its results: the leaf that started it while it is open
 // (and while its report waits on the fan-in), its parent once the parent has

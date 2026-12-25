@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"time"
 )
 
 // depthMaxWalk bounds the walk up a tree (levels are far fewer; a corrupt
@@ -100,6 +101,25 @@ func (m *DepthManager) SessionLive(sessionKey string) bool {
 		return true
 	}
 	return !n.done() || n.State == depthSide
+}
+
+// OpenLeaves returns the session keys of the agent's open leaves, each with
+// the time it was fanned out: the leaves that have not reported and are not
+// dismissed, lost or dropped. Keepalive warms them (#3529). Empty while depth
+// mode is off.
+func (m *DepthManager) OpenLeaves() map[string]time.Time {
+	if !m.Enabled() {
+		return nil
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := map[string]time.Time{}
+	for key, n := range m.nodes {
+		if n.LeafID != "" && !n.done() {
+			out[key] = n.Created
+		}
+	}
+	return out
 }
 
 // handedOverLocked reports whether done node n's report has reached parent

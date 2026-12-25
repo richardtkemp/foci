@@ -298,6 +298,9 @@ func setupPeriodic(inst *agentInstance, acfg config.AgentConfig, p periodicParam
 		// sessions, and keepalive takes them while the LIVE
 		// warm_open_app_chats is on (#2641), so the flag hot-reloads.
 		OpenChatSessionsFn: func() []string { return app.OpenSessionsForAgent(agentID) },
+		// A depth leaf is viewed inside its root chat, so it is never on the
+		// open-chat list (#3529).
+		OpenLeavesFn: func() map[string]time.Time { return openDepthLeaves(agentID) },
 
 		QuietCompaction:   inst.LiveConfig().Compaction.Quiet,
 		PrecoldCompaction: inst.LiveConfig().Compaction.Precold,
