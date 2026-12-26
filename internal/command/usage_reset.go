@@ -27,16 +27,12 @@ func UsageResetCommand(redeem delegator.ResetRedeemer, query delegator.UsageQuer
 		history(cc, req.SessionKey).RecordRead(info, delegator.UsageSourceMana)
 		changed()
 	}
-	// held is the resets the account holds now: from a fresh read, which is
-	// stored, else the last stored ones.
+	// held is the resets the account holds now, from the usage history after a
+	// new read is stored in it: a read can leave out their ids and expiry,
+	// which the history still has (usagelog.Store.Current).
 	held := func(ctx context.Context, req Request, cc CommandContext) (delegator.UsageResets, time.Time, error) {
-		info, err := query(ctx, target(cc, req.SessionKey))
-		if err == nil {
+		if info, err := query(ctx, target(cc, req.SessionKey)); err == nil {
 			record(req, cc, info)
-			if info.FreshRead() && info.Resets != nil {
-				now := time.Now()
-				return info.Resets.At(now), now, nil
-			}
 		}
 		cur, now, err := history(cc, req.SessionKey).Current()
 		return cur.Resets, now, err

@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"foci/internal/delegator"
 )
@@ -54,21 +55,46 @@ func resetsColumn(r *delegator.UsageResets) (any, error) {
 }
 
 // newestResets is account's newest reported resets; nil when no report
-// carried any.
+// carried any. codex now and then reports only how many there are ("credits":
+// null, 1 read in 100) with no id or expiry. Such a report keeps the names of
+// the last one that had them, or a reset near its expiry would look like one
+// with none and go unused (#3530, 2026-12-26).
 func (s *Store) newestResets(account string) (*delegator.UsageResets, error) {
-	var raw string
-	err := s.db.QueryRow(`SELECT resets FROM usage_reports WHERE account = ? AND resets IS NOT NULL ORDER BY received_at DESC, id DESC LIMIT 1`, account).Scan(&raw)
+	r, at, err := s.resetsReport(account, `resets IS NOT NULL`)
+	if err != nil || r == nil || r.Available == 0 || len(r.Credits) > 0 {
+		return r, err
+	}
+	named, _, err := s.resetsReport(account, `resets IS NOT NULL AND json_array_length(resets, '$.credits') > 0`)
+	if err != nil || named == nil {
+		return r, err
+	}
+	known := named.At(at).Credits // soonest first
+	if gone := len(known) - r.Available; gone > 0 {
+		known = known[gone:] // the soonest are used first
+	}
+	r.Credits = known
+	return r, nil
+}
+
+// resetsReport is the resets of account's newest report that matches where,
+// and when it was received; nil when there is none.
+func (s *Store) resetsReport(account, where string) (*delegator.UsageResets, time.Time, error) {
+	var (
+		raw string
+		at  int64
+	)
+	err := s.db.QueryRow(`SELECT resets, received_at FROM usage_reports WHERE account = ? AND `+where+` ORDER BY received_at DESC, id DESC LIMIT 1`, account).Scan(&raw, &at)
 	if err == sql.ErrNoRows {
-		return nil, nil
+		return nil, time.Time{}, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("usagelog: resets: %w", err)
+		return nil, time.Time{}, fmt.Errorf("usagelog: resets: %w", err)
 	}
 	var r delegator.UsageResets
 	if err := json.Unmarshal([]byte(raw), &r); err != nil {
-		return nil, fmt.Errorf("usagelog: resets: %w", err)
+		return nil, time.Time{}, fmt.Errorf("usagelog: resets: %w", err)
 	}
-	return &r, nil
+	return &r, time.Unix(0, at), nil
 }
 
 // ClaimResetWarning records that the expiry warning of the account's reset id

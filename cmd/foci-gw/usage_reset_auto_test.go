@@ -145,3 +145,15 @@ func TestDueResetWarnings_AutoUse(t *testing.T) {
 		t.Fatalf("warnings = %q", n)
 	}
 }
+
+// TestAutoReset_CountOnlyReport: the newest report before the expiry gives
+// only the count, as codex's did on 2026-12-26; the reset is still used.
+func TestAutoReset_CountOnlyReport(t *testing.T) {
+	r := newAutoResetRig(t, at("a", rigStart, time.Hour))
+	r.now = r.now.Add(time.Minute)
+	r.a.hist.Record(delegator.UsageReport{Source: "x", Resets: &delegator.UsageResets{Available: 1}})
+	r.u.check(context.Background())
+	if len(r.used) != 1 || r.used[0] != "a" {
+		t.Fatalf("used %v, want a", r.used)
+	}
+}

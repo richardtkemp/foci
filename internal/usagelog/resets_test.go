@@ -3,6 +3,7 @@ package usagelog
 import (
 	"database/sql"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -56,6 +57,48 @@ func TestResets_StoredAndExpired(t *testing.T) {
 	if got, _ := other.ClaimResetWarning("two"); !got {
 		t.Error("another account's warning was taken as given")
 	}
+}
+
+// TestResets_ReportWithoutNames: a report that gives only the count keeps the
+// ids and expiries last reported, less the resets used or expired since.
+func TestResets_ReportWithoutNames(t *testing.T) {
+	st, err := Open(filepath.Join(t.TempDir(), FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = st.Close() }()
+	start := time.Unix(1_800_000_000, 0)
+	now := start
+	b := &Binding{Store: st, Backend: "codex", Account: "codex", AgentID: "a", Now: func() time.Time { return now },
+		OnError: func(err error) { t.Error(err) }}
+	report := func(n int, credits ...delegator.UsageReset) {
+		b.Record(delegator.UsageReport{Source: "x", Resets: &delegator.UsageResets{Available: n, Credits: credits}})
+		now = now.Add(time.Minute)
+	}
+	check := func(when string, n int, want ...string) {
+		t.Helper()
+		cur, _, err := b.Current()
+		var got []string
+		for _, c := range cur.Resets.Credits {
+			got = append(got, c.ID)
+		}
+		if err != nil || cur.Resets.Available != n || !slices.Equal(got, want) {
+			t.Errorf("%s: %+v (%v), want %d available, %v", when, cur.Resets, err, n, want)
+		}
+	}
+	report(1)
+	check("never named", 1)
+	report(3, delegator.UsageReset{ID: "c", ExpiresAt: start.Add(9 * time.Hour)}, delegator.UsageReset{ID: "a", ExpiresAt: start.Add(time.Hour)}, delegator.UsageReset{ID: "b", ExpiresAt: start.Add(5 * time.Hour)})
+	report(3)
+	check("count only", 3, "a", "b", "c")
+	report(2)
+	check("one used", 2, "b", "c")
+	now = start.Add(6 * time.Hour)
+	check("one expired since the report", 1, "c")
+	report(1)
+	check("count after the expiry", 1, "c")
+	report(0)
+	check("none left", 0)
 }
 
 // TestOpen_AddsResetsToAnOldHistory: a history made before #3519 opens, keeps
