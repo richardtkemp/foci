@@ -1356,8 +1356,8 @@ func spawnIsolatedToolSet(reg *Registry, blacklist map[string]bool, store *secre
 			tools[t.Name] = NewIsolatedEditTool(store, baseDir, fileMode)
 		case "http_request":
 			tools[t.Name] = NewIsolatedHTTPRequestTool(t, store, baseDir)
-		case "summary":
-			tools[t.Name] = NewIsolatedSummaryTool(t, store, baseDir)
+		case "summary", "client":
+			tools[t.Name] = NewIsolatedFileArgTool(t, store, baseDir)
 		default:
 			tools[t.Name] = t
 		}

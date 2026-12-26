@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 	"sync"
@@ -216,6 +217,14 @@ var _ tools.AppToolProber = (*appConn)(nil)
 func (c *appConn) PushAlarm(args json.RawMessage) error { return c.hub.PushAlarm(args) }
 
 var _ tools.AlarmPusher = (*appConn)(nil)
+
+// SendKlwpImage sends an image to the phone, by push when none is connected
+// (tools.KlwpImageSender, #3547).
+func (c *appConn) SendKlwpImage(ctx context.Context, variable string, image io.Reader, mimeType string) (fap.ToolResult, error) {
+	return c.hub.SendKlwpImage(ctx, c.agentID, variable, image, mimeType)
+}
+
+var _ tools.KlwpImageSender = (*appConn)(nil)
 
 // Compile-time guard: *appConn MUST satisfy tools.AppInvoker, because the
 // client tool resolves its invoker via a runtime conn.(tools.AppInvoker)

@@ -371,6 +371,21 @@ func (s *blobStore) get(id string) (*blobMeta, bool) {
 	return m, ok
 }
 
+// remove drops one blob before its TTL. An unknown id is a no-op. A download in
+// progress finishes: it holds the file open.
+func (s *blobStore) remove(id string) {
+	s.mu.Lock()
+	m, ok := s.blobs[id]
+	delete(s.blobs, id)
+	s.mu.Unlock()
+	if !ok {
+		return
+	}
+	if err := os.Remove(m.path); err != nil && !os.IsNotExist(err) {
+		appLog.Warnf("blob store remove: %v", err)
+	}
+}
+
 // reap removes blobs older than the TTL (both files and metadata).
 func (s *blobStore) reap() {
 	cutoff := time.Now().Add(-s.ttl)

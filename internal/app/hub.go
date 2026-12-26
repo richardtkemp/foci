@@ -83,6 +83,7 @@ type Hub struct {
 	blobs    *blobStore
 	mermaid  *mermaid.Renderer // POST /app/render/mermaid (#1980); shared with send_to_chat
 	tokens   *pushTokens
+	images   *heldImages // klwp_image images waiting for the phone (#3547)
 	pusher   *fcmPusher
 	devices  *deviceStore
 	authLim  *authLimiter
@@ -306,10 +307,11 @@ func newHub(deps platform.ProviderDeps) *Hub {
 	if appCfg != nil && appCfg.DevicesPath != "" {
 		devicesFile = appCfg.DevicesPath
 	}
-	devicePath, pushTokensPath := "", ""
+	devicePath, pushTokensPath, heldImagesPath := "", "", ""
 	if deps.Config != nil && deps.Config.DataDir != "" {
 		devicePath = filepath.Join(deps.Config.DataDir, devicesFile)
 		pushTokensPath = filepath.Join(deps.Config.DataDir, defaultPushTokensFile)
+		heldImagesPath = filepath.Join(deps.Config.DataDir, defaultHeldImagesFile)
 	}
 	devices := newDeviceStore(devicePath)
 	// Saved push registry (#3196): a phone that registered before a restart
@@ -403,6 +405,7 @@ func newHub(deps platform.ProviderDeps) *Hub {
 		blobs:         blobs,
 		mermaid:       mermaidR,
 		tokens:        tokens,
+		images:        loadHeldImages(heldImagesPath, blobs, devices.paired),
 		devices:       devices,
 		authLim:       newAuthLimiter(authFailMax, authFailWindow),
 		trust:         &proxyTrust{},
@@ -466,6 +469,10 @@ func newHub(deps platform.ProviderDeps) *Hub {
 			h.pusher = newFCMPusherForApp(deps.Ctx, appCfg, secretStore, tokens, window)
 			if h.pusher == nil {
 				appLog.Warnf("app push enabled but no FCM credentials found (checked app.fcm_project_id/fcm_client_email/fcm_private_key secret fields, [platforms.app].fcm_credentials, and the legacy app.fcm_credentials secret path) — offline wake pushes disabled")
+			}
+			// The phone may have used up the wake for an image while the gateway was down (#3547).
+			for _, it := range h.images.held("") {
+				safeGo("klwp-image-wake", func() { h.wakeForImage(it) })
 			}
 		}
 	}
@@ -725,6 +732,7 @@ func (h *Hub) ServeRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	h.tokens.forget(req.DeviceID)
+	h.images.forget(req.DeviceID)
 	h.closeDeviceSockets(req.DeviceID)
 	appLog.Infof("revoked device %q (by device=%s)", req.DeviceID, actor.DeviceID)
 	w.WriteHeader(http.StatusNoContent)

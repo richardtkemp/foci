@@ -22,6 +22,7 @@ type savedPushDevice struct {
 	Askgw      bool      `json:"askgw,omitempty"`
 	AskgwValue bool      `json:"askgwValue,omitempty"`
 	AlarmPush  time.Time `json:"alarmPush,omitzero"`
+	KlwpPush   time.Time `json:"klwpPush,omitzero"`
 }
 
 // loadPushTokens returns a registry saved to path, loaded with what the file
@@ -74,6 +75,9 @@ func loadPushTokens(path string, keep func(deviceID string) bool) *pushTokens {
 		if !d.AlarmPush.IsZero() {
 			p.alarmPush[d.DeviceID] = d.AlarmPush
 		}
+		if !d.KlwpPush.IsZero() {
+			p.klwpPush[d.DeviceID] = d.KlwpPush
+		}
 	}
 	if dropped > 0 {
 		appLog.Infof("push token store: dropped %d entr(ies) for devices no longer paired", dropped)
@@ -99,6 +103,7 @@ func (p *pushTokens) hello(deviceID, token string, features []string, at time.Ti
 	p.setAskgwLocked(deviceID, slices.Contains(features, featureAskgwPrompts))
 	p.setAskgwValueLocked(deviceID, slices.Contains(features, featureAskgwValueInput))
 	p.setAlarmPushLocked(deviceID, slices.Contains(features, featureAlarmPush), at)
+	p.setKlwpPushLocked(deviceID, slices.Contains(features, featureKlwpImagePush), at)
 	p.saveLocked()
 }
 
@@ -113,6 +118,7 @@ func (p *pushTokens) forget(deviceID string) {
 	delete(p.askgw, deviceID)
 	delete(p.askgwValue, deviceID)
 	delete(p.alarmPush, deviceID)
+	delete(p.klwpPush, deviceID)
 	p.saveLocked()
 }
 
@@ -133,14 +139,16 @@ func (p *pushTokens) saveLocked() {
 			ids[id] = struct{}{}
 		}
 	}
-	for id := range p.alarmPush {
-		ids[id] = struct{}{}
+	for _, m := range []map[string]time.Time{p.alarmPush, p.klwpPush} {
+		for id := range m {
+			ids[id] = struct{}{}
+		}
 	}
 	list := make([]savedPushDevice, 0, len(ids))
 	for id := range ids {
 		list = append(list, savedPushDevice{
 			DeviceID: id, Token: p.tokens[id], ReadWake: p.readWake[id], Askgw: p.askgw[id],
-			AskgwValue: p.askgwValue[id], AlarmPush: p.alarmPush[id],
+			AskgwValue: p.askgwValue[id], AlarmPush: p.alarmPush[id], KlwpPush: p.klwpPush[id],
 		})
 	}
 	slices.SortFunc(list, func(a, b savedPushDevice) int { return cmp.Compare(a.DeviceID, b.DeviceID) })

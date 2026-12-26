@@ -169,6 +169,7 @@ func (h *Hub) dispatchInbound(client *wsClient, data []byte) {
 			}
 		}
 		client.endBurst(client.paletteRefs(), len(f.Resume), len(f.Features))
+		h.offerHeldImages(client)
 
 	case fap.ConversationOpen:
 		h.handleConversationOpen(client, f)

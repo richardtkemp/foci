@@ -539,14 +539,14 @@ var toolTable = []toolEntry{
 		}},
 
 	// client (shell: foci_client): agents act on the user's phone — alarms,
-	// timers, calls, contacts, clipboard, links, location, ring, and the Tasker
-	// bridge that was app_android (#2802).
+	// timers, calls, contacts, clipboard, links, location, ring, a KLWP wallpaper
+	// image, and the Tasker bridge that was app_android (#2802).
 	{name: "client", paths: pathBoth,
 		enabled: func(d *toolDeps) bool { return d.p.cfg.Platform("app") != nil },
 		build: func(d *toolDeps) *tools.Tool {
 			return tools.NewClientTool(func() (tools.AppInvoker, bool) {
 				return appInvokerFor(d.connMgr, d.p.acfg.ID)
-			})
+			}, append(fileAreas(d), tools.WithBlocklist(d.agentStore))...)
 		}},
 
 	// set_session_alias: lets the agent name its own conversation. Only

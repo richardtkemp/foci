@@ -149,7 +149,7 @@ func TestClientTool_WireArgs(t *testing.T) {
 func TestClientTool_DescriptionListsEveryAction(t *testing.T) {
 	tool := NewClientTool(func() (AppInvoker, bool) { return nil, false })
 	want := []string{"tasker_list", "tasker_perform", "set_alarm", "set_timer", "call",
-		"contact_lookup", "clipboard", "open_url", "location", "ring_phone", "read_notifications", "health"}
+		"contact_lookup", "clipboard", "open_url", "location", "ring_phone", "read_notifications", "health", "klwp_image"}
 	if got := clientActionNames(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("actions %v, want %v", got, want)
 	}
@@ -341,7 +341,7 @@ func TestClientTool_HealthAndNotificationsWireArgs(t *testing.T) {
 	for _, c := range cases {
 		inv := &routingInvoker{}
 		execClient(t, inv, c.params)
-		if want := []string{clientDeviceTool + "/" + c.action}; !reflect.DeepEqual(inv.calls, want) {
+		if want := []string{ClientDeviceTool + "/" + c.action}; !reflect.DeepEqual(inv.calls, want) {
 			t.Fatalf("%s: calls %v, want %v", c.params, inv.calls, want)
 		}
 		var got map[string]any

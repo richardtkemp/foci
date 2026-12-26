@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"foci/internal/agent"
+	"foci/internal/config"
 	"foci/internal/skills"
 	"foci/internal/tools"
 )
@@ -33,6 +34,7 @@ func TestToolTable_FileToolsFollowLiveAllowedPaths(t *testing.T) {
 
 	p := minimalSetupParams(t, "test")
 	p.acfg.Workspace = t.TempDir()
+	p.cfg.Platforms = append(p.cfg.Platforms, config.PlatformConfig{ID: "app"}) // enables client
 	registry := tools.NewRegistry()
 	registerTools(&toolDeps{
 		p:        p,
@@ -49,11 +51,12 @@ func TestToolTable_FileToolsFollowLiveAllowedPaths(t *testing.T) {
 		if tl == nil {
 			t.Fatalf("%s not registered", tool)
 		}
-		raw, _ := json.Marshal(map[string]any{key: outside, "prompt": "x", "url": "http://127.0.0.1:1/", "method": "POST"})
+		raw, _ := json.Marshal(map[string]any{key: outside, "prompt": "x", "url": "http://127.0.0.1:1/", "method": "POST",
+			"action": "klwp_image", "variable": "x"})
 		_, err := tl.Execute(context.Background(), raw)
 		return err
 	}
-	cases := []struct{ tool, key string }{{"read", "path"}, {"http_request", "body_file"}} // summary: covered in internal/tools; its nil summariser here would panic once allowed
+	cases := []struct{ tool, key string }{{"read", "path"}, {"http_request", "body_file"}, {"client", "file"}} // summary: covered in internal/tools; its nil summariser here would panic once allowed
 
 	for _, c := range cases {
 		if err := run(c.tool, c.key); err == nil || !strings.Contains(err.Error(), tools.FileAllowedPathsKey) {

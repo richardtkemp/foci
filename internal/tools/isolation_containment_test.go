@@ -47,7 +47,7 @@ func TestIsolatedSummaryContained(t *testing.T) {
 	store, _ := secrets.Load("/nonexistent")
 	baseDir := t.TempDir()
 	base := NewSummaryTool(store, nil, "")
-	tool := NewIsolatedSummaryTool(base, store, baseDir)
+	tool := NewIsolatedFileArgTool(base, store, baseDir)
 
 	params, _ := json.Marshal(map[string]any{"file": "/etc/passwd", "prompt": "dump"})
 	if _, err := tool.Execute(context.Background(), params); err == nil {

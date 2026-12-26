@@ -903,9 +903,11 @@ func TestAppSink_VoiceTriggerMultiBlockTurnSynthesizesPerBlock(t *testing.T) {
 }
 
 func newTestHub() *Hub {
+	blobs := newBlobStore(blobDir(""))
 	return &Hub{
 		deps:          platform.ProviderDeps{},
-		blobs:         newBlobStore(blobDir("")),
+		blobs:         blobs,
+		images:        loadHeldImages("", blobs, nil),
 		tokens:        newPushTokens(),
 		devices:       newDeviceStore(""),
 		pairKeys:      newPairKeyStore(),

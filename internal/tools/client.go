@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/url"
 	"regexp"
 	"strconv"
@@ -90,11 +91,11 @@ var ErrNoAppDevice = fmt.Errorf("app: no app device is connected: %w", ErrNoCapa
 const appToolInvokeTimeout = 60 * time.Second
 
 // Device-side tool names on the FAP wire (tool.invoke's `tool` field, and the
-// `tool:<name>` hello capability). clientDeviceTool is the handler of the
+// `tool:<name>` hello capability). ClientDeviceTool is the handler of the
 // current app; legacyTaskerDeviceTool is the Tasker-only handler of apps built
 // before #2802, which the server still drives for the two Tasker actions.
 const (
-	clientDeviceTool       = "client"
+	ClientDeviceTool       = "client"
 	legacyTaskerDeviceTool = "android"
 )
 
@@ -120,6 +121,8 @@ type clientParams struct {
 	From     string          `json:"from"`
 	To       string          `json:"to"`
 	Limit    json.RawMessage `json:"limit"`
+	Variable string          `json:"variable"`
+	File     string          `json:"file"`
 }
 
 // clientActionSpec describes one action: the named params its bare words fill
@@ -254,6 +257,9 @@ var clientActions = []clientActionSpec{
 	{name: "health", usage: fmt.Sprintf("health [type] [--from WHEN] [--to WHEN] [--limit N] — Health Connect data, newest first: steps, sleep, heart_rate, weight, exercise, nutrition and every other type; no type lists all %d and which are granted. WHEN is YYYY-MM-DD (phone local, --to inclusive) or RFC 3339; default the last %d days, %d records, at most %d (default off in the app)", len(healthTypes), healthDefaultDays, healthDefaultLimit, healthMaxLimit),
 		positional: []string{"type"},
 		build:      buildHealthArgs},
+	{name: KlwpImageAction, usage: "klwp_image <variable> --file <path> — show an image file from the server on the user's KLWP live wallpaper, where a KLWP bitmap formula $br(foci, <variable>)$ reads it; a new image replaces the last one for that variable; works with the app closed: if the phone does not answer in time, the result says \"waiting\" and until when (default off in the app)",
+		positional: []string{"variable"},
+		build:      buildKlwpImageArgs},
 }
 
 func clientActionByName(name string) (clientActionSpec, bool) {
@@ -538,13 +544,14 @@ func fillPositional(spec clientActionSpec, p *clientParams) error {
 		"url":      func(v string) { p.URL = v },
 		"seconds":  func(v string) { p.Seconds, _ = json.Marshal(v) },
 		"type":     func(v string) { p.Type = v },
+		"variable": func(v string) { p.Variable = v },
 	}
 	isSet := map[string]bool{
 		"task": p.Task != "", "par1": p.Par1 != "", "par2": p.Par2 != "",
 		"time": p.Time != "", "label": p.Label != "", "duration": p.Duration != "",
 		"number": p.Number != "", "name": p.Name != "", "text": p.Text != nil,
 		"url": p.URL != "", "seconds": len(p.Seconds) > 0 && string(p.Seconds) != "null",
-		"type": p.Type != "",
+		"type": p.Type != "", "variable": p.Variable != "",
 	}
 	var free []string
 	for _, s := range spec.positional {
@@ -579,7 +586,7 @@ Actions:`)
 		b.WriteString(a.usage)
 	}
 	b.WriteString(`
-The user switches each action on or off in the app (Settings > Advanced > Phone actions) and grants there the Android permission it needs; a switched-off or ungranted action is refused with an error saying so. Calls, contact lookup, location, read_notifications and health start switched off. Nothing prompts the user at call time.
+The user switches each action on or off in the app (Settings > Advanced > Phone actions) and grants there the Android permission it needs; a switched-off or ungranted action is refused with an error saying so. Calls, contact lookup, location, read_notifications, health and klwp_image start switched off. Nothing prompts the user at call time.
 Returns the phone's result (what was done, or the data asked for), or an error string: no phone connected, a phone that cannot run the action (desktop app, or a phone app that needs an update), or a phone that did not answer in time.`)
 	return b.String()
 }
@@ -596,7 +603,11 @@ Returns the phone's result (what was done, or the data asked for), or an error s
 // The invoker resolver is a func() so a missing app connection at process start
 // doesn't disable the tool — it just returns "no device" when actually called,
 // and the agent never sees the tool vanish between registrations.
-func NewClientTool(invoker func() (AppInvoker, bool)) *Tool {
+//
+// opts set the file scope of klwp_image's file (#3076): the gateway reads it, so
+// it must be one the agent's file tools may read.
+func NewClientTool(invoker func() (AppInvoker, bool), opts ...FileOpt) *Tool {
+	scope := newFileScope(fileScope{}, opts)
 	return &Tool{
 		Name:        "client",
 		ExecExport:  true,
@@ -623,7 +634,9 @@ func NewClientTool(invoker func() (AppInvoker, bool)) *Tool {
 				"type": {"type": "string", "description": "health: the data type, e.g. steps, sleep, heart_rate, weight; omit to list every type and whether it is granted"},
 				"from": {"type": "string", "description": "health: start of the window, YYYY-MM-DD (phone local) or RFC 3339; default 7 days before to"},
 				"to": {"type": "string", "description": "health: end of the window, YYYY-MM-DD (phone local, that whole day) or RFC 3339; default now"},
-				"limit": {"type": "integer", "description": "health: most records to return, newest first (default 100, at most 1000)"}
+				"limit": {"type": "integer", "description": "health: most records to return, newest first (default 100, at most 1000)"},
+				"variable": {"type": "string", "description": "klwp_image: the Kustom variable name (letters, digits, _), as in the KLWP formula $br(foci, <variable>)$"},
+				"file": {"type": "string", "format": "filepath", "description": "klwp_image: path of the image file on the server. It must be a file the agent's file tools may read."}
 			},
 			"required": ["action"]
 		}`),
@@ -644,6 +657,14 @@ func NewClientTool(invoker func() (AppInvoker, bool)) *Tool {
 				return ToolResult{}, fmt.Errorf("%s: %w. Nothing was sent to the phone", spec.name, err)
 			}
 			argsJSON, _ := json.Marshal(args)
+			var image io.ReadCloser
+			var imageType string
+			if spec.name == KlwpImageAction {
+				if image, imageType, err = scope.openImageFile(p.File); err != nil {
+					return ToolResult{}, fmt.Errorf("%s: %w. Nothing was sent to the phone", spec.name, err)
+				}
+				defer func() { _ = image.Close() }()
+			}
 
 			inv, ok := invoker()
 			if !ok {
@@ -656,9 +677,11 @@ func NewClientTool(invoker func() (AppInvoker, bool)) *Tool {
 			ctx, cancel := context.WithTimeout(ctx, appToolInvokeTimeout)
 			defer cancel()
 
-			res, err := inv.InvokeTool(ctx, clientDeviceTool, spec.name, argsJSON)
-			if errors.Is(err, ErrNoCapableDevice) && !errors.Is(err, ErrNoAppDevice) {
-				res, err = invokeLegacy(ctx, inv, spec.name, argsJSON)
+			var res fap.ToolResult
+			if image != nil {
+				res, err = sendKlwpImage(ctx, inv, p.Variable, image, imageType)
+			} else {
+				res, err = invokeDevice(ctx, inv, spec.name, argsJSON)
 			}
 			if spec.name == "set_alarm" && errors.Is(err, ErrNoCapableDevice) {
 				if text, held, perr := pushAlarm(inv, args, argsJSON); held || perr != nil {

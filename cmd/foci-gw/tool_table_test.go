@@ -430,7 +430,7 @@ func TestToolTable_AppAndroidReplacedByClient(t *testing.T) {
 	if client.paths != pathBoth {
 		t.Errorf("client paths = %v, want pathBoth", client.paths)
 	}
-	tool := client.build(&toolDeps{})
+	tool := client.build(&toolDeps{p: minimalSetupParams(t, "test")})
 	if tool.Name != "client" || !tool.ExecExport {
 		t.Errorf("client tool Name=%q ExecExport=%v, want client/true", tool.Name, tool.ExecExport)
 	}

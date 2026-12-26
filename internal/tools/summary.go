@@ -52,10 +52,11 @@ func NewSummaryTool(store *secrets.Store, summariser Summariser, workspace strin
 	}
 }
 
-// NewIsolatedSummaryTool wraps a summary tool for raw/isolated spawns, confining
-// its file argument to baseDir (plus the blocklist) so a sandboxed spawn cannot
-// summarise — and thereby exfiltrate — files outside its temp dir.
-func NewIsolatedSummaryTool(base *Tool, store *secrets.Store, baseDir string) *Tool {
+// NewIsolatedFileArgTool wraps a tool that reads the file its "file" argument
+// names (summary; client, for klwp_image) for raw/isolated spawns, confining that
+// argument to baseDir (plus the blocklist) so a sandboxed spawn cannot summarise
+// or send out files outside its temp dir.
+func NewIsolatedFileArgTool(base *Tool, store *secrets.Store, baseDir string) *Tool {
 	fs := fileScope{store: store, baseDir: baseDir}
 	return &Tool{
 		Name:        base.Name,

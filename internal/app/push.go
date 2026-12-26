@@ -45,12 +45,19 @@ const (
 	// tool.invoke would carry it; the phone holds the alarm and asks the user to
 	// open the app, which creates it.
 	pushTypeAlarm = "alarm"
+	// pushTypeKlwpImage wakes a phone with no live socket for a held klwp_image
+	// (#3547). It carries nothing else: the phone reconnects and is told then.
+	pushTypeKlwpImage = "klwp_image"
 )
 
 // featureAlarmPush is the ClientHello feature a client advertises when it
 // handles an "alarm" push (foci-client #3194). Older clients would show it as
 // "New message", so alarm pushes go only to devices whose latest hello carried it.
 const featureAlarmPush = "alarmPush"
+
+// featureKlwpImagePush is the ClientHello feature of an app that has the
+// klwp_image action and reconnects on a "klwp_image" push (#3547).
+const featureKlwpImagePush = "klwpImagePush"
 
 // featureReadWake is the ClientHello feature a client advertises when it
 // handles a "read" push without posting a notification (foci-client #2182).
@@ -79,22 +86,34 @@ type pushTokens struct {
 	// alarmPush: deviceId → when its latest hello advertised featureAlarmPush
 	// (#3194). The time picks ONE phone for an alarm push: the one last opened.
 	alarmPush map[string]time.Time
+	// klwpPush: the same for featureKlwpImagePush (#3547).
+	klwpPush map[string]time.Time
 }
 
 func newPushTokens() *pushTokens {
 	return &pushTokens{
 		tokens: make(map[string]string), readWake: make(map[string]bool), askgw: make(map[string]bool),
 		askgwValue: make(map[string]bool), alarmPush: make(map[string]time.Time),
+		klwpPush: make(map[string]time.Time),
 	}
 }
 
 // setAlarmPushLocked records whether deviceID's latest hello (at at) advertised
 // featureAlarmPush. Set on every hello, like setAskgwLocked.
 func (p *pushTokens) setAlarmPushLocked(deviceID string, ok bool, at time.Time) {
+	setSeenLocked(p.alarmPush, deviceID, ok, at)
+}
+
+// setKlwpPushLocked is setAlarmPushLocked for featureKlwpImagePush.
+func (p *pushTokens) setKlwpPushLocked(deviceID string, ok bool, at time.Time) {
+	setSeenLocked(p.klwpPush, deviceID, ok, at)
+}
+
+func setSeenLocked(m map[string]time.Time, deviceID string, ok bool, at time.Time) {
 	if ok {
-		p.alarmPush[deviceID] = at
+		m[deviceID] = at
 	} else {
-		delete(p.alarmPush, deviceID)
+		delete(m, deviceID)
 	}
 }
 
@@ -103,20 +122,40 @@ func (p *pushTokens) setAlarmPushLocked(deviceID string, ok bool, at time.Time) 
 // opened the app on, as clientForTool picks among live sockets. One device, so
 // a user with two phones (or a second profile) gets one alarm, not two.
 func (p *pushTokens) alarmPushTarget(exclude map[string]bool) (string, bool) {
+	_, tok, ok := p.newestTarget(p.alarmPush, exclude)
+	return tok, ok
+}
+
+// klwpTarget is alarmPushTarget for a klwp_image wake, with the device's id.
+func (p *pushTokens) klwpTarget(exclude map[string]bool) (deviceID, token string, ok bool) {
+	return p.newestTarget(p.klwpPush, exclude)
+}
+
+// klwpToken returns the token of one device, if it handles a klwp_image wake.
+func (p *pushTokens) klwpToken(deviceID string) (string, bool) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	var best string
+	_, capable := p.klwpPush[deviceID]
+	tok := p.tokens[deviceID]
+	return tok, capable && tok != ""
+}
+
+// newestTarget picks from seen (deviceId → its last capable hello) the newest
+// device that has a token and is not in exclude.
+func (p *pushTokens) newestTarget(seen map[string]time.Time, exclude map[string]bool) (deviceID, token string, ok bool) {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
 	var bestAt time.Time
-	for id, at := range p.alarmPush {
+	for id, at := range seen {
 		tok := p.tokens[id]
 		if exclude[id] || tok == "" {
 			continue
 		}
-		if best == "" || at.After(bestAt) {
-			best, bestAt = tok, at
+		if token == "" || at.After(bestAt) {
+			deviceID, token, bestAt = id, tok, at
 		}
 	}
-	return best, best != ""
+	return deviceID, token, token != ""
 }
 
 // setAskgwLocked records whether deviceID's latest hello advertised
@@ -603,6 +642,16 @@ func (p *fcmPusher) pushAlarm(args json.RawMessage, exclude map[string]bool) err
 		return errNoAlarmPushDevice
 	}
 	return p.sendDataSync(tok, alarmPushData(args), map[string]any{"priority": "high"})
+}
+
+// pushKlwpImage wakes a phone for a held klwp_image and waits until FCM accepts
+// it. High priority: the phone may be dozing. FCM keeps one wake per phone, and
+// only while the image is held.
+func (p *fcmPusher) pushKlwpImage(token string, until time.Time) error {
+	ttl := max(int64(time.Until(until).Seconds()), 0)
+	return p.sendDataSync(token, map[string]string{"type": pushTypeKlwpImage}, map[string]any{
+		"priority": "high", "collapse_key": pushTypeKlwpImage, "ttl": strconv.FormatInt(ttl, 10) + "s",
+	})
 }
 
 // errNoAlarmPushDevice: no phone can take an alarm by push. The tools value,
