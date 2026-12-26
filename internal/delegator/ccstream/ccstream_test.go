@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -3583,64 +3584,67 @@ func TestOnControlResponse_RoutesToWaiter(t *testing.T) {
 	}
 }
 
-func TestGetContextWindow(t *testing.T) {
-	// End-to-end test: GetContextWindow sends request, receives routed response.
-	t.Parallel()
-
-	// Create a pipe; drain reader so writer.SendControl doesn't block.
+// contextUsageRig answers one get_context_usage request and returns the
+// "request" object the backend sent.
+func contextUsageRig(t *testing.T, ask func(*Backend) error) map[string]any {
+	t.Helper()
 	pr, pw := io.Pipe()
-	go func() { _, _ = io.Copy(io.Discard, pr) }()
-
-	b := &Backend{
-		writer:          NewWriter(pw),
-		pendingControls: make(map[string]chan json.RawMessage),
-	}
-
-	// Run GetContextWindow in a goroutine (it blocks waiting for response).
-	type result struct {
-		wnd *delegator.ContextWindow
-		err error
-	}
-	resCh := make(chan result, 1)
-	ctx := context.Background()
-
+	defer func() { _ = pw.Close() }()
+	b := &Backend{writer: NewWriter(pw), pendingControls: make(map[string]chan json.RawMessage)}
+	sent := make(chan map[string]any, 1)
 	go func() {
-		w, err := b.GetContextWindow(ctx)
-		resCh <- result{w, err}
+		var env struct {
+			RequestID string         `json:"request_id"`
+			Request   map[string]any `json:"request"`
+		}
+		if err := json.NewDecoder(pr).Decode(&env); err != nil {
+			sent <- nil
+			return
+		}
+		go func() { _, _ = io.Copy(io.Discard, pr) }()
+		sent <- env.Request
+		b.OnControlResponse(json.RawMessage(fmt.Sprintf(`{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"totalTokens":50000,"maxTokens":200000,"percentage":25,"autoCompactThreshold":160000,"model":"claude-sonnet-4-6","categories":[{"name":"System prompt","tokens":12000},{"name":"Messages","tokens":38000}]}}}`, env.RequestID)))
 	}()
+	if err := ask(b); err != nil {
+		t.Fatalf("query: %v", err)
+	}
+	return <-sent
+}
 
-	// Wait for the pending control to be registered. waitForPendingControl
-	// (control_test.go) polls with a seconds-floor deadline rather than a
-	// tight fixed count of 1ms ticks, so a loaded host that delays the
-	// GetContextWindow goroutine's scheduling doesn't spuriously fail this.
-	reqID := waitForPendingControl(t, b)
+// TestGetContextWindow: the window query asks for a summary, the form CC
+// answers with no count_tokens call (#3546).
+func TestGetContextWindow(t *testing.T) {
+	t.Parallel()
+	var wnd *delegator.ContextWindow
+	req := contextUsageRig(t, func(b *Backend) (err error) {
+		wnd, err = b.GetContextWindow(context.Background())
+		return err
+	})
+	if req["subtype"] != "get_context_usage" || req["detail"] != "summary" {
+		t.Errorf("request = %v, want get_context_usage with detail summary", req)
+	}
+	// Model has the same spelling as TurnResult.Model (prefixedModel): the
+	// agent writes both into the session's model field, so a bare id here made
+	// the field flip spelling depending on which pipe wrote last (#1645).
+	if want := (delegator.ContextWindow{MaxTokens: 200000, Model: "claude/claude-sonnet-4-6", TotalTokens: 50000}); *wnd != want {
+		t.Errorf("window = %+v, want %+v", *wnd, want)
+	}
+}
 
-	// Simulate CC returning the response via OnControlResponse.
-	resp := fmt.Sprintf(`{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"totalTokens":50000,"maxTokens":200000,"percentage":25,"autoCompactThreshold":160000,"model":"claude-sonnet-4-6","categories":[{"name":"System prompt","tokens":12000},{"name":"Messages","tokens":38000}]}}}`, reqID)
-	b.OnControlResponse(json.RawMessage(resp))
-
-	// Read result.
-	r := <-resCh
-	if r.err != nil {
-		t.Fatalf("GetContextWindow error: %v", r.err)
+// TestGetContextBreakdown: /context's breakdown asks for the exact figures.
+func TestGetContextBreakdown(t *testing.T) {
+	t.Parallel()
+	var cats []delegator.ContextCategory
+	req := contextUsageRig(t, func(b *Backend) (err error) {
+		cats, err = b.GetContextBreakdown(context.Background())
+		return err
+	})
+	if _, has := req["detail"]; has || req["subtype"] != "get_context_usage" {
+		t.Errorf("request = %v, want get_context_usage with no detail", req)
 	}
-	if r.wnd.MaxTokens != 200000 {
-		t.Errorf("MaxTokens = %d, want 200000", r.wnd.MaxTokens)
+	if want := []delegator.ContextCategory{{Name: "System prompt", Tokens: 12000}, {Name: "Messages", Tokens: 38000}}; !slices.Equal(cats, want) {
+		t.Errorf("categories = %+v, want %+v", cats, want)
 	}
-	// Same spelling as TurnResult.Model (prefixedModel): the agent writes both
-	// into the session's model field, so a bare id here made the field flip
-	// spelling depending on which pipe wrote last (#1645).
-	if r.wnd.Model != "claude/claude-sonnet-4-6" {
-		t.Errorf("Model = %q, want %q", r.wnd.Model, "claude/claude-sonnet-4-6")
-	}
-	if r.wnd.TotalTokens != 50000 {
-		t.Errorf("TotalTokens = %d, want 50000", r.wnd.TotalTokens)
-	}
-	if len(r.wnd.Categories) != 2 || r.wnd.Categories[1].Name != "Messages" || r.wnd.Categories[1].Tokens != 38000 {
-		t.Errorf("Categories = %+v, want [System prompt:12000, Messages:38000]", r.wnd.Categories)
-	}
-
-	pw.Close()
 }
 
 func TestOnControlCancelRequest(t *testing.T) {

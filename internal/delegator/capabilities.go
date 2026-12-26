@@ -81,6 +81,7 @@ const (
 	CapDeliveryTracking
 	CapThreadNaming
 	CapContextWindow
+	CapContextBreakdown
 	CapLiveModel
 	CapConversationModel
 
@@ -184,6 +185,7 @@ var capabilityTable = [numCapabilities]CapabilityInfo{
 	CapDeliveryTracking:  {Name: "delivery_tracking", Kind: KindInterface, Iface: ifaceOf[DeliveryTracker](), Doc: "proves each input reached the model and hands back the rest (DeliveryTracker + Spec.TranscriptChecker)"},
 	CapThreadNaming:      {Name: "thread_naming", Kind: KindInterface, Iface: ifaceOf[ThreadNameConsumer](), Doc: "names its own sessions (ThreadNameConsumer)"},
 	CapContextWindow:     {Name: "context_window", Kind: KindInterface, Iface: ifaceOf[ContextWindowQuerier](), Doc: "reports the model's context window and usage (ContextWindowQuerier)"},
+	CapContextBreakdown:  {Name: "context_breakdown", Kind: KindInterface, Iface: ifaceOf[ContextBreakdownQuerier](), Doc: "reports what fills the context window, by category, for /context (ContextBreakdownQuerier)"},
 	CapLiveModel:         {Name: "live_model", Kind: KindInterface, Iface: ifaceOf[LiveModelReporter](), Doc: "reports the model its live process last named, without a turn result (LiveModelReporter)"},
 	CapConversationModel: {Name: "conversation_model", Kind: KindInterface, Iface: ifaceOf[ConversationModeler](), Requires: []Capability{CapLiveModel, CapControlModel}, Doc: "keeps a conversation on the exact model it last ran on across a restart, and moves it to what its model name means now at its next compaction (ConversationModeler, #3508); without it a restart launches on the configured name"},
 

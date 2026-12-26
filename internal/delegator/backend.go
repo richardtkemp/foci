@@ -554,17 +554,14 @@ type FoldAttachmentCarrier interface {
 	FoldsAttachment(mimeType string) bool
 }
 
-// ContextWindow holds the model's context window size and, when the backend
-// reports one, its own self-computed usage breakdown. Returned by backends
+// ContextWindow holds the model's context window size. Returned by backends
 // that can look up the real limit (e.g. opencode's /config/providers, CC's
 // get_context_usage control request).
 //
 // The HEADER token total shown by /context comes from api.db (QuerySessionStats),
 // which is durable and survives a restart — NOT from TotalTokens here, which is
-// in-memory backend state cleared at turn boundaries. Categories is the only
-// source of the per-section breakdown though (CC computes it locally, exactly),
-// so it drives /context's breakdown block; empty means the backend can't break
-// it down (e.g. opencode) and /context degrades to "data unavailable".
+// in-memory backend state cleared at turn boundaries, or an estimate. The
+// per-section breakdown is ContextBreakdownQuerier's.
 //
 // Reduced marks a MaxTokens that is not the model's own window: the backend
 // lowered it for its own auto-compaction (Claude Code's /autocompact window,
@@ -573,11 +570,10 @@ type FoldAttachmentCarrier interface {
 // session's window: it would cut its own threshold from an already-cut
 // number.
 type ContextWindow struct {
-	MaxTokens   int               // context window size for the current model (see Reduced)
-	Reduced     bool              // MaxTokens is the backend's own lowered window, not the model's (#3350)
-	Model       string            // model id, spelled exactly as the backend's TurnResult.Model (e.g. "claude/claude-sonnet-4-6"): both overwrite the session's model field (#1645)
-	TotalTokens int               // backend's in-memory used-token count (0 after restart)
-	Categories  []ContextCategory // per-section breakdown, when the backend reports one
+	MaxTokens   int    // context window size for the current model (see Reduced)
+	Reduced     bool   // MaxTokens is the backend's own lowered window, not the model's (#3350)
+	Model       string // model id, spelled exactly as the backend's TurnResult.Model (e.g. "claude/claude-sonnet-4-6"): both overwrite the session's model field (#1645)
+	TotalTokens int    // backend's in-memory used-token count (0 after restart) or its estimate
 }
 
 // ContextCategory is a single row in a backend's context-usage breakdown, e.g.
@@ -591,6 +587,15 @@ type ContextCategory struct {
 // the current model's real context window size. Cheap and fast — no API call.
 type ContextWindowQuerier interface {
 	GetContextWindow(ctx context.Context) (*ContextWindow, error)
+}
+
+// ContextBreakdownQuerier is optionally implemented by backends that can say
+// what fills the context window, by category. It drives /context's breakdown
+// block; without it /context shows "data unavailable". Unlike
+// ContextWindowQuerier it may make API calls and take many seconds, so only a
+// user's request should ask it (#3546).
+type ContextBreakdownQuerier interface {
+	GetContextBreakdown(ctx context.Context) ([]ContextCategory, error)
 }
 
 // LiveModelReporter is optionally implemented by backends that can name the

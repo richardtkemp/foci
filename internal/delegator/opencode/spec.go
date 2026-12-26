@@ -64,6 +64,7 @@ var spec = delegator.Spec{
 		delegator.CapDeliveryTracking:  delegator.No("inputs are fire-and-forget: no proof of consumption"),
 		delegator.CapThreadNaming:      delegator.No("foci does not take opencode's session titles"),
 		delegator.CapContextWindow:     delegator.Yes(),
+		delegator.CapContextBreakdown:  delegator.No("reports the model's window size only, no categories"),
 		delegator.CapLiveModel:         delegator.No("its model is reported only at session idle"),
 		delegator.CapConversationModel: delegator.No("after a restart a chat launches on its /model id, else on the configured one, else on opencode.json's (#3508 covers Claude Code)"),
 

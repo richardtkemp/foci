@@ -170,6 +170,7 @@ Every delegated backend declares every capability in its `delegator.Spec` (`inte
 | `delivery_tracking` | proves each input reached the model and hands back the rest (DeliveryTracker + Spec.TranscriptChecker) | ✓ | ✗ | ✗ |
 | `thread_naming` | names its own sessions (ThreadNameConsumer) | ✗ | ✓ | ✗ |
 | `context_window` | reports the model's context window and usage (ContextWindowQuerier) | ✓ | ✓ | ✓ |
+| `context_breakdown` | reports what fills the context window, by category, for /context (ContextBreakdownQuerier) | ✓ | ✗ | ✗ |
 | `live_model` | reports the model its live process last named, without a turn result (LiveModelReporter) | ✓ | ✓ | ✗ |
 | `conversation_model` | keeps a conversation on the exact model it last ran on across a restart, and moves it to what its model name means now at its next compaction (ConversationModeler, #3508); without it a restart launches on the configured name | ✓ | ✗ | ✗ |
 | `branch` | forks and deletes its own sessions (BackendBrancher) | ✓ | ✓ | ✓ |
@@ -220,6 +221,7 @@ Why not:
 - `fold_attachments`: codex: a message folded into a running turn carries text only; opencode: no mid-turn steer to carry attachments.
 - `delivery_tracking`: codex: inputs are fire-and-forget: no proof of consumption; opencode: inputs are fire-and-forget: no proof of consumption.
 - `thread_naming`: claude-code: CC does not name its sessions; agents get the set_session_alias tool instead; opencode: foci does not take opencode's session titles.
+- `context_breakdown`: codex: reports token totals only, no categories; opencode: reports the model's window size only, no categories.
 - `live_model`: opencode: its model is reported only at session idle.
 - `conversation_model`: codex: after a restart a chat launches on its /model id, else on the configured name as codex's catalogue resolves it then (#3508 covers Claude Code); opencode: after a restart a chat launches on its /model id, else on the configured one, else on opencode.json's (#3508 covers Claude Code).
 - `ephemeral_sessions`: claude-code: backend keeps its own transcripts; opencode: backend keeps its own transcripts.
@@ -743,6 +745,7 @@ Each line is `ID: ccstream | opencode | codex`. A ✗ names the grep run in that
 - `compaction_summary`: `cc/compaction.go:CompactionSummary` | `oc/compaction.go:CompactionSummary` | ✗ grep `CompactionSummary`
 - C8: `ag/compaction.go:runDelegatedCompact`, `ag/delegated_manager.go:BounceSessionIfPromptChanged` (generic)
 - `context_window`: `cc/control.go:GetContextWindow` | `oc/context_usage.go:GetContextWindow` | `cx/context_window.go:GetContextWindow`
+- `context_breakdown`: `cc/control.go:GetContextBreakdown` | ✗ grep `GetContextBreakdown` | ✗ same
 - C10: `cc/control.go:CacheTTL` (1h) | ✗ grep `CacheTTL` | `cx/context_window.go:CacheTTL` (5m)
 
 **Cost, usage, limits**

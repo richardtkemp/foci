@@ -79,6 +79,7 @@ var spec = delegator.Spec{
 		delegator.CapDeliveryTracking:  delegator.No("inputs are fire-and-forget: no proof of consumption"),
 		delegator.CapThreadNaming:      delegator.Yes(),
 		delegator.CapContextWindow:     delegator.Yes(),
+		delegator.CapContextBreakdown:  delegator.No("reports token totals only, no categories"),
 		delegator.CapLiveModel:         delegator.Yes(),
 		delegator.CapConversationModel: delegator.No("after a restart a chat launches on its /model id, else on the configured name as codex's catalogue resolves it then (#3508 covers Claude Code)"),
 

@@ -254,11 +254,43 @@ func (b *Backend) StatusDetail() string {
 	return ""
 }
 
-// GetContextWindow sends a get_context_usage control request and returns the
-// model's context window size. It makes no model call, but it is not local:
-// CC builds its category breakdown with about 27 /v1/messages/count_tokens
-// API calls, so a slow network can hold the answer for many seconds (#3540).
+// GetContextWindow returns the model's context window size. It asks for a
+// summary, which CC answers without an API call (#3546); its TotalTokens is
+// CC's estimate.
 func (b *Backend) GetContextWindow(ctx context.Context) (*delegator.ContextWindow, error) {
+	payload, err := b.queryContextUsage(ctx, contextUsageSummary)
+	if err != nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	ceiling := b.autoCompactCeiling
+	b.mu.Unlock()
+	return &delegator.ContextWindow{
+		MaxTokens:   payload.MaxTokens,
+		Reduced:     windowReduced(payload.AutocompactSource, ceiling),
+		Model:       prefixedModel(payload.Model), // same spelling as TurnResult.Model (#1645)
+		TotalTokens: payload.TotalTokens,
+	}, nil
+}
+
+// GetContextBreakdown returns what fills the context window, by category, as
+// CC counts it. The count makes about 27 API calls, so a slow network can hold
+// the answer for many seconds.
+func (b *Backend) GetContextBreakdown(ctx context.Context) ([]delegator.ContextCategory, error) {
+	payload, err := b.queryContextUsage(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	cats := make([]delegator.ContextCategory, len(payload.Categories))
+	for i, c := range payload.Categories {
+		cats[i] = delegator.ContextCategory{Name: c.Name, Tokens: c.Tokens}
+	}
+	return cats, nil
+}
+
+// queryContextUsage sends the live process a get_context_usage control
+// request with the given detail and waits for the answer or ctx's end.
+func (b *Backend) queryContextUsage(ctx context.Context, detail string) (*contextUsagePayload, error) {
 	reqID := newRequestID()
 
 	// Arm response channel before sending.
@@ -272,6 +304,7 @@ func (b *Backend) GetContextWindow(ctx context.Context) (*delegator.ContextWindo
 
 	if err := b.writer.SendControl(reqID, &GetContextUsageRequest{
 		Subtype: "get_context_usage",
+		Detail:  detail,
 	}); err != nil {
 		// Clean up on send failure.
 		b.pendingControlMu.Lock()
@@ -303,20 +336,7 @@ func (b *Backend) GetContextWindow(ctx context.Context) (*delegator.ContextWindo
 			b.learnModelLocked(payload.Model)
 			b.mu.Unlock()
 		}
-		cats := make([]delegator.ContextCategory, len(payload.Categories))
-		for i, c := range payload.Categories {
-			cats[i] = delegator.ContextCategory{Name: c.Name, Tokens: c.Tokens}
-		}
-		b.mu.Lock()
-		ceiling := b.autoCompactCeiling
-		b.mu.Unlock()
-		return &delegator.ContextWindow{
-			MaxTokens:   payload.MaxTokens,
-			Reduced:     windowReduced(payload.AutocompactSource, ceiling),
-			Model:       prefixedModel(payload.Model), // same spelling as TurnResult.Model (#1645)
-			TotalTokens: payload.TotalTokens,
-			Categories:  cats,
-		}, nil
+		return &payload, nil
 	case <-ctx.Done():
 		// Clean up on timeout.
 		b.pendingControlMu.Lock()

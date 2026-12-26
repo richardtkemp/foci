@@ -548,7 +548,7 @@ func writeMessageRoles(sb *strings.Builder, mb MessageBreakdown) {
 }
 
 // contextBreakdownFromBackend asks the delegated backend for its own context
-// usage breakdown (CC computes this locally — no API call). Returns nil when
+// usage breakdown (CC counts it with API calls). Returns nil when
 // there's no delegated backend, it doesn't support the query, or the query
 // fails; the caller degrades to "data unavailable" rather than showing zeroes.
 func contextBreakdownFromBackend(ctx context.Context, cc CommandContext) []delegator.ContextCategory {
@@ -563,15 +563,15 @@ func contextBreakdownFromBackend(ctx context.Context, cc CommandContext) []deleg
 	if err != nil {
 		return nil
 	}
-	cwq, ok := delegator.As[delegator.ContextWindowQuerier](be)
+	cbq, ok := delegator.As[delegator.ContextBreakdownQuerier](be)
 	if !ok {
 		return nil
 	}
-	win, err := cwq.GetContextWindow(ctx)
+	cats, err := cbq.GetContextBreakdown(ctx)
 	if err != nil {
 		return nil
 	}
-	return win.Categories
+	return cats
 }
 
 // buildContextInfo constructs ContextInfo from CommandContext.

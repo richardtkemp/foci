@@ -320,9 +320,18 @@ type InitializeRequest struct {
 	AppendSystemPrompt string `json:"appendSystemPrompt,omitempty"`
 }
 
-// GetContextUsageRequest asks CC for current context window usage.
+// contextUsageSummary is GetContextUsageRequest.Detail for an answer CC gives
+// from what it already holds, with estimated token figures. maxTokens, model
+// and autocompactSource are the same as in a full answer (#3546, probed on CC
+// 2.1.355).
+const contextUsageSummary = "summary"
+
+// GetContextUsageRequest asks CC for current context window usage. With no
+// Detail, CC counts each category's tokens with about 27
+// /v1/messages/count_tokens API calls, which can take many seconds (#3540).
 type GetContextUsageRequest struct {
-	Subtype string `json:"subtype"` // always "get_context_usage"
+	Subtype string `json:"subtype"`          // always "get_context_usage"
+	Detail  string `json:"detail,omitempty"` // contextUsageSummary, or "" for exact categories
 }
 
 // GetUsageRequest asks CC for the account's plan/rate-limit usage (the data

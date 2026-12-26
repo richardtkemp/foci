@@ -117,7 +117,7 @@ func (b *Backend) ResolveModelName(ctx context.Context, name string) (string, er
 	ctx, cancel := context.WithTimeout(ctx, modelResolveTimeout)
 	defer cancel()
 	raw, err := oneshotQuery(ctx, "model", b.resolveBinary(), buildEnv(b.launchEnv(), nil),
-		[]string{"--model", launchModelArg(name, "")}, "get_context_usage", &GetContextUsageRequest{Subtype: "get_context_usage"})
+		[]string{"--model", launchModelArg(name, "")}, "get_context_usage", &GetContextUsageRequest{Subtype: "get_context_usage", Detail: contextUsageSummary})
 	if err != nil {
 		return "", err
 	}

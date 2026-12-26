@@ -106,6 +106,8 @@ func TestLaunchModelArg(t *testing.T) {
 
 // fakeModelClaude is a claude that answers initialize and get_context_usage,
 // naming model, and records its argv and the CLAUDE_CONFIG_DIR it ran with.
+// It exits on a get_context_usage with no detail "summary", which would make
+// API calls (#3546).
 func fakeModelClaude(t *testing.T, model string) (bin, record string) {
 	t.Helper()
 	dir := t.TempDir()
@@ -113,6 +115,7 @@ func fakeModelClaude(t *testing.T, model string) (bin, record string) {
 	script := `#!/bin/sh
 echo "$CLAUDE_CONFIG_DIR $*" > '` + record + `'
 while read -r line; do
+  case "$line" in *'"detail":"summary"'*) ;; *get_context_usage*) exit 1 ;; esac
   id=$(printf '%s' "$line" | /usr/bin/sed 's/.*"request_id":"\([^"]*\)".*/\1/')
   printf '{"type":"control_response","response":{"subtype":"success","request_id":"%s","response":{"model":"` + model + `"}}}\n' "$id"
 done
