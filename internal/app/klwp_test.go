@@ -353,9 +353,11 @@ func TestKlwpImage_SurvivesARestart(t *testing.T) {
 	}
 	answer(h2, inv, "")
 	mustBecome(t, "the image left the server", func() bool { return blobCount(h2) == 0 })
-	if b, _ := os.ReadFile(h.images.path); string(b) != "[]" {
-		t.Errorf("saved list after delivery: %s", b)
-	}
+	// The list is saved after the image's file is removed.
+	mustBecome(t, "the saved list is empty", func() bool {
+		b, _ := os.ReadFile(h.images.path)
+		return string(b) == "[]"
+	})
 }
 
 // Revoking the phone drops what waits for it.
