@@ -38,7 +38,7 @@ func (s *thinkingStub) serve(t *testing.T) *httptest.Server {
 		}
 		s.mu.Lock()
 		s.bodies = append(s.bodies, body)
-		reject, reply := s.rejectField, s.reply
+		reject, reply := s.rejectField, labelReply(raw, s.reply)
 		s.mu.Unlock()
 		effort, has := body["reasoning_effort"]
 		if has && reject {
@@ -169,7 +169,7 @@ func TestFastSummary_EmptyAtTokenCapNamesCause(t *testing.T) {
 	stub := &thinkingStub{reply: "x", rejectField: true}
 	s := thinkingSummariser(stub.serve(t).URL)
 	for _, a := range []summaryAsk{
-		{what: "pin summary", maxInputRunes: 100, maxTokens: 40},
+		{what: "pin summary", maxInputRunes: 100, maxTokens: 40 - labelJSONTokens}, // ask adds labelJSONTokens
 		{what: "chat sections", use: useSections, maxInputRunes: 100, maxTokens: 40, raw: true},
 	} {
 		_, err := s.ask(context.Background(), a, "hi", "", "")

@@ -702,9 +702,38 @@ type summaryAsk struct {
 	// noFallbacks sends allow_fallbacks false with the provider order: the
 	// call goes only to the named providers.
 	noFallbacks bool
-	// json, when its schema is set, replaces the system prompt and the text
-	// on a target other than OpenRouter (#3459, FastAsk.JSON).
-	json FastAskJSON
+	// schema, when set, is the JSON schema of a raw call's answer
+	// (FastAsk.Schema). A label call always has one (labelJSONSchema).
+	schema string
+}
+
+// A label call (summaryAsk.raw false: the pin label, the chat name, the
+// running-step, running-command and voice-mode block summaries) asks for its
+// answer as {"text": "..."} (#3551, Dick 2026-12-26: "Keep it simple,
+// straight to json first time"). In plain text the model at times wrote its
+// reasoning and the label as one run of sentences, which nothing can tell
+// apart. The sentence states the format as well as the schema, for an
+// endpoint that ignores response_format.
+const (
+	labelJSONSentence = ` Reply with a JSON object {"text": "..."} whose text is that answer and nothing else.`
+	labelJSONSchema   = `{"type":"object","properties":{"text":{"type":"string"}},"required":["text"],"additionalProperties":false}`
+	// labelJSONName names the schema in the request.
+	labelJSONName = "label"
+	// labelJSONTokens is added to a label's token cap for the JSON around it.
+	labelJSONTokens = 15
+)
+
+// parseLabel reads a label call's answer: one {"text": "..."} object. ok
+// false: the answer is anything else, an object cut off at the token cap
+// included.
+func parseLabel(answer string) (label string, ok bool) {
+	var v struct {
+		Text *string `json:"text"`
+	}
+	if err := json.Unmarshal([]byte(answer), &v); err != nil || v.Text == nil {
+		return "", false
+	}
+	return *v.Text, true
 }
 
 // dispatchTier is the priority of a's calls on a local endpoint (#3019): the
@@ -779,10 +808,15 @@ func (s *pinSummariser) ask(ctx context.Context, a summaryAsk, text, session, ag
 		return "", nil
 	}
 	var format *chatResponseFormat
-	if a.json.Schema != "" && !t.openRouter {
-		a.system, text = a.json.System, a.json.User
+	name := "answer"
+	if !a.raw {
+		a.system += labelJSONSentence
+		a.maxTokens += labelJSONTokens
+		a.schema, name = labelJSONSchema, labelJSONName
+	}
+	if a.schema != "" {
 		format = &chatResponseFormat{Type: "json_schema",
-			JSONSchema: chatJSONSchema{Name: "answer", Strict: true, Schema: json.RawMessage(a.json.Schema)}}
+			JSONSchema: chatJSONSchema{Name: name, Strict: true, Schema: json.RawMessage(a.schema)}}
 	}
 	text = strings.TrimSpace(text)
 	if text == "" {
@@ -917,7 +951,7 @@ func (s *pinSummariser) ask(ctx context.Context, a summaryAsk, text, session, ag
 	bookSummary(a.what, out, served, t.endpoint, session, agentID, start, duration)
 	if a.report != nil {
 		*a.report = FastCallReport{Model: served, Endpoint: t.endpoint, InputTokens: out.Usage.PromptTokens,
-			OutputTokens: out.Usage.CompletionTokens, Duration: duration, JSON: format != nil}
+			OutputTokens: out.Usage.CompletionTokens, Duration: duration}
 	}
 
 	if a.raw {
@@ -927,7 +961,17 @@ func (s *pinSummariser) ask(ctx context.Context, a summaryAsk, text, session, ag
 		}
 		return answer, nil
 	}
-	summary := cleanPinSummary(stripThinkingPreamble(out.Choices[0].Message.Content))
+	content := strings.TrimSpace(stripThinkingPreamble(out.Choices[0].Message.Content))
+	if content == "" {
+		return "", emptyAnswerError(t.endpoint, "empty summary", out, a.maxTokens)
+	}
+	label, ok := parseLabel(content)
+	if !ok {
+		appLog.Warnf("%s: session=%s answer is not a JSON label (finish=%s); not used: %q",
+			a.what, session, out.Choices[0].FinishReason, truncateRunes(content, 200))
+		return "", fmt.Errorf("answer is not a JSON label")
+	}
+	summary := cleanPinSummary(label)
 	if summary == "" {
 		return "", emptyAnswerError(t.endpoint, "empty summary", out, a.maxTokens)
 	}

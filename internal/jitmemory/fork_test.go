@@ -94,7 +94,7 @@ func TestRun_ForkNoneDeliversNothing(t *testing.T) {
 func TestRun_CheapFirstFiltersForTheFork(t *testing.T) {
 	f := newFixture(t)
 	f.results["*"] = threeHits(t, f)
-	f.model.verdict = "3, 2" // c.md, b.md
+	f.model.verdict = `{"notes": [3, 2]}` // c.md, b.md
 	fork := &fakeFork{answer: "2"}
 	o := runFork(t, f, fork, true)
 	if o.Err != nil {
@@ -108,7 +108,7 @@ func TestRun_CheapFirstFiltersForTheFork(t *testing.T) {
 		t.Fatalf("the fork's 2 is b.md; injection:\n%s", o.Injection)
 	}
 	r := readRun(t, f, o.RunID)
-	if r.judgeAnswer != "3, 2" || r.forkAnswer != "2" || !strings.Contains(r.hits, `"detail":"cheap judge"`) {
+	if r.judgeAnswer != `{"notes": [3, 2]}` || r.forkAnswer != "2" || !strings.Contains(r.hits, `"detail":"cheap judge"`) {
 		t.Fatalf("logged run: %+v", r)
 	}
 }
@@ -148,7 +148,7 @@ func TestRun_ForkPicksAreExemptFromLimits(t *testing.T) {
 func TestRun_ForkFallbackKeepsTheCap(t *testing.T) {
 	f := newFixture(t)
 	f.results["*"] = threeHits(t, f)
-	f.model.verdict = "3, 1, 2"
+	f.model.verdict = `{"notes": [3, 1, 2]}`
 	o := runFork(t, f, &fakeFork{err: ErrForkUnavailable}, false)
 	if o.Err != nil || strings.Contains(o.Injection, "b.md") || !strings.Contains(o.Injection, "--- c.md") || !strings.Contains(o.Injection, "--- a.md") {
 		t.Fatalf("outcome = %+v", o)
@@ -178,7 +178,7 @@ func TestForkPrompt_TellsTheForkItsJob(t *testing.T) {
 func TestRun_CheapNoneMeansNoFork(t *testing.T) {
 	f := newFixture(t)
 	f.results["*"] = threeHits(t, f)
-	f.model.verdict = "none"
+	f.model.verdict = `{"notes": []}`
 	fork := &fakeFork{answer: "1"}
 	o := runFork(t, f, fork, true)
 	if len(fork.prompts) != 0 {
@@ -196,7 +196,7 @@ func TestRun_ForkUnavailableFallsBackToExternal(t *testing.T) {
 		t.Run(fmt.Sprint("cheap=", cheap), func(t *testing.T) {
 			f := newFixture(t)
 			f.results["*"] = threeHits(t, f)
-			f.model.verdict = "1"
+			f.model.verdict = `{"notes": [1]}`
 			o := runFork(t, f, &fakeFork{err: fmt.Errorf("%w: no conversation", ErrForkUnavailable)}, cheap)
 			if !strings.Contains(o.Injection, "--- a.md") {
 				t.Fatalf("outcome = %+v", o)
@@ -296,7 +296,7 @@ func TestRun_InjectionHeaderNamesTheJudge(t *testing.T) {
 
 	f = newFixture(t)
 	f.results["*"] = threeHits(t, f)
-	f.model.verdict = "1"
+	f.model.verdict = `{"notes": [1]}`
 	o = runFork(t, f, &fakeFork{err: fmt.Errorf("%w: no conversation", ErrForkUnavailable)}, false)
 	if !strings.HasPrefix(o.Injection, InjectionHeader) {
 		t.Fatalf("fallback injection header:\n%s", o.Injection)

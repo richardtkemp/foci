@@ -21,7 +21,6 @@ type FastCallReport struct {
 	OutputTokens int
 	Duration     time.Duration
 	CostUSD      float64
-	JSON         bool // the call was sent in its JSON form (FastAsk.JSON)
 }
 
 // FastAsk is one free-form call to the fast-summary model (pin_summary_model
@@ -40,7 +39,7 @@ type FastAsk struct {
 	User      string
 	MaxTokens int
 	MaxInput  int // runes of User sent at most (0 = 8000)
-	// WholeInput sends User (or JSON.User) uncut, whatever its length:
+	// WholeInput sends User uncut, whatever its length:
 	// MaxInput is not applied (#3512).
 	WholeInput bool
 	Timeout    time.Duration // 0 = 15 s
@@ -58,19 +57,9 @@ type FastAsk struct {
 	// NoFallbacks pins the call to the provider order (allow_fallbacks
 	// false). Only sent with a provider order, on OpenRouter.
 	NoFallbacks bool
-	// JSON, when set, is the call's structured-output form (#3459): on an
-	// endpoint other than OpenRouter (a local model) it replaces System and
-	// User, and its schema is sent as response_format. OpenRouter gets the
-	// text form: schema support varies with the provider that serves a call.
-	JSON FastAskJSON
-}
-
-// FastAskJSON is a FastAsk that asks for a JSON object: its own prompts,
-// which state the JSON answer format, and the JSON schema of the answer. The
-// zero value = the call has no JSON form.
-type FastAskJSON struct {
-	System string
-	User   string
+	// Schema, when set, is the JSON schema of the answer, sent as
+	// response_format on every endpoint (#3459, #3551). System or User must
+	// state the format too, for an endpoint that ignores it.
 	Schema string
 }
 
@@ -151,7 +140,7 @@ func (a FastAsk) summaryAsk(rep *FastCallReport) summaryAsk {
 		maxInput = fastAskDefaultMaxInput
 	}
 	if a.WholeInput {
-		maxInput = max(utf8.RuneCountInString(a.User), utf8.RuneCountInString(a.JSON.User))
+		maxInput = utf8.RuneCountInString(a.User)
 	}
 	timeout := a.Timeout
 	if timeout <= 0 {
@@ -163,5 +152,5 @@ func (a FastAsk) summaryAsk(rep *FastCallReport) summaryAsk {
 	}
 	return summaryAsk{what: a.What, use: use, system: a.System, maxInputRunes: maxInput,
 		maxTokens: a.MaxTokens, timeout: timeout, raw: true, model: a.Model, report: rep,
-		reasoning: strings.ToLower(strings.TrimSpace(a.Reasoning)), provider: strings.TrimSpace(a.Provider), noFallbacks: a.NoFallbacks, json: a.JSON}
+		reasoning: strings.ToLower(strings.TrimSpace(a.Reasoning)), provider: strings.TrimSpace(a.Provider), noFallbacks: a.NoFallbacks, schema: a.Schema}
 }

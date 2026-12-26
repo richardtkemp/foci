@@ -87,15 +87,14 @@ func TestMemoryTarget(t *testing.T) {
 }
 
 // TestMemoryAsk_IgnoresPinSummary (#3452): a memory call and a pin label made
-// side by side go to their own endpoints, and the memory call's form (JSON on
-// a local endpoint, #3459) follows the endpoint it goes to, not the pin
-// label's.
+// side by side go to their own endpoints, the memory call with its schema on
+// both kinds of endpoint (#3551).
 func TestMemoryAsk_IgnoresPinSummary(t *testing.T) {
 	local, or := &openRouterStub{reply: "1"}, &openRouterStub{reply: "1"}
 	endpoints := map[string]config.EndpointConfig{"local": {Format: "openai", URL: local.serve(t).URL + "/v1"}}
 	orURL := or.serve(t).URL
 	ask := FastAsk{What: "jit memory judge", Memory: true, System: "s", MaxTokens: 40,
-		JSON: FastAskJSON{System: "json s", User: "json u", Schema: `{"type":"object"}`}}
+		Schema: `{"type":"object"}`}
 	build := func(app *config.AppSpecific, groups summaryGroups) *pinSummariser {
 		s := newPinSummariser(app, endpoints, groups, func(string) (string, bool) { return "sk", true })
 		s.openRouterURL = orURL
@@ -105,7 +104,7 @@ func TestMemoryAsk_IgnoresPinSummary(t *testing.T) {
 
 	s := build(&config.AppSpecific{PinSummaryModel: "vendor/pin", PinSummaryEndpoint: "openrouter"}, localGroups())
 	if body := fastAskOnce(t, s, local, ask); body["model"] != "qwen3.6:35b-a3b" || body["response_format"] == nil {
-		t.Errorf("memory on a local fast model: model %v, response_format %v; want the fast model in the JSON form", body["model"], body["response_format"])
+		t.Errorf("memory on a local fast model: model %v, response_format %v; want the fast model and the schema", body["model"], body["response_format"])
 	}
 	if body := fastAskOnce(t, s, or, FastAsk{What: "foci_summary", MaxTokens: 40}); body["model"] != "vendor/pin" {
 		t.Errorf("another fast call's model = %v, want pin_summary_model", body["model"])
@@ -113,8 +112,8 @@ func TestMemoryAsk_IgnoresPinSummary(t *testing.T) {
 
 	s = build(&config.AppSpecific{PinSummaryModel: "pin", PinSummaryEndpoint: "local", PinSummaryProvider: "cerebras"}, testGroups)
 	body := fastAskOnce(t, s, or, ask)
-	if body["model"] != testFastModel || body["response_format"] != nil {
-		t.Errorf("memory on an OpenRouter fast model: model %v, response_format %v; want the fast model in the text form", body["model"], body["response_format"])
+	if body["model"] != testFastModel || body["response_format"] == nil {
+		t.Errorf("memory on an OpenRouter fast model: model %v, response_format %v; want the fast model and the schema", body["model"], body["response_format"])
 	}
 	if got := bodyJSON(body, "provider"); got != `{"allow_fallbacks":true,"order":["groq"]}` {
 		t.Errorf("provider = %s, want the [models] entry's order", got)

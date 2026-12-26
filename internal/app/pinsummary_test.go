@@ -28,6 +28,8 @@ type openRouterStub struct {
 	auth   []string
 	reply  string
 	status int
+	// asWritten sends reply as it is to a label call too (labelReply).
+	asWritten bool
 }
 
 func (s *openRouterStub) serve(t *testing.T) *httptest.Server {
@@ -42,6 +44,9 @@ func (s *openRouterStub) serve(t *testing.T) *httptest.Server {
 		s.bodies = append(s.bodies, body)
 		s.auth = append(s.auth, r.Header.Get("Authorization"))
 		status, reply := s.status, s.reply
+		if !s.asWritten {
+			reply = labelReply(raw, reply)
+		}
 		s.mu.Unlock()
 		if status != 0 && status != http.StatusOK {
 			http.Error(w, `{"error":{"message":"nope"}}`, status)
@@ -243,7 +248,7 @@ func TestSummaryAnswerDropsThinkingPreamble(t *testing.T) {
 		t.Errorf("empty raw answer error = %v, want empty answer error", err)
 	}
 	stub.mu.Lock()
-	stub.reply = "DNS-as-Code via GoDaddy API in CI </think> DNS-as-Code via GoDaddy API in CI"
+	stub.reply, stub.asWritten = `DNS-as-Code via GoDaddy API in CI </think> {"text": "DNS-as-Code via GoDaddy API in CI"}`, true
 	stub.mu.Unlock()
 	a.raw, a.maxWords = false, 6
 	if got, err := s.ask(context.Background(), a, "chat", "", ""); err != nil || got != "DNS-as-Code via GoDaddy API in CI" {
@@ -503,7 +508,7 @@ func TestFastSummary_DispatchTiers(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"model":   "m",
-			"choices": []map[string]any{{"message": map[string]any{"content": "A short answer"}}},
+			"choices": []map[string]any{{"message": map[string]any{"content": `{"text": "A short answer"}`}}},
 		})
 	}))
 	t.Cleanup(srv.Close)
@@ -604,7 +609,7 @@ func TestFastSummary_NoMaxInFlightHoldsNothing(t *testing.T) {
 		}
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"model":   "m",
-			"choices": []map[string]any{{"message": map[string]any{"content": "A short answer"}}},
+			"choices": []map[string]any{{"message": map[string]any{"content": `{"text": "A short answer"}`}}},
 		})
 	}))
 	t.Cleanup(srv.Close)

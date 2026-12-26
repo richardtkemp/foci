@@ -52,7 +52,7 @@ func (s *nameStub) serve(t *testing.T) *httptest.Server {
 		s.mu.Lock()
 		s.system = append(s.system, body.Messages[0].Content)
 		s.inputs = append(s.inputs, body.Messages[1].Content)
-		reply, status, onCall := s.reply, s.status, s.onCall
+		reply, status, onCall := labelReply(raw, s.reply), s.status, s.onCall
 		s.mu.Unlock()
 		if onCall != nil {
 			onCall()

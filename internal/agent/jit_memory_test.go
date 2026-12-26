@@ -108,7 +108,7 @@ func newJITHarness(t *testing.T, steers bool, wait time.Duration) *jitHarness {
 			case <-ctx.Done():
 				return "", jitmemory.CallReport{}, ctx.Err()
 			}
-			return "1", jitmemory.CallReport{}, nil
+			return `{"notes": [1]}`, jitmemory.CallReport{}, nil
 		},
 	})
 	h.a.JITDeliverFn = func(sk, text string) {

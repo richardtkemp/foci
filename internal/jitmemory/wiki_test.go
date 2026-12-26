@@ -58,7 +58,7 @@ type wikiFixture struct {
 // "agent/wiki" (wiki true) or none, at a fixed clock.
 func newWikiFixture(t *testing.T, wiki bool) *wikiFixture {
 	t.Helper()
-	f := &wikiFixture{wikiDir: t.TempDir(), notesDir: t.TempDir(), be: &scopeBackend{}, model: &fakeModel{verdict: "1, 2"}}
+	f := &wikiFixture{wikiDir: t.TempDir(), notesDir: t.TempDir(), be: &scopeBackend{}, model: &fakeModel{verdict: `{"notes": [1, 2]}`}}
 	if err := os.MkdirAll(filepath.Join(f.wikiDir, "infrastructure"), 0o755); err != nil {
 		t.Fatal(err)
 	}
