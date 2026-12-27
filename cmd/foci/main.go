@@ -393,6 +393,8 @@ var freeTextCommands = map[string]bool{
 	"eval":    true,
 	// lockscreen start's message is free text the same way (cmd_lockscreen.go).
 	"lockscreen": true,
+	// run's arguments are another program's command line (cmd_run.go).
+	"run": true,
 }
 
 // flagName cuts an attached value off a flag-shaped word: "--api-key=sekret"
@@ -651,6 +653,8 @@ func runGatewayCommand(base string, allArgs []string) error {
 		err = cmdCommand(base, args)
 	case "todo":
 		err = cmdTodo(base, args)
+	case "run":
+		err = cmdRun(base, args)
 	case "lockscreen":
 		err = cmdLockScreen(base, args)
 	case "config":
@@ -711,6 +715,10 @@ Commands:
                        Close one todo of an agent with a reason (-a required; see
                        foci todo done -h). Used by services without an agent exec,
                        like the factory's landing
+  run -a <agent> -- <script> [args]
+                       Run a script with the agent's foci_* functions (phone
+                       actions: foci_client), with no session and no model turn
+                       (see foci run -h)
   ping                 Shorthand for 'command /ping'
   pair [host]          Mint a single-use Android pairing key (-a for agent)
   debug session <key>  Tail a session file with formatted output
@@ -725,12 +733,12 @@ Flags:
   --addr <host:port>   Gateway address (default: %s)
   --api-key <key>      HTTP API key (for TCP auth; not needed with Unix socket)
   (those three may sit anywhere on the line, except after the "todo",
-   "command", "send", "branch" or "eval" word — the commands whose own
-   arguments are free text (a close reason, a dispatched slash command's
-   words, a message, a branch text, a shell command); there they would
-   land inside that text, which is stored and dispatched typed exactly,
+   "command", "send", "branch", "eval" or "run" word — the commands whose
+   own arguments are free text (a close reason, a dispatched slash command's
+   words, a message, a branch text, a shell command, a script); there they
+   would land inside that text, which is stored and dispatched typed exactly,
    whatever it looks like)
-  -a, --agent <id>     Target a specific agent (default: first agent; todo done requires one)
+  -a, --agent <id>     Target a specific agent (default: first agent; todo done and run require one)
   -s, --session <id>   Target a specific session (default: main)
   --if-active <dur>    Skip if no user activity within duration (e.g. 8h, 30m)
   -mt, --message-text  Message text (default: trailing args)

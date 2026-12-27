@@ -334,7 +334,14 @@ func (b *ExecBridge) handleConn(conn net.Conn) {
 		return
 	}
 
-	execbridgeLog.Debugf("session=%s call tool=%s", b.SessionKey(), req.Tool)
+	// A script has no session to trace a call by, so its calls are logged here
+	// (#3558), without any data.
+	script := scriptAgent(b.ctx)
+	if script != "" {
+		execbridgeLog.Infof("foci run: agent=%s tool=%s action=%s", script, req.Tool, loggableAction(tool, req.Params))
+	} else {
+		execbridgeLog.Debugf("session=%s call tool=%s", b.SessionKey(), req.Tool)
+	}
 	// The call ends when its caller does (#2656): foci-call never writes after
 	// its request line, so a read that returns means the caller closed the
 	// connection (it was killed, or its Bash call was stopped). The tool's
@@ -369,7 +376,12 @@ func (b *ExecBridge) handleConn(conn net.Conn) {
 		// dominant case is benign input/validation errors (e.g. a missing
 		// required arg) — agent mistakes, not system faults — and a flood of
 		// WARNs for those drowns out genuine problems.
-		execbridgeLog.Infof("session=%s tool=%s error: %v", b.SessionKey(), req.Tool, err)
+		if script != "" {
+			// The error text can repeat an argument; the script gets it on stderr.
+			execbridgeLog.Infof("foci run: agent=%s tool=%s action=%s failed", script, req.Tool, loggableAction(tool, req.Params))
+		} else {
+			execbridgeLog.Infof("session=%s tool=%s error: %v", b.SessionKey(), req.Tool, err)
+		}
 		writeError(conn, err.Error())
 		return
 	}

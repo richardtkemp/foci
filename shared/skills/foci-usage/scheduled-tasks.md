@@ -29,6 +29,8 @@ foci expands `shared/crontab.template` per agent (agent ID, home dir, a stagger 
 
 **To confirm something later with commands alone** (a deploy is live, a PR merged, a file appeared), give a todo a scheduled check instead (`foci_todo add … --check CMDS --check-due WHEN`, see **tools-backend-checks.md**): it runs the commands at the set time with no model, closes the todo silently when they pass, and opens a chat for you only when one fails.
 
+**To run a phone action on a schedule with no model turn**, schedule `foci run -a <agent> -- /path/script.sh`. The script (`#!/bin/bash`) calls `foci_client` as you do, with the same output, errors and exit codes; other `foci_*` functions are not available there. See `foci run -h`.
+
 A scheduled turn reaches the user the same way any turn does: reply with text and it's delivered to the platform; reply `[[NO_RESPONSE]]` for a silent check. For a check that should stay quiet unless it trips, have the scheduled command itself decide whether to invoke you at all (see the `silent-cron` skill) rather than waking you every time only to say nothing.
 
 ### Editing the crontab safely

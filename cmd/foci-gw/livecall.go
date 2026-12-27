@@ -112,9 +112,9 @@ func liveCallInstructions(ag *agent.Agent, vc config.ResolvedVoiceCall, promptSe
 	return strings.Join(parts, "\n\n")
 }
 
-// liveCallRegistry is the agent's foci tool registry: a delegated agent's
+// agentToolRegistry is the agent's foci tool registry: a delegated agent's
 // exec registry (its foci_* shell functions), else the API agent's own.
-func liveCallRegistry(ag *agent.Agent) *tools.Registry {
+func agentToolRegistry(ag *agent.Agent) *tools.Registry {
 	if ag.DelegatedManager != nil {
 		reg, _ := ag.DelegatedManager.StartOpts.ExecRegistry.(*tools.Registry)
 		return reg
@@ -125,7 +125,7 @@ func liveCallRegistry(ag *agent.Agent) *tools.Registry {
 // liveCallTools maps the call's host tools onto the agent's foci tools, run
 // as the call's chat session.
 func liveCallTools(ag *agent.Agent, sessionKey string) map[string]livecall.ToolFunc {
-	reg := liveCallRegistry(ag)
+	reg := agentToolRegistry(ag)
 	if reg == nil {
 		return nil
 	}

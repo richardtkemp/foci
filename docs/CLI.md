@@ -12,14 +12,14 @@ All commands communicate over HTTP to the gateway. The CLI auto-discovers the ga
 
 ## Global Flags
 
-These flags are accepted by all commands. On the commands that take free text (`todo done`, `command`, `send`, `branch`, `eval`) they must come before the text: see [Flag placement](#flag-placement).
+These flags are accepted by all commands. On the commands that take free text (`todo done`, `command`, `send`, `branch`, `eval`, `run`) they must come before the text: see [Flag placement](#flag-placement).
 
 | Flag | Short | Env var | Description |
 |------|-------|---------|-------------|
 | `--help` | `-h` | | Show usage for any command (e.g. `foci send -h`). |
 | `--socket <path>` | | `FOCI_GW_SOCK` | Gateway Unix socket path. Auto-detected from `<install root>/data/foci-gw.sock`, then from beside the binary (see above). No API key needed. An explicit `--socket` path that does not exist or is not a socket is an error naming the path; the CLI never falls back to TCP from it. (`FOCI_GW_SOCK` and the default path do fall back to TCP when no socket is there.) |
 | `--addr <host:port>` | | `FOCI_ADDR` | Gateway TCP address. Default: `127.0.0.1:18791`. Used when no Unix socket is available and no `--socket` was given. |
-| `--agent <id>` | `-a` | `FOCI_AGENT` | Target a specific agent. Default: first configured agent — `todo done` requires one (todo ids are per agent). |
+| `--agent <id>` | `-a` | `FOCI_AGENT` | Target a specific agent. Default: first configured agent — `todo done` requires one (todo ids are per agent), and so does `run`. |
 | `--session <sel>` | `-s` | `FOCI_SESSION` | Target session selector: full session key, session name, or chat alias. Empty = the agent's default session. Send/branch/score read the env var; `command` accepts `-s` but does **not** read `FOCI_SESSION` (see `command`). |
 | `--model <model>` | `-m` | `FOCI_MODEL` | Model override: group name (`powerful`/`fast`/`cheap`), model name, or `developer/model_id`. See [MODELS.md](MODELS.md). |
 | `--if-warm <dur>` (`--if-active`) | | `FOCI_IF_WARM` (`FOCI_IF_ACTIVE`) | **Session-level**: skip if the target session has not run a turn within duration (e.g. `8h`, `30m`). A turn currently in flight always counts as active. |
@@ -52,7 +52,7 @@ These flags are accepted by all commands. On the commands that take free text (`
 `todo done`, `command`, `send`, `branch` and `eval` take free text: a close reason, a slash command, a message, a branch text or a shell command. On these commands, flags go **before** the text (Dick, 2026-10-17):
 
 - The connection flags (`--socket`, `--addr`, `--api-key`) go before the command word.
-- The command's own flags (`-a`, `-s`, the gate and wait flags, `--human`, and so on) go after the command word and before the text. `todo done` has one own flag, `-a`, before the id.
+- The command's own flags (`-a`, `-s`, the gate and wait flags, `--human`, and so on) go after the command word and before the text. `todo done` has one own flag, `-a`, before the id. `run` has one too, before the script; its "text" is the script and the script's arguments, passed on word for word.
 - The text starts at the first word that is not one of those flags. Every word from there on is text, kept as typed, whatever it looks like. `foci send hello -a research` sends `hello -a research` to the default agent. `foci command -a helen /reset --if-warm 8h` dispatches `/reset --if-warm 8h` with no gate. A `-h` inside the text is text; only `-h` before the text prints the usage.
 
 Three shapes are errors, and nothing is sent:
@@ -409,6 +409,30 @@ Flags: `-a/--agent` goes before `<id>`, and the connection flags before the `tod
 **Example:**
 ```bash
 foci todo done -a clutch 2457 "landed 3fc608953 (factory run 01M4SWKGRFGSMXBHKPKH3E6VEK)"
+```
+
+---
+
+### `run` — Run a script with an agent's foci functions
+
+**Usage:**
+```
+foci run -a <agent> [--] <script> [args...]
+```
+
+Runs a script outside any agent session (a systemd timer, cron) with the named agent's `foci_*` shell functions. No session is made and no model runs (#3558).
+
+- **Functions:** `foci_client` (actions on the user's phone). Its options, `--json` output, errors and exit codes are those of the agent's own `foci_client`. The app's Phone actions switches apply, and a file argument must be one that agent's file tools may read.
+- **Script:** the functions exist in bash only, so start it with `#!/bin/bash`; `sh` and `dash` do not see them. Another language can run `bash -c 'foci_client ...'`. `<script>` is a path or a command on `PATH`, or one of the functions. It keeps the working directory, environment, stdin, stdout and stderr of `foci run`. The functions stop working when the script ends.
+- **Agent:** `-a/--agent` or `FOCI_AGENT` is required. An unknown agent is an error.
+- **Access:** only the gateway's own user, on the gateway's host, over its Unix socket.
+- **Exit status:** the script's own; 128+N if signal N ended it; 127 if it was not found, 126 if it cannot be run. If the gateway refuses or does not answer (one try, no retry), nothing is started and the status is 1. If the gateway restarts while the script runs, the script goes on but its later `foci_*` calls fail.
+- **Log:** the gateway logs each call with the agent and the action, never the data.
+
+**Examples:**
+```bash
+foci run -a polaris -- /home/foci/polaris/scripts/refresh-daypage.sh
+foci run -a polaris -- foci_client location --json
 ```
 
 ---

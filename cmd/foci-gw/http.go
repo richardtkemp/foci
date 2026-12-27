@@ -183,7 +183,7 @@ func newTCPGatewayHandler(apiKey string, mux *http.ServeMux) http.Handler {
 	return authMiddleware(apiKey, mux)
 }
 
-// registerHTTPHandlers registers all HTTP endpoints (/send, /status, /in-flight, /command, /todo/done, /branch, /webhook, /lockscreen, /voice).
+// registerHTTPHandlers registers all HTTP endpoints (/send, /status, /in-flight, /command, /todo/done, /run, /branch, /webhook, /lockscreen, /voice).
 func registerHTTPHandlers(mux *http.ServeMux, d httpHandlerDeps) {
 	resolveAgent, gate := buildResolvers(d)
 
@@ -194,6 +194,7 @@ func registerHTTPHandlers(mux *http.ServeMux, d httpHandlerDeps) {
 	mux.HandleFunc("/evals/rubrics", handleEvalsRubrics(d))
 	mux.HandleFunc("/command", handleCommand(d, resolveAgent, gate))
 	mux.HandleFunc("/todo/done", handleTodoDone(resolveAgent))
+	mux.HandleFunc("/run", handleRun(resolveAgent)) // #3558: a script's foci_* functions
 	mux.HandleFunc("/branch", handleBranch(d, resolveAgent, gate))
 	mux.HandleFunc("/webhook/", handleWebhook(d, resolveAgent, gate))
 	mux.HandleFunc("/lockscreen", handleLockScreen(defaultLockScreenAPI))              // #3365: start (POST) / status (GET)
@@ -203,7 +204,7 @@ func registerHTTPHandlers(mux *http.ServeMux, d httpHandlerDeps) {
 		func(id string) bool { _, ok := d.agents.Get(id); return ok },
 	))
 
-	endpointList := "/send, /status, /in-flight, /command, /todo/done, /branch, /webhook/{agent}/{hookid}, /config/request, /lockscreen, /lockscreen/cancel"
+	endpointList := "/send, /status, /in-flight, /command, /todo/done, /run, /branch, /webhook/{agent}/{hookid}, /config/request, /lockscreen, /lockscreen/cancel"
 	if d.cfg.HTTP.WSEnabled && d.stt != nil {
 		// Registered whenever the WebSocket is on: [[stt]] is live (#3042),
 		// so an STT provider can appear or go after startup. Each connection

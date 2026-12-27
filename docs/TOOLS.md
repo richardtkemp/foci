@@ -247,6 +247,8 @@ foci_web_fetch https://example.com/docs | grep -i "api" > /tmp/api-notes.txt
 6. Each function call connects to the socket, sends a JSON request, and returns the result
 7. After the command exits, the bridge is closed and socket/funcs files are cleaned up
 
+A script outside any session gets the functions of the allowed tools (`foci_client`) from `foci run -a <agent> -- <script>`: see [CLI.md](CLI.md).
+
 ### Limitations
 
 - **Background mode:** Tool piping is not available in `background: true` shell calls (daemon mode)
