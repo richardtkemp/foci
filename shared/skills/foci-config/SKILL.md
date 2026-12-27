@@ -9,19 +9,12 @@ seeded: true
 
 # foci-config — reading and changing foci's config
 
-## Why direct edits fail
+## Rules
 
-foci.toml is owned by root and writable only by the gateway (`root:foci-secrets 0664`). You can read it; any write from your tools, your shell or a script fails with "permission denied", and the gateway refuses to start on a file anyone else has made writable. That is by design: a setting changes only when the user approves it.
-
-## When to use it
-
-- You need a config value: `foci config get` (what the file says) or `foci config show` (the running config).
-- A task needs a setting changed (a model, a nudge, a path, an agent's option): `foci config set`, or `foci config unset` to fall back to the default.
-- To check a config is valid without changing anything: `foci check config` (the `foci-usage` skill covers `foci check`).
-
-Ask for one change per request. Say in chat why you are asking before you run it, so the user knows what the prompt is for.
-
-**Run it as its own command: `foci config set …` (or the full path of the `foci` binary), with no `VAR=value` prefix and nothing chained after it.** On Claude Code, foci pre-approves `foci config set`, `unset`, `add` and `cancel` in exactly that form, so the auto-mode classifier never judges the call and the user always gets the approval prompt. A prefixed (`HOME=… foci config set`) or chained (`… && …`) command goes to the classifier, which can refuse it as self-modification before the user sees anything (#3232).
+- **Never edit foci.toml directly.** Only the gateway can write it (`root:foci-secrets 0664`); your write fails with "permission denied". This is by design: a setting changes only when the user approves it. The gateway refuses to start on a file anyone else has made writable.
+- One change per request. Say in chat why you ask BEFORE you run it, so the user knows what the prompt is for.
+- **Run it as its own command**: `foci config set …` (or the binary's full path), no `VAR=value` prefix, nothing chained after it. On Claude Code, foci pre-approves `set`, `unset`, `add` and `cancel` in exactly that form. Any other form goes to the auto-mode classifier, which can refuse it before the user sees anything.
+- To validate a config without changing it: `foci check config` (skill `foci-usage`).
 
 ## Operations
 
@@ -35,7 +28,7 @@ Ask for one change per request. Say in chat why you are asking before you run it
 | `foci config wait <id>` | Follow a request made earlier, e.g. one `/config set` made over the HTTP API. |
 | `foci config cancel <id>` | Withdraw a request you made that is still waiting for the user. |
 
-**Cancel a request as soon as you no longer want it** (the value was wrong, the need went away): `foci config cancel <id>`. Stopping the waiting command does NOT withdraw the request: the prompt stays in the user's chat, and an Approve still writes the change. The id (`cfg-…`) is in the `waiting for the user to approve …` line the command prints first. To correct a value, cancel, then ask again. You can cancel only your own agent's requests.
+**Cancel a request as soon as you no longer want it.** Stopping the waiting command does NOT withdraw it: the prompt stays in the user's chat, and an Approve still writes the change. The id (`cfg-…`) is in the `waiting for the user to approve …` line the command prints first. To correct a value, cancel, then ask again. You can cancel only your own agent's requests.
 
 Flags: `--wait <duration>` sets how long the user has to answer (default 10m, at most 1h); `--session <key>` overrides `$FOCI_SESSION_KEY`; `--config <file>` points `get` at another file.
 
@@ -60,15 +53,15 @@ rules[3]                           ONE element: index 3, counting from 0
 paths["/tmp/x"]                    ONE element: the string "/tmp/x" (quote non-bare values)
 ```
 
-To change one element of an array, name it with a selector instead of resending the whole array: `set` replaces just that element, `unset` removes it (and the comment lines directly above it), and the user's prompt shows only that element. `add` appends one.
+To change one element of an array, use a selector; do not resend the whole array. `set` replaces that element, `unset` removes it (and the comment lines directly above it), `add` appends one. The user's prompt shows only that element.
 
-A key inside one element is edited in place, even when the element has sub-tables (#3438): the element's other keys and comments keep their text. If a single-key edit cannot be made without changing anything else, the error ends with the whole-element `foci config set '<array>[sel]' '<inline table>'` command to run instead. That command does not keep the element's comments or layout, so prefer the single-key path where it works.
+A key inside one element is edited in place: the element's other keys, sub-tables and comments keep their text. If that is impossible, the error ends with a whole-element `foci config set '<array>[sel]' '<inline table>'` command to run instead. That one loses the element's comments and layout, so prefer the single-key path.
 
 ## Values
 
-TOML value syntax. Quote the whole value for your shell, and quote a path with `agents[...]` in it (the brackets are a shell glob).
+TOML value syntax. Quote the whole value for your shell, and any path with `[...]` in it (a shell glob).
 
-One shortcut (#3199): a bare word set on a registered string, duration or schedule field is quoted for you, so `foci config set logging.level DEBUG` writes `"DEBUG"`. An agent's top-level keys (`agents[x].model`) are not registered: they still need the TOML quotes, and the error says so.
+Shortcut: a bare word on a registered string, duration or schedule field is quoted for you (`foci config set logging.level DEBUG` writes `"DEBUG"`). An agent's top-level keys (`agents[x].model`) are not registered: they need the TOML quotes, and the error says so.
 
 ```bash
 foci config set agent_loop.max_tool_loops 20
@@ -84,11 +77,13 @@ foci config add 'agents[main].backend_config.pretool_rules' '{name = "new_rule",
 foci config unset 'tts[groq-playai].fallback'                      # one key of one element; the rest keep their text
 ```
 
-A set of a whole array replaces every entry: list all the entries you want to keep. Only the entries that differ are rewritten, so the others keep their layout and comments. For one entry, prefer a selector.
+A `set` of a whole array replaces every entry, so list all the ones you want to keep. Entries that do not differ keep their layout and comments.
 
 ## What the user sees
 
-A message in their chat with **Approve** and **Deny** buttons: the session asking, the setting, its current value and the new value. Nothing changes unless they approve. Before the prompt is shown, foci checks that the change touches only that setting and that the changed file passes `foci check config`; a change that fails either check is refused at once and the user never sees it. One exception: a key the running binary does not know (a typo, or a key for a version not yet deployed) is not refused. The prompt warns about it, the command prints the same `warning:` line, and the user decides. A setting that does not apply live gets a line in the prompt saying it takes effect only after a foci restart. A pre-seeded key is ignored until a binary that knows it runs, and `foci check config` (the deploy gate) still fails on it while it is unknown.
+A chat message with **Approve** and **Deny** buttons: the asking session, the setting, its current value and the new one. A line is added when the setting takes effect only after a foci restart.
+
+Before the prompt, foci checks that the change touches only that setting and that the changed file passes `foci check config`. A change that fails is refused at once and the user never sees it. One exception: a key the running binary does not know (a typo, or a key not yet deployed) gets a `warning:` in the prompt and in your output, and the user decides. Such a key is ignored until a binary that knows it runs, and `foci check config` (the deploy gate) fails on it until then.
 
 ## Outcomes
 
@@ -96,14 +91,21 @@ A message in their chat with **Approve** and **Deny** buttons: the session askin
 
 | Outcome | Meaning |
 |---|---|
-| `applied: <path> = <new> (was <old>)` | Approved and written. A live-appliable setting takes effect now. A setting that does not apply live (or whose live apply failed) adds a second line, `restart needed: <why>`: it takes effect only after a foci restart, so tell the user before you rely on it. |
+| `applied: <path> = <new> (was <old>)` | Approved and written, in effect now. With a second line `restart needed: <why>`, it takes effect only after a foci restart: tell the user before you rely on it. |
 | `denied: ...` | The user said no. Do not ask again for the same change unless they tell you to. |
 | `timed out: ...` | Nobody answered in time. Nothing changed. |
 | `withdrawn: ...` | The request was cancelled with `foci config cancel`. Nothing changed. |
 | `failed: <reason>` | Refused or not written: an invalid path or value, a change the config check rejects, the setting changed since you asked, or the gateway restarted. Read the reason. |
 
-`cancel` prints `withdrawn: ...` and exits 0 when it withdrew the request. When the request had already been answered or ended, it prints `not cancelled, ...` with how it ended, and exits 1. If that says `applied`, the change is written: tell the user, and undo it with a new request if it was wrong.
+`cancel` exits 0 with `withdrawn: ...` when it withdrew the request. If the request had already ended, it prints `not cancelled, ...` with how, and exits 1. If that says `applied`, the change is written: tell the user, and undo it with a new request if it was wrong.
 
-## /config set over HTTP
+## Slash commands from your shell
 
-`foci command "/config set k=v"` (or `/config unset`) from your shell does not write either: it creates the same approval request and replies at once with the request id. Follow it with `foci config wait <id>`. The `/config set` wizard, bare `/agents new` and `/android` write foci.toml and can only be started from chat. To create a new agent from your shell, give the wizard's answers as flags: `foci command "/agents new Stuart --backend claude-code --model opus --chars defaults --wait 30m"` (also `--copy <agent-id>`). Add backend_config keys the agent needs from its first start with `--backend-config '{env = {CLAUDE_CONFIG_DIR = "/path"}}'` (e.g. its own Claude Code account); they are written before the live start, so no restart is needed. Inside `foci command "…"` use single quotes around the table. The user gets an Approve/Deny prompt showing the `[[agents]]` block and workspace; the reply carries a request id, and `foci config wait <id>` prints the outcome and the creation report (workspace, config, crontab, live start). `foci command "/agents rename OLD NEW"` sends the user an Approve/Deny prompt for the rename (with its plan); nothing changes unless they approve. `/agents delete` cannot run from your shell at all: only the user deletes an agent, from chat or the app.
+Each sends the user an Approve/Deny prompt, replies at once, and changes nothing until approved. `/config set` and `/agents new` reply with a request id: `foci config wait <id>` prints the outcome.
+
+- `foci command "/config set k=v"` (or `/config unset k`).
+- **New agent**, wizard answers as flags: `foci command "/agents new Stuart --backend claude-code --model opus --chars defaults --wait 30m"` (also `--copy <agent-id>`). `wait` also prints the creation report (workspace, config, crontab, live start).
+- `--backend-config '{env = {CLAUDE_CONFIG_DIR = "/path"}}'` on `/agents new` writes backend_config keys before the first start (e.g. the agent's own Claude Code account), so no restart is needed. Single quotes around the table inside `foci command "…"`.
+- `foci command "/agents rename OLD NEW"`: the prompt shows the rename plan. It has no request id; the result is posted to the chat.
+
+Chat only: the `/config set` wizard, bare `/agents new`, `/android`. `/agents delete` never runs from your shell: only the user deletes an agent, from chat or the app.
