@@ -922,6 +922,7 @@ func newTestHub() *Hub {
 		wizards:       make(map[string]*wizardSession),
 		wizardByScope: make(map[string]string),
 		toolCalls:     newToolCallRegistry(),
+		phoneWaits:    newPhoneWaits(),
 	}
 }
 

@@ -3,6 +3,7 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -373,4 +374,35 @@ type errorResultInvoker struct{ res fap.ToolResult }
 
 func (e *errorResultInvoker) InvokeTool(context.Context, string, string, json.RawMessage) (fap.ToolResult, error) {
 	return e.res, nil
+}
+
+// #3560: Dick ruled that every action that runs in the background may wake a
+// phone whose app is closed. The others need the app on screen (set_timer,
+// open_url) or have a push route of their own.
+func TestPhoneActionWakes(t *testing.T) {
+	own := map[string]bool{"set_alarm": true, "set_timer": true, "open_url": true, KlwpImageAction: true}
+	for _, name := range clientActionNames() {
+		if got := PhoneActionWakes(name); got == own[name] {
+			t.Errorf("PhoneActionWakes(%s) = %t", name, got)
+		}
+	}
+	if PhoneActionWakes("no_such_action") {
+		t.Error("an unknown action wakes the phone")
+	}
+}
+
+// A phone that could not be woken is an error that says the action did not run,
+// even when the reason inside it is a timeout. The call is not tried any other way.
+func TestClientTool_PhoneNotReached(t *testing.T) {
+	inv := &routingInvoker{
+		errFor: map[string]error{ClientDeviceTool: fmt.Errorf("%w: push: %w", ErrPhoneNotReached, context.DeadlineExceeded)},
+		canRun: map[string]bool{legacyTaskerDeviceTool: true},
+	}
+	got := execClient(t, inv, `{"action":"tasker_perform","task":"x"}`)
+	if !strings.HasPrefix(got, "Error: ") || !strings.Contains(got, "was not run and will not run later") || strings.Contains(got, "may or may not") {
+		t.Errorf("got %q", got)
+	}
+	if len(inv.calls) != 1 {
+		t.Errorf("calls %v, want one", inv.calls)
+	}
 }

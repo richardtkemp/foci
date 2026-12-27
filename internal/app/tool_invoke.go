@@ -82,17 +82,14 @@ func (r *toolCallRegistry) deliver(res fap.ToolResult) bool {
 	}
 }
 
-// InvokeTool sends a tool.invoke frame to a live device that can run tool and
+// InvokeTool sends a tool.invoke frame to a device that can run tool and
 // awaits the matching tool.result. The ctx bounds the wait; on expiry the
 // pending entry is deregistered and a ctx.Err() is returned. agentID is only
 // logged: a device tool belongs to the device, not to any agent's conversations.
 func (h *Hub) InvokeTool(ctx context.Context, agentID, tool, action string, args json.RawMessage) (fap.ToolResult, error) {
-	client := h.clientForTool(tool)
-	if client == nil {
-		if len(h.snapshotClients()) == 0 {
-			return fap.ToolResult{}, ErrNoConnectedDevice
-		}
-		return fap.ToolResult{}, ErrNoLiveDevice
+	client, err := h.clientForCall(ctx, tool, action)
+	if err != nil {
+		return fap.ToolResult{}, err
 	}
 
 	invocationID := fap.NewULID()
@@ -135,6 +132,18 @@ func (h *Hub) InvokeTool(ctx context.Context, agentID, tool, action string, args
 			return fap.ToolResult{}, ctx.Err()
 		}
 	}
+}
+
+// clientForCall picks the socket a call goes to. A phone action that runs in the
+// background may wake the phone for it (#3560).
+func (h *Hub) clientForCall(ctx context.Context, tool, action string) (*wsClient, error) {
+	if tool == tools.ClientDeviceTool && tools.PhoneActionWakes(action) {
+		return h.reachPhone(ctx, action)
+	}
+	if c := h.clientForTool(tool); c != nil {
+		return c, nil
+	}
+	return nil, h.noPhoneError()
 }
 
 // featureToolPrefix + a tool name is the ClientHello capability a client

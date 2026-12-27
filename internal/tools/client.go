@@ -83,6 +83,11 @@ var ErrNoCapableDevice = errors.New("app: no connected device can run this tool"
 // at all. It wraps ErrNoCapableDevice. app.ErrNoConnectedDevice is this value.
 var ErrNoAppDevice = fmt.Errorf("app: no app device is connected: %w", ErrNoCapableDevice)
 
+// ErrPhoneNotReached is returned by an AppInvoker when a phone was to be woken
+// for the action but did not connect in time. The action was not sent, and is
+// not sent later (#3560).
+var ErrPhoneNotReached = errors.New("the phone did not connect")
+
 // appToolInvokeTimeout bounds how long the server waits for a device tool.result
 // (including across "pending" keepalives). It MUST exceed the device's own hard
 // cap for tracking a task, so the device always sends a terminal result before
@@ -135,6 +140,11 @@ type clientActionSpec struct {
 	positional []string
 	join       bool
 	build      func(p *clientParams) (map[string]any, error)
+	// wakes: the action runs with the app in the background, so a call may wake a
+	// phone whose app is closed (#3560; Dick 2026-12-27: every such action).
+	// set_timer and open_url need the app on screen; set_alarm and klwp_image have
+	// push routes of their own.
+	wakes bool
 }
 
 // Ring duration bounds for ring_phone: a default when the agent gives none,
@@ -172,11 +182,11 @@ var healthTypes = []string{
 }
 
 var clientActions = []clientActionSpec{
-	{name: "tasker_list", usage: "tasker_list — the Tasker tasks the user allowlisted in the app",
+	{name: "tasker_list", wakes: true, usage: "tasker_list — the Tasker tasks the user allowlisted in the app",
 		build: func(p *clientParams) (map[string]any, error) {
 			return map[string]any{"task": "", "par1": "", "par2": ""}, nil
 		}},
-	{name: "tasker_perform", usage: "tasker_perform <task> [par1] [par2] — run an allowlisted Tasker task (%par1/%par2; JSON-stringify structured args into par1)",
+	{name: "tasker_perform", wakes: true, usage: "tasker_perform <task> [par1] [par2] — run an allowlisted Tasker task (%par1/%par2; JSON-stringify structured args into par1)",
 		positional: []string{"task", "par1", "par2"},
 		build: func(p *clientParams) (map[string]any, error) {
 			if strings.TrimSpace(p.Task) == "" {
@@ -206,7 +216,7 @@ var clientActions = []clientActionSpec{
 			}
 			return map[string]any{"seconds": secs, "label": p.Label}, nil
 		}},
-	{name: "call", usage: "call <number> — place a phone call at once (default off in the app)",
+	{name: "call", wakes: true, usage: "call <number> — place a phone call at once (default off in the app)",
 		positional: []string{"number"}, join: true,
 		build: func(p *clientParams) (map[string]any, error) {
 			n, err := checkPhoneNumber(p.Number)
@@ -215,7 +225,7 @@ var clientActions = []clientActionSpec{
 			}
 			return map[string]any{"number": n}, nil
 		}},
-	{name: "contact_lookup", usage: "contact_lookup <name> — contacts whose name contains it, with phone numbers and emails (default off in the app)",
+	{name: "contact_lookup", wakes: true, usage: "contact_lookup <name> — contacts whose name contains it, with phone numbers and emails (default off in the app)",
 		positional: []string{"name"}, join: true,
 		build: func(p *clientParams) (map[string]any, error) {
 			n := strings.TrimSpace(p.Name)
@@ -224,7 +234,7 @@ var clientActions = []clientActionSpec{
 			}
 			return map[string]any{"name": n}, nil
 		}},
-	{name: "clipboard", usage: "clipboard <text> — put the text on the phone's clipboard",
+	{name: "clipboard", wakes: true, usage: "clipboard <text> — put the text on the phone's clipboard",
 		positional: []string{"text"}, join: true,
 		build: func(p *clientParams) (map[string]any, error) {
 			if p.Text == nil || *p.Text == "" {
@@ -241,9 +251,9 @@ var clientActions = []clientActionSpec{
 			}
 			return map[string]any{"url": u}, nil
 		}},
-	{name: "location", usage: "location — the phone's position: latitude, longitude, accuracy and fix time (default off in the app)",
+	{name: "location", wakes: true, usage: "location — the phone's position: latitude, longitude, accuracy and fix time (default off in the app)",
 		build: func(p *clientParams) (map[string]any, error) { return map[string]any{}, nil }},
-	{name: "ring_phone", usage: fmt.Sprintf("ring_phone [seconds] — ring loudly, even on silent or vibrate (default %ds, at most %ds)", ringDefaultSeconds, ringMaxSeconds),
+	{name: "ring_phone", wakes: true, usage: fmt.Sprintf("ring_phone [seconds] — ring loudly, even on silent or vibrate (default %ds, at most %ds)", ringDefaultSeconds, ringMaxSeconds),
 		positional: []string{"seconds"},
 		build: func(p *clientParams) (map[string]any, error) {
 			secs, err := parseRingSeconds(p.Seconds)
@@ -252,9 +262,9 @@ var clientActions = []clientActionSpec{
 			}
 			return map[string]any{"seconds": secs}, nil
 		}},
-	{name: "read_notifications", usage: "read_notifications — the notifications in the phone's shade right now: app, title, text, time. No history (default off in the app)",
+	{name: "read_notifications", wakes: true, usage: "read_notifications — the notifications in the phone's shade right now: app, title, text, time. No history (default off in the app)",
 		build: func(p *clientParams) (map[string]any, error) { return map[string]any{}, nil }},
-	{name: "health", usage: fmt.Sprintf("health [type] [--from WHEN] [--to WHEN] [--limit N] — Health Connect data, newest first: steps, sleep, heart_rate, weight, exercise, nutrition and every other type; no type lists all %d and which are granted. WHEN is YYYY-MM-DD (phone local, --to inclusive) or RFC 3339; default the last %d days, %d records, at most %d (default off in the app)", len(healthTypes), healthDefaultDays, healthDefaultLimit, healthMaxLimit),
+	{name: "health", wakes: true, usage: fmt.Sprintf("health [type] [--from WHEN] [--to WHEN] [--limit N] — Health Connect data, newest first: steps, sleep, heart_rate, weight, exercise, nutrition and every other type; no type lists all %d and which are granted. WHEN is YYYY-MM-DD (phone local, --to inclusive) or RFC 3339; default the last %d days, %d records, at most %d (default off in the app)", len(healthTypes), healthDefaultDays, healthDefaultLimit, healthMaxLimit),
 		positional: []string{"type"},
 		build:      buildHealthArgs},
 	{name: KlwpImageAction, usage: "klwp_image <variable> --file <path> — show an image file from the server on the user's KLWP live wallpaper, where a KLWP bitmap formula $br(foci, <variable>)$ reads it; a new image replaces the last one for that variable; works with the app closed: if the phone does not answer in time, the result says \"waiting\" and until when (default off in the app)",
@@ -269,6 +279,13 @@ func clientActionByName(name string) (clientActionSpec, bool) {
 		}
 	}
 	return clientActionSpec{}, false
+}
+
+// PhoneActionWakes reports whether a call of this action may wake a phone whose
+// foci app is closed.
+func PhoneActionWakes(action string) bool {
+	spec, ok := clientActionByName(action)
+	return ok && spec.wakes
 }
 
 func clientActionNames() []string {
@@ -587,7 +604,8 @@ Actions:`)
 	}
 	b.WriteString(`
 The user switches each action on or off in the app (Settings > Advanced > Phone actions) and grants there the Android permission it needs; a switched-off or ungranted action is refused with an error saying so. Calls, contact lookup, location, read_notifications, health and klwp_image start switched off. Nothing prompts the user at call time.
-Returns the phone's result (what was done, or the data asked for), or an error string: no phone connected, a phone that cannot run the action (desktop app, or a phone app that needs an update), or a phone that did not answer in time.`)
+The foci app may be closed: a push wakes the phone. set_timer and open_url need the app on screen; set_alarm is then held until the app is opened.
+Returns the phone's result (what was done, or the data asked for), or an error string: no phone reached (nothing was done, and nothing runs later), a phone that cannot run the action (desktop app, or a phone app that needs an update), or a phone that did not answer in time.`)
 	return b.String()
 }
 
@@ -761,6 +779,8 @@ func clientInvokeError(action string, err error) error {
 	switch {
 	case errors.Is(err, ErrNoAppDevice):
 		return errNoPhoneConnected
+	case errors.Is(err, ErrPhoneNotReached):
+		return fmt.Errorf("the foci app is not connected and the phone could not be woken: %w. %s was not run and will not run later", err, action)
 	case errors.Is(err, errAppTooOld):
 		return fmt.Errorf("the foci app on the phone is too old for %s. Ask the user to update the foci app on their phone. Nothing was done", action)
 	case errors.Is(err, ErrNoCapableDevice):

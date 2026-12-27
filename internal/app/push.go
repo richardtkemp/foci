@@ -46,7 +46,8 @@ const (
 	// open the app, which creates it.
 	pushTypeAlarm = "alarm"
 	// pushTypeKlwpImage wakes a phone with no live socket for a held klwp_image
-	// (#3547). It carries nothing else: the phone reconnects and is told then.
+	// (#3547), or for any other phone action (#3560). It carries nothing else: the
+	// phone reconnects and is told then.
 	pushTypeKlwpImage = "klwp_image"
 )
 
@@ -56,7 +57,9 @@ const (
 const featureAlarmPush = "alarmPush"
 
 // featureKlwpImagePush is the ClientHello feature of an app that has the
-// klwp_image action and reconnects on a "klwp_image" push (#3547).
+// klwp_image action and reconnects on a "klwp_image" push (#3547). It then runs
+// whatever tool.invoke comes, so it is also the feature for every other phone
+// action's wake (#3560).
 const featureKlwpImagePush = "klwpImagePush"
 
 // featureReadWake is the ClientHello feature a client advertises when it
@@ -126,12 +129,12 @@ func (p *pushTokens) alarmPushTarget(exclude map[string]bool) (string, bool) {
 	return tok, ok
 }
 
-// klwpTarget is alarmPushTarget for a klwp_image wake, with the device's id.
+// klwpTarget is alarmPushTarget for a tool-call wake, with the device's id.
 func (p *pushTokens) klwpTarget(exclude map[string]bool) (deviceID, token string, ok bool) {
 	return p.newestTarget(p.klwpPush, exclude)
 }
 
-// klwpToken returns the token of one device, if it handles a klwp_image wake.
+// klwpToken returns the token of one device, if it handles a tool-call wake.
 func (p *pushTokens) klwpToken(deviceID string) (string, bool) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -648,9 +651,20 @@ func (p *fcmPusher) pushAlarm(args json.RawMessage, exclude map[string]bool) err
 // it. High priority: the phone may be dozing. FCM keeps one wake per phone, and
 // only while the image is held.
 func (p *fcmPusher) pushKlwpImage(token string, until time.Time) error {
+	return p.pushToolWake(token, pushTypeKlwpImage, until)
+}
+
+// pushPhoneCall wakes a phone for a phone action that waits until then (#3560).
+// The push is the one the phone knows from klwp_image. Its collapse key is its
+// own: this short-lived wake must not replace that of an image held for a day.
+func (p *fcmPusher) pushPhoneCall(token string, until time.Time) error {
+	return p.pushToolWake(token, "phone_call", until)
+}
+
+func (p *fcmPusher) pushToolWake(token, collapseKey string, until time.Time) error {
 	ttl := max(int64(time.Until(until).Seconds()), 0)
 	return p.sendDataSync(token, map[string]string{"type": pushTypeKlwpImage}, map[string]any{
-		"priority": "high", "collapse_key": pushTypeKlwpImage, "ttl": strconv.FormatInt(ttl, 10) + "s",
+		"priority": "high", "collapse_key": collapseKey, "ttl": strconv.FormatInt(ttl, 10) + "s",
 	})
 }
 

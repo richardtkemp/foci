@@ -256,10 +256,7 @@ func (h *Hub) SendKlwpImage(ctx context.Context, agentID, variable string, image
 	} else {
 		var ok bool
 		if deviceID, token, ok = h.klwpPushTarget(); !ok {
-			if len(h.snapshotClients()) == 0 {
-				return fap.ToolResult{}, ErrNoConnectedDevice
-			}
-			return fap.ToolResult{}, ErrNoLiveDevice
+			return fap.ToolResult{}, h.noPhoneError()
 		}
 	}
 	meta, err := h.blobs.put(image, kindForMIME(mimeType), "", mimeType)

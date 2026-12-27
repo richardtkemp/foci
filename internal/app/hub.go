@@ -84,10 +84,12 @@ type Hub struct {
 	mermaid  *mermaid.Renderer // POST /app/render/mermaid (#1980); shared with send_to_chat
 	tokens   *pushTokens
 	images   *heldImages // klwp_image images waiting for the phone (#3547)
-	pusher   *fcmPusher
-	devices  *deviceStore
-	authLim  *authLimiter
-	trust    *proxyTrust // trusted_proxies: whose X-Forwarded-For remoteIP honours (#3078)
+	// phoneWaits are the phone actions waiting for the phone to be reachable (#3560).
+	phoneWaits *phoneWaits
+	pusher     *fcmPusher
+	devices    *deviceStore
+	authLim    *authLimiter
+	trust      *proxyTrust // trusted_proxies: whose X-Forwarded-For remoteIP honours (#3078)
 
 	// askgw holds the pending ask-gateway prompts, shown app-wide (#2707).
 	askgw askgwPromptSet
@@ -417,6 +419,7 @@ func newHub(deps platform.ProviderDeps) *Hub {
 		batchPrompts:  make(map[string]*batchPrompt),
 		notifs:        make(map[string]*convBinding),
 		toolCalls:     newToolCallRegistry(),
+		phoneWaits:    newPhoneWaits(),
 		wizards:       make(map[string]*wizardSession),
 		wizardByScope: make(map[string]string),
 	}
@@ -4466,6 +4469,14 @@ func (c *wsClient) closeWithCode(code int, reason string) {
 	c.close()
 }
 
+// ping asks the peer for a pong now. It does not wait for a slow writer.
+func (c *wsClient) ping() {
+	if c.ws == nil { // only for in-memory test clients
+		return
+	}
+	safeGo("ws-ping", func() { _ = c.ws.WriteControl(websocket.PingMessage, nil, time.Now().Add(writeWait)) })
+}
+
 func (c *wsClient) writePump() {
 	ticker := time.NewTicker(pingPeriod)
 	defer ticker.Stop()
@@ -4497,6 +4508,7 @@ func (c *wsClient) readPump() {
 	_ = c.ws.SetReadDeadline(time.Now().Add(pongWait))
 	c.ws.SetPongHandler(func(string) error {
 		_ = c.ws.SetReadDeadline(time.Now().Add(pongWait))
+		c.hub.phoneWaits.heardFrom(c)
 		return nil
 	})
 	for {
