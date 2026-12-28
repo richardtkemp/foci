@@ -98,16 +98,14 @@ func TestSpawnRawToolAllowlist(t *testing.T) {
 	// These are safe within the file-tool sandbox (no shell access,
 	// no external communication, no sandbox escape).
 	allowedInRaw := map[string]bool{
-		"read":             true,
-		"write":            true,
-		"edit":             true,
-		"web_fetch":        true,
-		"web_search":       true,
-		"http_request":     true,
-		"memory_search":    true,
-		"bitwarden_search": true,
-		"bitwarden_unlock": true,
-		"remind":           true,
+		"read":          true,
+		"write":         true,
+		"edit":          true,
+		"web_fetch":     true,
+		"web_search":    true,
+		"http_request":  true,
+		"memory_search": true,
+		"remind":        true,
 	}
 
 	// Register every tool that exists in the real system.
@@ -117,7 +115,7 @@ func TestSpawnRawToolAllowlist(t *testing.T) {
 		"read", "write", "edit",
 		"web_fetch", "web_search", "http_request",
 		"memory_search", "scratchpad", "todo",
-		"bitwarden_search", "bitwarden_unlock",
+
 		"send_to_chat", "send_to_session",
 		"remind", "spawn", "whoami", "close_session",
 	}

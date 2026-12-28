@@ -229,9 +229,10 @@ Manage secrets. **User only**: type it in chat; the agent cannot call it.
 - `/secrets hosts <section> clear` — remove all allowed hosts
 
 ### `/bitwarden <subcommand>`
-Bitwarden vault integration. **User only**: type it in chat; the agent cannot call it.
-- `/bitwarden setup` — check prerequisites (bw CLI, bitwarden system user), attempt to create user if missing
-- `/bitwarden status` — show current state: enabled/disabled, item count, cache age, unlocked secrets
+Your Bitwarden vault ([BITWARDEN.md](BITWARDEN.md)). **User only**: type it in chat; the agent cannot call it. Linux only. The set-up and the removal run in dialogs of the foci app, whatever chat the command came from.
+- `/bitwarden setup` — enter your email address, master password and 2FA code. Needs `bitwarden.server_url`
+- `/bitwarden status` — open the vault and say whether that worked
+- `/bitwarden remove` — forget the login and delete the vault copy
 
 ---
 

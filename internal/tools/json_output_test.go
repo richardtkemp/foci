@@ -73,7 +73,7 @@ func TestHTTPRequestJSONOutput(t *testing.T) {
 	}))
 	defer srv.Close()
 	newTool := func(ceiling int64) *Tool {
-		return NewHTTPRequestTool(nil, nil, t.TempDir(), func() int { return 0 }, func() int64 { return 1 << 20 }, func() int64 { return ceiling }, func() int64 { return 0 }, nil, 0640)
+		return NewHTTPRequestTool(nil, t.TempDir(), func() int { return 0 }, func() int64 { return 1 << 20 }, func() int64 { return ceiling }, func() int64 { return 0 }, nil, 0640)
 	}
 
 	t.Run("inline", func(t *testing.T) {

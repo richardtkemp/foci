@@ -144,7 +144,7 @@ func TestSetSecretNames(t *testing.T) {
 	}
 
 	// Set secret names
-	b.SetSecretNames([]string{"anthropic.setup_token", "github.pat"}, false)
+	b.SetSecretNames([]string{"anthropic.setup_token", "github.pat"})
 
 	blocks = b.SystemBlocks()
 	// Should have 2 blocks: IDENTITY + secrets
@@ -173,7 +173,7 @@ func TestSetSecretNamesCacheInvalidation(t *testing.T) {
 	count1 := len(blocks1)
 
 	// Set secret names — should invalidate cache
-	b.SetSecretNames([]string{"my.secret"}, false)
+	b.SetSecretNames([]string{"my.secret"})
 
 	blocks2 := b.SystemBlocks()
 	count2 := len(blocks2)
@@ -190,7 +190,7 @@ func TestSecretsBlockIsLast(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "B.md"), []byte("Be kind."), 0644)
 
 	b := NewBootstrap(dir, []string{"A.md", "B.md"})
-	b.SetSecretNames([]string{"secret.key"}, false)
+	b.SetSecretNames([]string{"secret.key"})
 
 	blocks := b.SystemBlocks()
 	if len(blocks) != 3 {
@@ -239,7 +239,7 @@ func TestReloadInvalidatesSecretCache(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "A.md"), []byte("content"), 0644)
 
 	b := NewBootstrap(dir, []string{"A.md"})
-	b.SetSecretNames([]string{"my.key"}, false)
+	b.SetSecretNames([]string{"my.key"})
 
 	// Build cache with secrets
 	blocks1 := b.SystemBlocks()
@@ -437,9 +437,9 @@ func TestSectionSizesEmpty(t *testing.T) {
 	}
 }
 
-// TestBuildSecretsBlock_NoSecretsNoBitwarden tests buildSecretsBlock with no secrets
-func TestBuildSecretsBlock_NoSecretsNoBitwarden(t *testing.T) {
-	block := buildSecretsBlock([]string{}, false)
+// TestBuildSecretsBlock_NoSecrets tests buildSecretsBlock with no secrets
+func TestBuildSecretsBlock_NoSecrets(t *testing.T) {
+	block := buildSecretsBlock([]string{})
 
 	if block.Type != "text" {
 		t.Errorf("Type = %q, want text", block.Type)
@@ -452,7 +452,7 @@ func TestBuildSecretsBlock_NoSecretsNoBitwarden(t *testing.T) {
 // TestBuildSecretsBlock_WithSecrets tests buildSecretsBlock with secret names
 func TestBuildSecretsBlock_WithSecrets(t *testing.T) {
 	secretNames := []string{"anthropic.api_key", "openai.token", "custom.secret"}
-	block := buildSecretsBlock(secretNames, false)
+	block := buildSecretsBlock(secretNames)
 
 	if block.Type != "text" {
 		t.Errorf("Type = %q, want text", block.Type)
@@ -467,34 +467,6 @@ func TestBuildSecretsBlock_WithSecrets(t *testing.T) {
 	}
 }
 
-// TestBuildSecretsBlock_WithBitwarden tests buildSecretsBlock with Bitwarden
-func TestBuildSecretsBlock_WithBitwarden(t *testing.T) {
-	block := buildSecretsBlock([]string{}, true)
-
-	if !strings.Contains(block.Text, "Bitwarden") {
-		t.Errorf("Text should mention Bitwarden, got %q", block.Text)
-	}
-	if !strings.Contains(block.Text, "bitwarden_search") {
-		t.Errorf("Text should mention bitwarden_search, got %q", block.Text)
-	}
-}
-
-// TestBuildSecretsBlock_WithSecretsAndBitwarden tests buildSecretsBlock with both
-func TestBuildSecretsBlock_WithSecretsAndBitwarden(t *testing.T) {
-	secretNames := []string{"api.key"}
-	block := buildSecretsBlock(secretNames, true)
-
-	if !strings.Contains(block.Text, "api.key") {
-		t.Errorf("Text should contain api.key")
-	}
-	if !strings.Contains(block.Text, "Bitwarden") {
-		t.Errorf("Text should contain Bitwarden")
-	}
-	if !strings.Contains(block.Text, "\n\n") {
-		t.Errorf("Text should have separator between sections")
-	}
-}
-
 // TestSystemBlocks_AllFiles tests SystemBlocks when all files are loaded
 func TestSystemBlocks_AllFiles(t *testing.T) {
 	dir := t.TempDir()
@@ -506,7 +478,7 @@ func TestSystemBlocks_AllFiles(t *testing.T) {
 	b := NewBootstrap(dir, []string{"A.md", "B.md", "C.md"})
 
 	// Set secret names to trigger secrets block
-	b.SetSecretNames([]string{"api.key"}, false)
+	b.SetSecretNames([]string{"api.key"})
 
 	blocks := b.SystemBlocks()
 

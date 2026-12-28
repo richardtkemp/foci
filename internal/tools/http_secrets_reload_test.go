@@ -53,7 +53,7 @@ func TestHTTPRequestSecretAddedToFileWithoutRestart(t *testing.T) {
 	}
 	agentStore := store.ForAgent("alpha")
 
-	tool := NewHTTPRequestTool(agentStore, nil, "", func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 0 }, func() int64 { return 0 }, nil, 0640)
+	tool := NewHTTPRequestTool(agentStore, "", func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 0 }, func() int64 { return 0 }, nil, 0640)
 	params, _ := json.Marshal(map[string]interface{}{
 		"url":             srv.URL,
 		"method":          "GET",

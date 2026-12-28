@@ -668,13 +668,6 @@ func (cfg *Config) Validate(knownBackends []string) error {
 		{"http", "graceful_shutdown_timeout", cfg.HTTP.GracefulShutdownTimeout},
 		{"sessions", "archive_after", cfg.Sessions.ArchiveAfter},
 	}
-	if cfg.Bitwarden.Enabled {
-		durations = append(durations,
-			durationEntry{"bitwarden", "refresh_interval", cfg.Bitwarden.RefreshInterval},
-			durationEntry{"bitwarden", "secret_ttl", cfg.Bitwarden.SecretTTL},
-			durationEntry{"bitwarden", "cleanup_interval", cfg.Bitwarden.CleanupInterval},
-		)
-	}
 	for name, ep := range cfg.Endpoints {
 		if ep.HTTPTimeout != "" {
 			durations = append(durations, durationEntry{"endpoints." + name, "http_timeout", ep.HTTPTimeout})

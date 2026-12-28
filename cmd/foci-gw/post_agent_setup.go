@@ -196,7 +196,7 @@ func setupMemoryGuard(agents *agentRegistry, cfg *config.Config, secretValues fu
 			}
 		},
 		func(s string) string {
-			// Each agent's own redaction covers its unlocked Bitwarden values.
+			// Each agent's own redaction first: it covers what that agent holds.
 			for _, inst := range agents.All() {
 				s = inst.ag.RedactUserCommand(s)
 			}

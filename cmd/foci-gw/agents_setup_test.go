@@ -102,7 +102,7 @@ func TestSetupRedactionFollowsFileWhileSecretsListStays(t *testing.T) {
 	setupRedaction(ag, p, agentStore)
 
 	bs := workspace.NewBootstrap(p.acfg.Workspace, nil)
-	bs.SetSecretNames(agentStore.Names(), p.bwStore != nil)
+	bs.SetSecretNames(agentStore.Names())
 	before := bs.SystemBlocks()
 
 	if err := os.WriteFile(path, []byte("[old]\nkey = \"oldvalue1\"\n[newsec]\nkey = \"addedLater99\"\n"), 0600); err != nil {

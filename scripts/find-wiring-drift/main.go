@@ -51,7 +51,7 @@ const (
 // entry is one parsed tree line.
 type entry struct {
 	line int
-	name string   // package as written, e.g. "secrets/bitwarden"
+	name string   // package as written, e.g. "tools/shell"
 	deps []string // dep tokens as written; empty = claims no foci deps
 }
 

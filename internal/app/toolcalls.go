@@ -52,8 +52,8 @@ type toolCallEmitter struct {
 }
 
 // newToolCallEmitter builds the emitter for one turn. agentRedact is the
-// agent's own secret-value redaction (agent.Agent.Redact, the secrets store and
-// Bitwarden values; nil = none configured). The generic credential patterns the
+// agent's own secret-value redaction (agent.Agent.Redact, the secrets store;
+// nil = none configured). The generic credential patterns the
 // trace exporter strips (telemetry.Redactor) run after it, so a token shape no
 // store knows about is still scrubbed.
 func newToolCallEmitter(b *convBinding, audience *fap.DisplayAudience, agentRedact func(string) string) *toolCallEmitter {

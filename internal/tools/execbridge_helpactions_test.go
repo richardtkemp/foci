@@ -48,7 +48,7 @@ func TestRemindHelpOmitsTodoFlagActions(t *testing.T) {
 // so carried todo's action lists in `foci_http_request --help`.
 func TestHTTPRequestHelpOmitsTodoFlagActions(t *testing.T) {
 	t.Parallel()
-	tool := NewHTTPRequestTool(nil, nil, "", func() int { return 0 }, func() int64 { return 0 }, func() int64 { return 0 }, func() int64 { return 0 }, nil, 0640)
+	tool := NewHTTPRequestTool(nil, "", func() int { return 0 }, func() int64 { return 0 }, func() int64 { return 0 }, func() int64 { return 0 }, nil, 0640)
 	help := generateHelpText(tool)
 	for _, flag := range []string{"--body", "--query"} {
 		if line := helpFlagLine(t, help, flag); strings.Contains(line, "[actions:") {
@@ -115,7 +115,7 @@ func TestShellFuncBodiesOmitTodoFlagActions(t *testing.T) {
 	if body := generateShellFunc(testRemindTool(t)); strings.Contains(body, "[actions:") {
 		t.Errorf("foci_remind shell function (generic path) embeds foci_todo's [actions: ...] annotation in its --help text:\n%s", body)
 	}
-	tool := NewHTTPRequestTool(nil, nil, "", func() int { return 0 }, func() int64 { return 0 }, func() int64 { return 0 }, func() int64 { return 0 }, nil, 0640)
+	tool := NewHTTPRequestTool(nil, "", func() int { return 0 }, func() int64 { return 0 }, func() int64 { return 0 }, func() int64 { return 0 }, nil, 0640)
 	if body := generateShellFunc(tool); strings.Contains(body, "[actions:") {
 		t.Errorf("foci_http_request shell function (hand-rolled path) embeds foci_todo's [actions: ...] annotation in its --help text:\n%s", body)
 	}

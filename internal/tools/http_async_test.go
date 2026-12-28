@@ -23,7 +23,7 @@ func TestHTTPRequestAutoBackgroundFast(t *testing.T) {
 	defer srv.Close()
 
 	var called bool
-	tool := NewHTTPRequestTool(nil, nil, "", func() int { return 5 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 0 }, func() int64 { return 0 }, NewAsyncNotifier(func(sk, msg, replyTo, trigger string, _ *AgentOrigin) {
+	tool := NewHTTPRequestTool(nil, "", func() int { return 5 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 0 }, func() int64 { return 0 }, NewAsyncNotifier(func(sk, msg, replyTo, trigger string, _ *AgentOrigin) {
 		called = true
 	}), 0640)
 
@@ -103,7 +103,7 @@ func TestHTTPRequestAutoBackgroundSlow(t *testing.T) {
 
 	completeCh := make(chan string, 1)
 	fc := clock.NewFake()
-	tool := NewHTTPRequestTool(nil, nil, "", func() int { return 1 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 0 }, func() int64 { return 0 }, NewAsyncNotifier(func(sk, msg, replyTo, trigger string, _ *AgentOrigin) {
+	tool := NewHTTPRequestTool(nil, "", func() int { return 1 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 0 }, func() int64 { return 0 }, NewAsyncNotifier(func(sk, msg, replyTo, trigger string, _ *AgentOrigin) {
 		completeCh <- msg
 	}).WithClock(fc), 0640)
 
@@ -154,7 +154,7 @@ func TestHTTPRequestAutoBackgroundSessionKey(t *testing.T) {
 	}
 	ch := make(chan result, 1)
 	fc := clock.NewFake()
-	tool := NewHTTPRequestTool(nil, nil, "", func() int { return 1 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 0 }, func() int64 { return 0 }, NewAsyncNotifier(func(sk, msg, replyTo, trigger string, _ *AgentOrigin) {
+	tool := NewHTTPRequestTool(nil, "", func() int { return 1 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 0 }, func() int64 { return 0 }, NewAsyncNotifier(func(sk, msg, replyTo, trigger string, _ *AgentOrigin) {
 		ch <- result{sk, msg}
 	}).WithClock(fc), 0640)
 
@@ -199,7 +199,7 @@ func TestHTTPRequestExplicitBackground(t *testing.T) {
 	defer srv.Close()
 
 	completeCh := make(chan string, 1)
-	tool := NewHTTPRequestTool(nil, nil, "", func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 0 }, func() int64 { return 0 }, NewAsyncNotifier(func(sk, msg, replyTo, trigger string, _ *AgentOrigin) {
+	tool := NewHTTPRequestTool(nil, "", func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 0 }, func() int64 { return 0 }, NewAsyncNotifier(func(sk, msg, replyTo, trigger string, _ *AgentOrigin) {
 		completeCh <- msg
 	}), 0640)
 
@@ -237,7 +237,7 @@ func TestHTTPRequestBackgroundNoNotifier(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	tool := NewHTTPRequestTool(nil, nil, "", func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 0 }, func() int64 { return 0 }, nil, 0640)
+	tool := NewHTTPRequestTool(nil, "", func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 0 }, func() int64 { return 0 }, nil, 0640)
 
 	params, _ := json.Marshal(map[string]interface{}{
 		"url":        srv.URL,
@@ -264,7 +264,7 @@ func TestHTTPRequestBackgroundSpilledBodyNamesFile(t *testing.T) {
 	defer srv.Close()
 
 	completeCh := make(chan string, 1)
-	tool := NewHTTPRequestTool(nil, nil, t.TempDir(), func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 0 }, func() int64 { return 100 }, NewAsyncNotifier(func(sk, msg, replyTo, trigger string, _ *AgentOrigin) {
+	tool := NewHTTPRequestTool(nil, t.TempDir(), func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 0 }, func() int64 { return 100 }, NewAsyncNotifier(func(sk, msg, replyTo, trigger string, _ *AgentOrigin) {
 		completeCh <- msg
 	}), 0640)
 

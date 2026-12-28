@@ -35,7 +35,7 @@ func TestBuildSystemBlocks_SkillsLast(t *testing.T) {
 			// extra trailing block (the secrets note) after the character
 			// files — the realistic shape of the "last bootstrap block" that
 			// skills must still end up after.
-			bs.SetSecretNames([]string{"FOO"}, false)
+			bs.SetSecretNames([]string{"FOO"})
 
 			a := &Agent{
 				Bootstrap:     bs,

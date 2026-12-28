@@ -38,8 +38,8 @@ func TestToolTable_PerPathSets(t *testing.T) {
 	wantAPI := []string{
 		"shell", "tmux", "browser", "read", "write", "edit", "summary",
 		"http_request", "web_search", "web_fetch", "memory_search",
-		"scratchpad", "todo", "task_list", "bitwarden_search",
-		"bitwarden_unlock", "mcp", "send_to_chat", "send_to_session", "broadcast",
+		"scratchpad", "todo", "task_list",
+		"mcp", "send_to_chat", "send_to_session", "broadcast",
 		"ask", "spawn", "spawn_send", "spawn_status", "spawn_stop", "spawn_kill", "send_to_spawner",
 		"depth_fanout", "depth_report", "depth_claims", "depth_status",
 		"remind", "client",
@@ -112,8 +112,8 @@ func TestToolTable_APISet(t *testing.T) {
 		"spawn_send": true, "spawn_status": true, "spawn_stop": true, "spawn_kill": true, "send_to_spawner": true,
 		"set_session_alias": true, "whoami": true, "compact_session": true,
 	}
-	// task_list and bitwarden need their stores; taskListStore/bwStore are left
-	// nil here, so those rows are intentionally absent from `want`.
+	// task_list needs its store; taskListStore is left
+	// nil here, so that row is intentionally absent from `want`.
 	if tmuxAvailable(nil) {
 		want["tmux"] = true
 	}

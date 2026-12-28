@@ -335,7 +335,6 @@ func (s *sharedAgentSetup) finalize(ag *agent.Agent, fp finalizeParams) *agentIn
 		client:              fp.client,
 		clientProvider:      fp.clientProvider,
 		store:               p.store,
-		bwStore:             p.bwStore,
 		startTime:           p.startTime,
 		todoStore:           p.todoStore,
 		registry:            fp.registry,

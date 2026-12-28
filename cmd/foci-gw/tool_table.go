@@ -190,7 +190,7 @@ func exploreReadTool(d *toolDeps) *tools.Tool {
 var toolTable = []toolEntry{
 	{name: "shell", paths: pathAPI, build: func(d *toolDeps) *tools.Tool {
 		live := d.p.resolvedLive
-		return shell.NewExecTool(d.agentStore, d.p.bwStore, func() int { return live.Load().Tools.ExecAutoBackground }, d.notifier,
+		return shell.NewExecTool(d.agentStore, func() int { return live.Load().Tools.ExecAutoBackground }, d.notifier,
 			d.p.acfg.Workspace, d.registry, func() int64 { return int64(live.Load().Summary.MaxResultChars) }, d.p.cfg.Tools.TempDir,
 			execExtraEnv(d.p), d.p.cfg.Tools.ExecDefaultTimeout)
 	}},
@@ -260,7 +260,7 @@ var toolTable = []toolEntry{
 	{name: "http_request", paths: pathBoth, build: func(d *toolDeps) *tools.Tool {
 		fileMode, _ := config.ParseFileMode(d.p.cfg.FileMode)
 		live := d.p.resolvedLive
-		return tools.NewHTTPRequestTool(d.agentStore, d.p.bwStore, d.p.cfg.Tools.TempDir,
+		return tools.NewHTTPRequestTool(d.agentStore, d.p.cfg.Tools.TempDir,
 			func() int { return live.Load().Tools.ExecAutoBackground },
 			func() int64 { return live.Load().Tools.MaxUploadFileSize },
 			func() int64 { return live.Load().Tools.HTTPMaxSpillBytes },
@@ -314,11 +314,6 @@ var toolTable = []toolEntry{
 				}
 			})
 		}},
-
-	{name: "bitwarden_search", paths: pathAPI, enabled: func(d *toolDeps) bool { return d.p.bwStore != nil },
-		build: func(d *toolDeps) *tools.Tool { return tools.NewBitwardenSearchTool(d.p.bwStore) }},
-	{name: "bitwarden_unlock", paths: pathAPI, enabled: func(d *toolDeps) bool { return d.p.bwStore != nil },
-		build: func(d *toolDeps) *tools.Tool { return tools.NewBitwardenUnlockTool(d.p.bwStore) }},
 
 	{name: "mcp", paths: pathAPI, build: func(d *toolDeps) *tools.Tool {
 		// The manager is always created (and returned via out.mcpMgr); only the

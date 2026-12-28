@@ -24,8 +24,6 @@ predicate isPersistenceMethod(Method m) {
 predicate isKnownEphemeralStruct(StructType st) {
   // Warning queue buckets - time-windowed suppression
   st.getName() = "Queue" or
-  // Bitwarden cache - security by design (TTL expiry)
-  st.hasQualifiedName("foci/internal/secrets/bitwarden", "Store") or
   // Last message store - convenience feature
   st.getName() = "LastMessageStore" or
   // Bot manager - runtime registry

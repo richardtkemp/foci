@@ -48,7 +48,7 @@ Fewer moving parts means fewer surprises. Secret management follows the same pri
 
 **Cache-first architecture** — Built around Anthropic's prompt cache. Character files form a stable prefix, session branching shares cached context, and the system actively avoids invalidation. More work per dollar. [→ docs](docs/CACHING.md)
 
-**OS-level secret isolation** — Secrets are readable only by a dedicated group. Child processes have that group dropped. Domain-locked, output-redacted, with optional Bitwarden vault integration. [→ docs](docs/SECRETS.md)
+**OS-level secret isolation** — Secrets are readable only by a dedicated group. Child processes have that group dropped. Domain-locked, output-redacted. Your Bitwarden vault can sit behind a system user of its own. [→ docs](docs/SECRETS.md)
 
 **Tool result guard** — Large tool outputs are truncated *before* entering context, with full results saved to disk. Cache stays intact, context window stays clean.
 
@@ -106,7 +106,7 @@ Fewer moving parts means fewer surprises. Secret management follows the same pri
 | **Groq API key** | Voice input (Whisper STT) | Free tier |
 | **Brave Search API key** | `web_search` tool | Free tier |
 | **edge-tts + ffmpeg** | Voice output (TTS) | `pip install edge-tts` |
-| **Bitwarden CLI** | Dynamic secret management | [docs/BITWARDEN.md](docs/BITWARDEN.md) |
+| **Bitwarden CLI** | Hold your Bitwarden vault | [docs/BITWARDEN.md](docs/BITWARDEN.md) |
 
 See [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) for full details.
 
@@ -140,7 +140,7 @@ See [docs/DEPENDENCIES.md](docs/DEPENDENCIES.md) for full details.
 
 - [MEMORY.md](docs/MEMORY.md) — Memory system (search, formation, consolidation)
 - [SECRETS.md](docs/SECRETS.md) — Secret management
-- [BITWARDEN.md](docs/BITWARDEN.md) — Bitwarden vault integration
+- [BITWARDEN.md](docs/BITWARDEN.md) — your Bitwarden vault, out of reach of agents
 - [FACET.md](docs/FACET.md) — Parallel conversations (session forking)
 - [SESSION_KEYS.md](docs/SESSION_KEYS.md) — Session key format and lifecycle
 - [NUDGE.md](docs/NUDGE.md) — Mid-turn behavioral reminders

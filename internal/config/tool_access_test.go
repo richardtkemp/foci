@@ -76,12 +76,12 @@ func TestToolAccess_EmptyAgentAllowMeansAllTools(t *testing.T) {
 // and agent lists, so an agent cannot lift a globally denied tool, and that
 // deny is applied after allow.
 func TestToolAccess_DenyIsUnion(t *testing.T) {
-	rt := resolvedToolsFor(t, `deny_tools = ["bitwarden_search", "browser"]`,
+	rt := resolvedToolsFor(t, `deny_tools = ["web_search", "browser"]`,
 		`allow_tools = ["browser", "todo"]`+"\n"+`deny_tools = ["browser", "shell"]`)
-	if !slices.Equal(rt.DenyTools, []string{"bitwarden_search", "browser", "shell"}) {
+	if !slices.Equal(rt.DenyTools, []string{"web_search", "browser", "shell"}) {
 		t.Errorf("DenyTools = %v, want the de-duplicated union", rt.DenyTools)
 	}
-	for name, want := range map[string]bool{"bitwarden_search": false, "browser": false, "shell": false, "todo": true, "whoami": false} {
+	for name, want := range map[string]bool{"web_search": false, "browser": false, "shell": false, "todo": true, "whoami": false} {
 		if got := rt.ToolPermitted(name); got != want {
 			t.Errorf("ToolPermitted(%s) = %v, want %v", name, got, want)
 		}

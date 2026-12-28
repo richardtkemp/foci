@@ -3,7 +3,6 @@ package shell
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -14,7 +13,6 @@ import (
 	"foci/internal/clock"
 	"foci/internal/procx"
 	"foci/internal/secrets"
-	"foci/internal/secrets/bitwarden"
 	"foci/internal/tools"
 	"foci/internal/tools/spill"
 	"foci/internal/usercmd"
@@ -27,7 +25,6 @@ import (
 // The agent's own shell tool is untouched and keeps all its checks.
 type UserRunner struct {
 	Store          *secrets.Store
-	Bitwarden      *bitwarden.Store
 	WorkDir        string
 	Registry       *tools.Registry // foci_* shell functions; nil = none
 	SpillThreshold func() int64    // [summary] max_result_chars; <=0 = defaultSpillThreshold
@@ -145,7 +142,7 @@ func shellStartsCommand(word string) bool {
 
 // Redact scrubs secret values from text, exactly as shell tool output is.
 func (r *UserRunner) Redact(text string) string {
-	return redactSecrets(text, r.Store, r.Bitwarden)
+	return redactSecrets(text, r.Store)
 }
 
 // CheckJob refuses a shell job's command (#3286) as the shell tool refuses it:
@@ -185,20 +182,9 @@ func (r *UserRunner) RunFor(ctx context.Context, script string, timeout time.Dur
 		}
 	}
 
-	cmd := script
-	if r.Bitwarden != nil {
-		resolved, err := r.Bitwarden.Resolve(cmd)
-		if err != nil {
-			res.State = usercmd.StateFailed
-			res.Detail = r.Redact(fmt.Sprintf("resolve bitwarden secrets: %v", err))
-			return res
-		}
-		cmd = resolved
-	}
-
 	runCtx, stop := r.withLimit(ctx, res.Timeout)
 	defer stop()
-	out, err := runForeground(runCtx, cmd, false, r.WorkDir, r.Registry, "combined", st, r.SpillTempDir, r.ExtraEnv)
+	out, err := runForeground(runCtx, script, false, r.WorkDir, r.Registry, "combined", st, r.SpillTempDir, r.ExtraEnv)
 	if err != nil {
 		res.State = usercmd.StateFailed
 		res.Detail = r.Redact(err.Error())

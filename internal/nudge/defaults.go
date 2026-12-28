@@ -15,26 +15,24 @@ var (
 )
 
 var toolDescriptions = map[string]string{
-	"shell":            "run commands",
-	"tmux":             "manage terminal sessions",
-	"browser":          "headless browser control",
-	"read":             "read file contents",
-	"write":            "create or overwrite files",
-	"edit":             "find-replace in files",
-	"summary":          "summarize files via fast model",
-	"http_request":     "HTTP calls with secret resolution",
-	"web_search":       "search the web",
-	"web_fetch":        "fetch URL as markdown",
-	"memory_search":    "search memory and conversation history",
-	"scratchpad":       "persistent working notes surviving compaction",
-	"todo":             "task management",
-	"task_list":        "track current work items",
-	"remind":           "defer a thought for later with scheduled surfacing",
-	"send_to_chat":     "proactive messages to user",
-	"send_to_session":  "cross-session messaging",
-	"spawn":            "create sub-agents for parallel work",
-	"bitwarden_search": "search credential vault",
-	"bitwarden_unlock": "unlock credential vault item",
+	"shell":           "run commands",
+	"tmux":            "manage terminal sessions",
+	"browser":         "headless browser control",
+	"read":            "read file contents",
+	"write":           "create or overwrite files",
+	"edit":            "find-replace in files",
+	"summary":         "summarize files via fast model",
+	"http_request":    "HTTP calls with secret resolution",
+	"web_search":      "search the web",
+	"web_fetch":       "fetch URL as markdown",
+	"memory_search":   "search memory and conversation history",
+	"scratchpad":      "persistent working notes surviving compaction",
+	"todo":            "task management",
+	"task_list":       "track current work items",
+	"remind":          "defer a thought for later with scheduled surfacing",
+	"send_to_chat":    "proactive messages to user",
+	"send_to_session": "cross-session messaging",
+	"spawn":           "create sub-agents for parallel work",
 }
 
 // toolOrder defines a stable display order for tool descriptions.
@@ -44,7 +42,6 @@ var toolOrder = []string{
 	"http_request", "web_search", "web_fetch",
 	"memory_search", "scratchpad", "todo", "task_list", "remind",
 	"send_to_chat", "send_to_session", "spawn",
-	"bitwarden_search", "bitwarden_unlock",
 }
 
 // SkillSummary holds a skill's name and description for default nudge generation.

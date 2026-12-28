@@ -16,7 +16,6 @@ import (
 	"foci/internal/log"
 	"foci/internal/procx"
 	"foci/internal/secrets"
-	"foci/internal/secrets/bitwarden"
 	"foci/internal/tools"
 	"foci/internal/tools/spill"
 )
@@ -80,7 +79,7 @@ func execPreamble() string {
 // (0 = use default 15000). spillTempDir is the directory for overflow files.
 // extraEnv is a list of additional KEY=VALUE environment variables injected
 // into every child process (e.g. FOCI_ADDR, FOCI_API_KEY).
-func NewExecTool(store *secrets.Store, bwStore *bitwarden.Store, autoBackgroundSecs func() int, notifier *tools.AsyncNotifier, workDir string, registry *tools.Registry, spillThreshold func() int64, spillTempDir string, extraEnv []string, defaultTimeoutSec int) *tools.Tool {
+func NewExecTool(store *secrets.Store, autoBackgroundSecs func() int, notifier *tools.AsyncNotifier, workDir string, registry *tools.Registry, spillThreshold func() int64, spillTempDir string, extraEnv []string, defaultTimeoutSec int) *tools.Tool {
 	return &tools.Tool{
 		Name:        "shell",
 		Description: "Run a shell command and return its output. pipefail, nounset, and failglob are set. Use timeout to set a generous limit on execution time, or set background=true for persistent processes (tmux, daemons) that should survive after the call. {{secret:}} templates may be used but only inside foci_http_request arguments. Most tools are available as foci_$toolname shell functions. You will find foci_send_to_chat and foci_summarize especially useful.",
@@ -112,12 +111,12 @@ func NewExecTool(store *secrets.Store, bwStore *bitwarden.Store, autoBackgroundS
 			if st <= 0 {
 				st = defaultSpillThreshold
 			}
-			return execCommand(ctx, params, store, bwStore, autoBackgroundSecs(), notifier, workDir, registry, st, spillTempDir, extraEnv, defaultTimeoutSec)
+			return execCommand(ctx, params, store, autoBackgroundSecs(), notifier, workDir, registry, st, spillTempDir, extraEnv, defaultTimeoutSec)
 		},
 	}
 }
 
-func execCommand(ctx context.Context, params json.RawMessage, store *secrets.Store, bwStore *bitwarden.Store, autoBackgroundSecs int, notifier *tools.AsyncNotifier, workDir string, registry *tools.Registry, spillThreshold int64, spillTempDir string, extraEnv []string, defaultTimeoutSec int) (tools.ToolResult, error) {
+func execCommand(ctx context.Context, params json.RawMessage, store *secrets.Store, autoBackgroundSecs int, notifier *tools.AsyncNotifier, workDir string, registry *tools.Registry, spillThreshold int64, spillTempDir string, extraEnv []string, defaultTimeoutSec int) (tools.ToolResult, error) {
 	p, err := tools.UnmarshalParams[struct {
 		Command    string `json:"command"`
 		Timeout    int    `json:"timeout"`
@@ -143,15 +142,6 @@ func execCommand(ctx context.Context, params json.RawMessage, store *secrets.Sto
 	if err := checkSecretTemplates(cmd); err != nil {
 		return tools.ToolResult{}, err
 	}
-	// Resolve bitwarden secret templates (approval-gated, safe for exec)
-	if bwStore != nil {
-		resolved, err := bwStore.Resolve(cmd)
-		if err != nil {
-			return tools.ToolResult{}, fmt.Errorf("resolve bitwarden secrets: %w", err)
-		}
-		cmd = resolved
-	}
-
 	// Config [tools] exec_default_timeout; <=0 falls back to the built-in 30s.
 	dts := defaultTimeoutSec
 	if dts <= 0 {
@@ -163,37 +153,31 @@ func execCommand(ctx context.Context, params json.RawMessage, store *secrets.Sto
 
 	// For explicit background mode, use the original direct approach (no bridge)
 	if p.Background {
-		return execDirect(ctx, cmd, p.Command, timeout, true, store, bwStore, workDir, nil, p.OutputMode, spillThreshold, spillTempDir, extraEnv)
+		return execDirect(ctx, cmd, p.Command, timeout, true, store, workDir, nil, p.OutputMode, spillThreshold, spillTempDir, extraEnv)
 	}
 
 	// Auto-background: if threshold is set and notifier is available,
 	// start the command and wait with a timer
 	if autoBackgroundSecs > 0 && notifier != nil {
 		sk := tools.SessionKeyFromContext(ctx)
-		return execWithAutoBackground(ctx, cmd, p.Command, timeout, store, bwStore, autoBackgroundSecs, notifier, sk, workDir, registry, p.OutputMode, spillThreshold, spillTempDir, extraEnv)
+		return execWithAutoBackground(ctx, cmd, p.Command, timeout, store, autoBackgroundSecs, notifier, sk, workDir, registry, p.OutputMode, spillThreshold, spillTempDir, extraEnv)
 	}
 
-	return execDirect(ctx, cmd, p.Command, timeout, false, store, bwStore, workDir, registry, p.OutputMode, spillThreshold, spillTempDir, extraEnv)
+	return execDirect(ctx, cmd, p.Command, timeout, false, store, workDir, registry, p.OutputMode, spillThreshold, spillTempDir, extraEnv)
 }
 
-// checkSecretTemplates blocks regular secret templates — secrets must not reach
-// child processes. Bitwarden secrets (bw.*) are allowed because they're
-// approval-gated via aisudo. Secret refs inside foci_http_request args are also
-// allowed — the template is passed as a literal string to the tool server which
+// checkSecretTemplates blocks secret templates — secrets must not reach child
+// processes. Secret refs inside foci_http_request args are allowed — the template is passed as a literal string to the tool server which
 // resolves it safely.
 func checkSecretTemplates(cmd string) error {
-	if refs := secrets.FindSecretRefs(cmd); refs != nil {
-		for _, ref := range refs {
-			if !bitwarden.IsBitwardenRef(ref) && !allSecretRefsInHTTPRequestScope(cmd) {
-				return fmt.Errorf("{{secret:}} templates are not allowed in exec — use the http_request tool or foci_http_request shell function instead")
-			}
-		}
+	if len(secrets.FindSecretRefs(cmd)) > 0 && !allSecretRefsInHTTPRequestScope(cmd) {
+		return fmt.Errorf("{{secret:}} templates are not allowed in exec — use the http_request tool or foci_http_request shell function instead")
 	}
 	return nil
 }
 
 // execDirect runs a command and waits for completion (original behavior).
-func execDirect(ctx context.Context, cmd, displayCmd string, timeout time.Duration, background bool, store *secrets.Store, bwStore *bitwarden.Store, workDir string, registry *tools.Registry, outputMode string, spillThreshold int64, spillTempDir string, extraEnv []string) (tools.ToolResult, error) {
+func execDirect(ctx context.Context, cmd, displayCmd string, timeout time.Duration, background bool, store *secrets.Store, workDir string, registry *tools.Registry, outputMode string, spillThreshold int64, spillTempDir string, extraEnv []string) (tools.ToolResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -203,11 +187,11 @@ func execDirect(ctx context.Context, cmd, displayCmd string, timeout time.Durati
 	}
 
 	if outputMode == "separated" {
-		result := tools.TextResult(formatSeparatedResult(out.stdout.String(), out.stderr.String(), out.err, store, bwStore))
+		result := tools.TextResult(formatSeparatedResult(out.stdout.String(), out.stderr.String(), out.err, store))
 		applySpillResult(&result, out.stdout, out.stderr, nil)
 		return result, nil
 	}
-	result := tools.TextResult(formatResult(out.combined.String(), out.err, ctx, timeout, displayCmd, store, bwStore))
+	result := tools.TextResult(formatResult(out.combined.String(), out.err, ctx, timeout, displayCmd, store))
 	applySpillResult(&result, nil, nil, out.combined)
 	return result, nil
 }
@@ -294,7 +278,7 @@ func runForeground(ctx context.Context, cmd string, background bool, workDir str
 
 // execWithAutoBackground starts a command and returns early if it exceeds the threshold.
 // The command continues running and results are delivered via notifier to the originating session.
-func execWithAutoBackground(ctx context.Context, cmd, displayCmd string, timeout time.Duration, store *secrets.Store, bwStore *bitwarden.Store, thresholdSecs int, notifier *tools.AsyncNotifier, sessionKey, workDir string, registry *tools.Registry, outputMode string, spillThreshold int64, spillTempDir string, extraEnv []string) (tools.ToolResult, error) {
+func execWithAutoBackground(ctx context.Context, cmd, displayCmd string, timeout time.Duration, store *secrets.Store, thresholdSecs int, notifier *tools.AsyncNotifier, sessionKey, workDir string, registry *tools.Registry, outputMode string, spillThreshold int64, spillTempDir string, extraEnv []string) (tools.ToolResult, error) {
 	// Use a separate context for tracking (not for killing the process)
 	cmdCtx, cmdCancel := context.WithTimeout(context.Background(), timeout)
 
@@ -362,11 +346,11 @@ func execWithAutoBackground(ctx context.Context, cmd, displayCmd string, timeout
 
 	formatExecResult := func() tools.ToolResult {
 		if outputMode == "separated" {
-			result := tools.TextResult(formatSeparatedResult(stdoutSpill.String(), stderrSpill.String(), cmdErr, store, bwStore))
+			result := tools.TextResult(formatSeparatedResult(stdoutSpill.String(), stderrSpill.String(), cmdErr, store))
 			applySpillResult(&result, stdoutSpill, stderrSpill, nil)
 			return result
 		}
-		result := tools.TextResult(formatResult(combinedSpill.String(), cmdErr, cmdCtx, timeout, displayCmd, store, bwStore))
+		result := tools.TextResult(formatResult(combinedSpill.String(), cmdErr, cmdCtx, timeout, displayCmd, store))
 		applySpillResult(&result, nil, nil, combinedSpill)
 		return result
 	}
@@ -522,20 +506,17 @@ func applySpillResult(result *tools.ToolResult, stdoutSpill, stderrSpill, combin
 	}
 }
 
-// redactSecrets removes sensitive information from output using available stores.
-func redactSecrets(output string, store *secrets.Store, bwStore *bitwarden.Store) string {
+// redactSecrets removes sensitive information from output using the store.
+func redactSecrets(output string, store *secrets.Store) string {
 	if store != nil {
 		output = store.Redact(output)
-	}
-	if bwStore != nil {
-		output = bwStore.Redact(output)
 	}
 	return output
 }
 
 // formatResult formats command output with error info, truncation, and redaction.
-func formatResult(output string, err error, ctx context.Context, timeout time.Duration, displayCmd string, store *secrets.Store, bwStore *bitwarden.Store) string {
-	result := redactSecrets(output, store, bwStore)
+func formatResult(output string, err error, ctx context.Context, timeout time.Duration, displayCmd string, store *secrets.Store) string {
+	result := redactSecrets(output, store)
 
 	if err != nil {
 		if ctx.Err() != nil {
@@ -555,9 +536,9 @@ type separatedOutput struct {
 }
 
 // formatSeparatedResult returns a JSON object with stdout, stderr, and exit_code.
-func formatSeparatedResult(stdout, stderr string, err error, store *secrets.Store, bwStore *bitwarden.Store) string {
-	stdout = redactSecrets(stdout, store, bwStore)
-	stderr = redactSecrets(stderr, store, bwStore)
+func formatSeparatedResult(stdout, stderr string, err error, store *secrets.Store) string {
+	stdout = redactSecrets(stdout, store)
+	stderr = redactSecrets(stderr, store)
 
 	code := 0
 	if err != nil {

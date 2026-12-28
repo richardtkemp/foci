@@ -509,32 +509,11 @@ format = "deepgram-flux"   # key: deepgram.api_key
 
 ### `[bitwarden]`
 
-Bitwarden vault integration. Provides dynamic, approval-gated access to vault credentials via the `bw` CLI running as a dedicated `bitwarden` system user through aisudo.
+Your Bitwarden vault. The login is not configuration: you enter it in the foci app with `/bitwarden setup`. See [BITWARDEN.md](BITWARDEN.md).
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| `enabled` | bool | `false` | Enable Bitwarden integration. Requires `bw` CLI installed and session file configured. |
-| `session_file` | string | `"/home/bitwarden/.bw_session"` | Path to BW session token file. Read by the bitwarden user at execution time — foci never reads this file. |
-| `refresh_interval` | string | `"15m"` | How often to refresh vault item metadata. Go duration format. |
-| `secret_ttl` | string | `"30m"` | How long unlocked passwords stay cached before requiring re-approval. Go duration format. |
-| `cleanup_interval` | string | `"1m"` | How often to purge expired cached values. Go duration format. |
-
-Two-tier security model:
-- **`bw list items`** runs via `sudo -u bitwarden sh -c 'export BW_SESSION=$(cat FILE) && bw list items'` (allowlisted in aisudo, auto-approved)
-- **`bw get password <id>`** runs via the same wrapper (requires Telegram approval via aisudo)
-
-The bitwarden user reads its own session file at each invocation — foci never sees the session token. This means vault re-locks are handled gracefully (just update the session file).
-
-Example:
-```toml
-[bitwarden]
-enabled = true
-session_file = "/home/bitwarden/.bw_session"
-refresh_interval = "15m"
-secret_ttl = "30m"
-```
-
-See [SECRETS.md](SECRETS.md) for the full security model and URI-based host validation.
+| `server_url` | string | — | Address of your Bitwarden or Vaultwarden server, `https://` included. `/bitwarden setup` logs in to it. Live; a change needs a new set-up. Global only: one vault per host. |
 
 ### `mcp.toml`
 
@@ -1319,7 +1298,7 @@ Global defaults set in `[tools]`, overridable per-agent via `[agents.tools]`. Pe
 
 `allow_tools` and `deny_tools` decide which **foci tools** each agent gets, on every backend: the native tools of an API agent, and the `foci_*` shell functions (exec bridge) of a Claude Code, opencode or codex agent. With neither set anywhere, every agent keeps every tool, exactly as before.
 
-- Entries are foci tool names — `ask`, `bitwarden_search`, `bitwarden_unlock`, `browser`, `client`, `close_session`, `compact_session`, `depth_claims`, `depth_fanout`, `depth_report`, `depth_status`, `edit`, `http_request`, `mcp`, `memory_search`, `read`, `remind`, `scratchpad`, `send_to_chat`, `send_to_session`, `set_session_alias`, `shell`, `spawn`, `spawn_send`, `spawn_status`, `summary`, `task_list`, `tmux`, `todo`, `web_fetch`, `web_search`, `whoami`, `write` — not the `foci_`-prefixed shell-function names. Matching is exact and case-sensitive; no globs.
+- Entries are foci tool names — `ask`, `browser`, `client`, `close_session`, `compact_session`, `depth_claims`, `depth_fanout`, `depth_report`, `depth_status`, `edit`, `http_request`, `mcp`, `memory_search`, `read`, `remind`, `scratchpad`, `send_to_chat`, `send_to_session`, `set_session_alias`, `shell`, `spawn`, `spawn_send`, `spawn_status`, `summary`, `task_list`, `tmux`, `todo`, `web_fetch`, `web_search`, `whoami`, `write` — not the `foci_`-prefixed shell-function names. Matching is exact and case-sensitive; no globs.
 - **Allow:** the agent's `allow_tools` if it sets one, else the global one. Empty means no allowlist.
 - **Deny:** the union of the global and the agent's `deny_tools`, applied after allow.
 - A withheld tool is never built (a denied `web_search` with `search_provider = "anthropic"` adds no server-side tool; a denied `browser` starts no browser; a denied `mcp` loads no MCP config) and appears nowhere: not in the tool list, the `shell` tool's function list, spawned sub-agents, the delegated `foci_*` functions or their auto-approve rules, or the environment block's Foci Shell Tools list. A direct exec-bridge call to it is refused as an unknown tool.
@@ -1328,12 +1307,12 @@ Global defaults set in `[tools]`, overridable per-agent via `[agents.tools]`. Pe
 
 ```toml
 [tools]
-deny_tools = ["bitwarden_search", "bitwarden_unlock"]   # no agent gets bitwarden
+deny_tools = ["browser"]   # no agent gets the browser
 
 [[agents]]
 id = "public"
 [agents.tools]
-allow_tools = ["web_search", "web_fetch", "todo", "whoami"]   # only these (bitwarden is still denied globally)
+allow_tools = ["web_search", "web_fetch", "todo", "whoami"]   # only these (the browser is still denied globally)
 deny_tools = ["send_to_session"]
 ```
 

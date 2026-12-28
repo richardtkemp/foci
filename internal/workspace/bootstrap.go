@@ -33,7 +33,6 @@ type Bootstrap struct {
 	dir           string
 	fileOrder     []string
 	secretNames   []string // available secret names for {{secret:NAME}} templates
-	hasBitwarden  bool     // bitwarden integration is enabled
 	cached        []provider.SystemBlock
 	cachedNames   []string               // source filename for each cached block (parallel to cached)
 	cachedWithSec []provider.SystemBlock // cached blocks with secrets injected
@@ -52,13 +51,11 @@ func NewBootstrap(dir string, fileOrder []string) *Bootstrap {
 }
 
 // SetSecretNames sets the available secret names to be injected into system blocks.
-// Names should be sorted alphabetically. When hasBitwarden is true, a note about
-// bitwarden availability is appended to the secrets block.
-func (b *Bootstrap) SetSecretNames(names []string, hasBitwarden bool) {
+// Names should be sorted alphabetically.
+func (b *Bootstrap) SetSecretNames(names []string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.secretNames = names
-	b.hasBitwarden = hasBitwarden
 	b.cachedWithSec = nil // invalidate cache so it's regenerated with new secrets
 }
 
@@ -78,8 +75,8 @@ func (b *Bootstrap) SystemBlocks() []provider.SystemBlock {
 	copy(blocks, b.cached)
 
 	// Inject secrets block if we have secret names or bitwarden
-	if len(b.secretNames) > 0 || b.hasBitwarden {
-		secretsBlock := buildSecretsBlock(b.secretNames, b.hasBitwarden)
+	if len(b.secretNames) > 0 {
+		secretsBlock := buildSecretsBlock(b.secretNames)
 		blocks = append(blocks, secretsBlock)
 	}
 
@@ -87,16 +84,10 @@ func (b *Bootstrap) SystemBlocks() []provider.SystemBlock {
 }
 
 // buildSecretsBlock creates a system block listing available secrets
-func buildSecretsBlock(names []string, hasBitwarden bool) provider.SystemBlock {
+func buildSecretsBlock(names []string) provider.SystemBlock {
 	var text string
 	if len(names) > 0 {
 		text = "Available secrets for {{secret:NAME}} templates in http_request headers/body: " + strings.Join(names, ", ")
-	}
-	if hasBitwarden {
-		if text != "" {
-			text += "\n\n"
-		}
-		text += "Bitwarden vault is available. Use bitwarden_search to find items, then bitwarden_unlock to unlock a specific item (requires administrator approval). Once unlocked, reference with {{secret:bw.ITEM_ID}} in http_request. Host validation uses the vault item's URI fields."
 	}
 	return provider.SystemBlock{
 		Type: "text",

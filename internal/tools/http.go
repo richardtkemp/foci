@@ -18,7 +18,6 @@ import (
 	"strings"
 
 	"foci/internal/secrets"
-	"foci/internal/secrets/bitwarden"
 	"foci/internal/tempdir"
 	"foci/internal/tools/spill"
 )
@@ -41,7 +40,7 @@ type fileAttachment struct {
 // preview in the result and spills the full body (up to this cap) to disk (0 = 50MB default).
 // maxResultChars is the agent's max_result_chars tool-result guard; it bounds that inline
 // preview so a large text body can't flood the context (0 = no guard, 1MB preview).
-func NewHTTPRequestTool(store *secrets.Store, bwStore *bitwarden.Store, tempDir string, autoBackgroundSecs func() int, maxUploadFileSize, maxSpillBytes, maxResultChars func() int64, notifier *AsyncNotifier, fileMode os.FileMode, opts ...FileOpt) *Tool {
+func NewHTTPRequestTool(store *secrets.Store, tempDir string, autoBackgroundSecs func() int, maxUploadFileSize, maxSpillBytes, maxResultChars func() int64, notifier *AsyncNotifier, fileMode os.FileMode, opts ...FileOpt) *Tool {
 	scope := newFileScope(fileScope{store: store}, opts)
 	return &Tool{
 		Name:        "http_request",
@@ -138,12 +137,12 @@ func NewHTTPRequestTool(store *secrets.Store, bwStore *bitwarden.Store, tempDir 
 			"required": ["url"]
 		}`),
 		Execute: func(ctx context.Context, params json.RawMessage) (ToolResult, error) {
-			return executeHTTPRequest(ctx, params, store, bwStore, tempDir, autoBackgroundSecs(), maxUploadFileSize(), maxSpillBytes(), maxResultChars(), notifier, fileMode, scope)
+			return executeHTTPRequest(ctx, params, store, tempDir, autoBackgroundSecs(), maxUploadFileSize(), maxSpillBytes(), maxResultChars(), notifier, fileMode, scope)
 		},
 	}
 }
 
-func executeHTTPRequest(ctx context.Context, params json.RawMessage, store *secrets.Store, bwStore *bitwarden.Store, tempDir string, autoBackgroundSecs int, maxUploadFileSize, maxSpillBytes, maxResultChars int64, notifier *AsyncNotifier, fileMode os.FileMode, fs fileScope) (ToolResult, error) {
+func executeHTTPRequest(ctx context.Context, params json.RawMessage, store *secrets.Store, tempDir string, autoBackgroundSecs int, maxUploadFileSize, maxSpillBytes, maxResultChars int64, notifier *AsyncNotifier, fileMode os.FileMode, fs fileScope) (ToolResult, error) {
 	p, err := UnmarshalParams[struct {
 		URL              string            `json:"url"`
 		Method           string            `json:"method"`
@@ -209,7 +208,7 @@ func executeHTTPRequest(ctx context.Context, params json.RawMessage, store *secr
 	}
 
 	// Validate params and resolve secrets
-	resolved, err := validateAndResolveSecrets(SessionKeyFromContext(ctx), p.URL, p.Method, p.Body, p.BodyFile, headers, p.FormFields, p.Files, maxUploadFileSize, store, bwStore)
+	resolved, err := validateAndResolveSecrets(SessionKeyFromContext(ctx), p.URL, p.Method, p.Body, p.BodyFile, headers, p.FormFields, p.Files, maxUploadFileSize, store)
 	if err != nil {
 		return ToolResult{}, err
 	}
@@ -307,7 +306,7 @@ func executeHTTPRequest(ctx context.Context, params json.RawMessage, store *secr
 			return ToolResult{}, fmt.Errorf("request failed: %w", err)
 		}
 		defer func() { _ = resp.Body.Close() }()
-		return processHTTPResponse(SessionKeyFromContext(ctx), resp, p.URL, p.Method, p.SaveTo, p.SaveFromJSONPath, p.IncludeHeaders, WantsJSON(ctx), p.MaxResponseBytes, maxSpillBytes, maxResultChars, tempDir, store, bwStore, extraRedact, fileMode)
+		return processHTTPResponse(SessionKeyFromContext(ctx), resp, p.URL, p.Method, p.SaveTo, p.SaveFromJSONPath, p.IncludeHeaders, WantsJSON(ctx), p.MaxResponseBytes, maxSpillBytes, maxResultChars, tempDir, store, extraRedact, fileMode)
 	}
 
 	displayURL := formatDisplayURL(p.URL, p.Method)
@@ -328,7 +327,7 @@ func executeHTTPRequest(ctx context.Context, params json.RawMessage, store *secr
 // tool call, background notifier — sees the same default; it used to be an
 // exec-bridge-only strip, which left the flag out of the schema and the shell
 // --help (#1817).
-func processHTTPResponse(sessionKey string, resp *http.Response, reqURL, method, saveTo, saveFromJSONPath string, includeHeaders, asJSON bool, maxResponseBytes, maxSpillBytes, maxResultChars int64, tempDir string, store *secrets.Store, bwStore *bitwarden.Store, extraRedact []string, fileMode os.FileMode) (ToolResult, error) {
+func processHTTPResponse(sessionKey string, resp *http.Response, reqURL, method, saveTo, saveFromJSONPath string, includeHeaders, asJSON bool, maxResponseBytes, maxSpillBytes, maxResultChars int64, tempDir string, store *secrets.Store, extraRedact []string, fileMode os.FileMode) (ToolResult, error) {
 	if fileMode == 0 {
 		fileMode = 0640
 	}
@@ -361,17 +360,14 @@ func processHTTPResponse(sessionKey string, resp *http.Response, reqURL, method,
 		return f.Chmod(mode)
 	}
 
-	// redactSecrets applies both secret stores' redaction. It covers the header
+	// redactSecrets applies the secret store's redaction. It covers the header
 	// block AND the inline body preview — before 2026-09-01 only the body was
 	// covered, so a resolved {{secret:}} echoed back in a response header
-	// printed raw. extraRedact carries request-derived secret forms the stores
+	// printed raw. extraRedact carries request-derived secret forms the store
 	// cannot know, such as an encoded basic_auth credential (#2141).
 	redactSecrets := func(s string) string {
 		if store != nil {
 			s = store.Redact(s)
-		}
-		if bwStore != nil {
-			s = bwStore.Redact(s)
 		}
 		for _, v := range extraRedact {
 			s = strings.ReplaceAll(s, v, "[REDACTED]")

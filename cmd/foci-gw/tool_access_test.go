@@ -14,7 +14,6 @@ import (
 	"foci/internal/agent"
 	"foci/internal/config"
 	"foci/internal/memory"
-	"foci/internal/secrets/bitwarden"
 	"foci/internal/tools"
 )
 
@@ -51,7 +50,6 @@ func fullToolParams(t *testing.T, c toolAccessCase) setupParams {
 	p.braveKey = "stub-key"
 	p.scratchpadStore = &memory.Scratchpad{}
 	p.memBackends = map[string]memory.Searcher{"stub": nil}
-	p.bwStore = &bitwarden.Store{}
 	p.resolved.Browser.Enabled = true
 	p.resolved.Tools.SearchProvider = "brave"
 	return p
@@ -152,19 +150,19 @@ func TestToolAccess_GlobalAllowAppliesWithoutAgentList(t *testing.T) {
 }
 
 // TestToolAccess_GlobalDenySurvivesAgentDeny proves deny is the union: global
-// deny [bitwarden_search] plus agent deny [browser] withholds both on the API
+// deny [web_search] plus agent deny [browser] withholds both on the API
 // path, while the rest of the set is untouched.
 func TestToolAccess_GlobalDenySurvivesAgentDeny(t *testing.T) {
 	t.Parallel()
-	p := fullToolParams(t, toolAccessCase{globalDeny: []string{"bitwarden_search"}, agentDeny: []string{"browser"}})
+	p := fullToolParams(t, toolAccessCase{globalDeny: []string{"web_search"}, agentDeny: []string{"browser"}})
 	r, _ := registerFor(p, pathAPI)
 	got := registeredNames(r)
-	for _, withheld := range []string{"bitwarden_search", "browser"} {
+	for _, withheld := range []string{"web_search", "browser"} {
 		if slices.Contains(got, withheld) {
 			t.Errorf("%s registered despite deny: %v", withheld, got)
 		}
 	}
-	if !slices.Contains(got, "bitwarden_unlock") || !slices.Contains(got, "shell") {
+	if !slices.Contains(got, "web_fetch") || !slices.Contains(got, "shell") {
 		t.Errorf("deny removed more than it named: %v", got)
 	}
 }

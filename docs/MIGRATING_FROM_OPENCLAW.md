@@ -170,7 +170,7 @@ The agent discovers tools automatically — you don't need to teach it tool name
 | **Scratchpad** | Working notes that survive compaction. The agent keeps its working state across context resets. |
 | **Reminders** | Deferred messages — by duration, date, or "tomorrow". Injected into context when due. |
 | **Low-cost summarization** | `summary` tool calls Haiku to extract information from files without loading them into the main context window. |
-| **Bitwarden vault** | Search vault items, unlock specific entries with admin approval via Telegram buttons. Credentials cached with configurable TTL. |
+| **Bitwarden vault** | foci can hold your Bitwarden account behind a system user of its own. You set it up in the foci app. |
 | **Memory search** | FTS5/Bleve full-text search across memory files and conversation history, with per-source weighting and date filtering. |
 | **Tool result guard** | Oversized tool output is auto-summarized via Haiku to preserve meaningful context while conserving tokens. Configurable: `max_result_chars` (threshold, default 15k), `max_summary_chars` (ceiling, default 300k), `auto_summarise` (on/off). OpenClaw has a separate `contextPruning` system that trims old tool results based on cache TTL — different approach to the same problem. |
 | **Mid-turn nudges** | Behavioral rules extracted from character files and injected between tool calls — targeted reminders to keep important rules fresh. |

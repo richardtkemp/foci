@@ -22,7 +22,6 @@ foci's **own** general-purpose tools, which a CC agent gets from CC instead:
 - Every spawn checks its backend's plan allowance first. It is refused with less than `[tools] spawn_reserve_percent` (default 10%) left, unless `use_reserve=true`.
 - **`scratchpad`** — working-notes store (only if configured).
 - **`task_list`** — structured task items (only if configured).
-- **`bitwarden_search` / `bitwarden_unlock`** — vault access (only if configured).
 - **`mcp`** — call tools exposed by connected MCP servers.
 
 ## Shared tools (also on the backend, as shell functions)

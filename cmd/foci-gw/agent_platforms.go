@@ -21,13 +21,12 @@ import (
 )
 
 var (
-	agentLog     = log.NewComponentLogger("agent")
-	askLog       = log.NewComponentLogger("ask")
-	askgwLog     = log.NewComponentLogger("askgw")
-	bitwardenLog = log.NewComponentLogger("bitwarden")
-	branchLog    = log.NewComponentLogger("branch")
-	configLog    = log.NewComponentLogger("config")
-	httpLog      = log.
+	agentLog  = log.NewComponentLogger("agent")
+	askLog    = log.NewComponentLogger("ask")
+	askgwLog  = log.NewComponentLogger("askgw")
+	branchLog = log.NewComponentLogger("branch")
+	configLog = log.NewComponentLogger("config")
+	httpLog   = log.
 
 		// wireAgentPlatformCallbacks wires notification callbacks from the agent to all
 		// platform connections. Uses the Messaging facade for fan-out — zero platform-specific types.

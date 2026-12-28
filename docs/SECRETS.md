@@ -221,7 +221,6 @@ With this config:
 - `{{secret:custom.api_key}}` in headers: **allowed** (always)
 - `{{secret:custom.api_key}}` in body: **allowed** (listed in `allowed_in_body`)
 - `{{secret:custom.other_key}}` in body: **blocked** (not listed)
-- Bitwarden secrets in body: **always blocked** (no per-item config mechanism)
 
 **Managing via `/secrets`:**
 - `/secrets body <section>` — view current allowed_in_body
@@ -237,7 +236,7 @@ With this config:
 - **Host validation** — before sending, each secret's target URL is checked against `allowed_hosts`. Requests to unlisted hosts are rejected.
 - **Userinfo defense** — URLs like `https://api.example.com@evil.com/steal` are detected. The tool uses `url.Parse().Hostname()` which returns `evil.com`, not `api.example.com`.
 - **Redirect blocking** — when secrets are present, cross-domain redirects are blocked. A server at `api.example.com` cannot redirect to `evil.com` to capture credentials.
-- **Body restriction** — secrets resolve only in headers by default. Body/body_file/form_fields require the key to be listed in `allowed_in_body`. Bitwarden secrets are never permitted in bodies.
+- **Body restriction** — secrets resolve only in headers by default. Body/body_file/form_fields require the key to be listed in `allowed_in_body`.
 - **Response redaction** — secret values in the inline response body and the header block are replaced with `[REDACTED]`, so a credential the server echoes back does not appear in the result. This covers a body of any size: the file a large body spills to is scrubbed too. A text body saved with `save_to` is scrubbed the same way. A binary body (a `save_to` of a binary content type, a decoded `save_from_json_path` data URI, or an auto-saved binary response) cannot be scrubbed without corrupting it: if it holds a secret value, the request fails, no file is written, and the error names no value (see [Where output is redacted](#where-output-is-redacted)).
 - **Case-insensitive host matching** — per RFC 4343, host comparison is case-insensitive.
 

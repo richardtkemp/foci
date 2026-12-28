@@ -172,7 +172,7 @@ func TestHTTPRequestBinarySaveWithSecretRefused(t *testing.T) {
 		srv := saveEchoServer(t, "application/octet-stream", body)
 		tmp := t.TempDir()
 		store := writeTestSecrets(t, "[custom]\napi_key = \""+saveRedactSecret+"\"\nallowed_hosts = [\"127.0.0.1\"]\n")
-		tool := NewHTTPRequestTool(store, nil, tmp, func() int { return 0 }, func() int64 { return 50 << 20 }, func() int64 { return 4 << 20 }, func() int64 { return 0 }, nil, 0640)
+		tool := NewHTTPRequestTool(store, tmp, func() int { return 0 }, func() int64 { return 50 << 20 }, func() int64 { return 4 << 20 }, func() int64 { return 0 }, nil, 0640)
 		params, _ := json.Marshal(map[string]any{"url": srv.URL})
 		_, err := tool.Execute(context.Background(), params)
 		if err == nil || !strings.Contains(err.Error(), "secret") {

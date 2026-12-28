@@ -108,7 +108,6 @@ func (e *agentEnv) buildAgent(acfg config.AgentConfig) *agentInstance {
 		clientProvider:  e.clients,
 		sessions:        e.si.sessions,
 		store:           e.sec.store,
-		bwStore:         e.sec.bwStore,
 		memBackends:     am.backends,
 		memSources:      func() map[string]memory.SourceConfig { return e.mem.sourcesFor(acfg.ID) },
 		convReader:      e.mem.convReader,

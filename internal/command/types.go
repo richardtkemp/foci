@@ -168,9 +168,8 @@ type CommandContext struct {
 	ModelMetaFn func(model string) modelinfo.ModelMeta
 
 	// Secrets
-	SecretsStore     SecretsStore       // interface defined in command package
-	BitwardenStore   BitwardenStoreInfo // interface defined in command package
-	BitwardenEnabled bool
+	SecretsStore SecretsStore     // interface defined in command package
+	Bitwarden    BitwardenManager // interface defined in command package; nil = unavailable
 
 	// Agent listing (dynamic — returns current running agents)
 	AgentListFn func() []AgentInfo

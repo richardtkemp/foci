@@ -297,8 +297,6 @@ Tools are Go functions registered at compile time. No dynamic loading, no plugin
 - `send_to_chat` — send proactive Telegram messages and media. `send_as` parameter controls file type: `"document"` (default), `"voice"`, `"video"`, `"photo"`, `"audio"`, `"animation"` (GIF). With `send_as="voice"` and text (no file_path), synthesizes speech via TTS and sends as a voice note.
 - `send_to_session` — inject a message into another session (cross-session communication). `reply_to` param: `"caller"` (default) routes response back to calling session, `"session"` sends response to the target session's own Telegram chat
 - `todo` — manage a per-agent task list (add, list, complete, remove) with priority ordering
-- `bitwarden_search` — search Bitwarden vault items by name/URI/folder (metadata only, no passwords)
-- `bitwarden_unlock` — unlock a vault item (requires admin approval via aisudo/Telegram), caches for TTL
 - `http_request` — HTTP client with file saves, binary handling, multipart uploads, and auto-background support
 - `task_list` — manage cross-session task tracking
 - `ask` — ask the user a question with structured options (backend-agnostic, async, no 4-item cap)
@@ -621,7 +619,7 @@ Config: `[keepalive]`, `[background]`, and `[reflection]` sections. See [docs/HE
 
 ## Secrets
 
-Secrets never pass through agent context. The agent cannot read, echo, or exfiltrate credentials. See [docs/SECRETS.md](docs/SECRETS.md) for the full security model, OS-level protection, domain locking, Bitwarden integration, and setup instructions.
+Secrets never pass through agent context. The agent cannot read, echo, or exfiltrate credentials. See [docs/SECRETS.md](docs/SECRETS.md) for the full security model, OS-level protection, domain locking, and setup instructions.
 
 ### Principle
 Credentials are loaded once at startup into process memory. Built-in integrations (Anthropic, Telegram, Brave Search) use them directly from Go structs. The agent interacts with tools, tools use credentials internally — the agent never constructs auth headers or sees token values.
@@ -637,9 +635,7 @@ Resolution order: agent-specific value wins over global. Keys not overridden in 
   - Available secret names are injected into the system prompt at startup so the agent can discover what's available
   - Per-agent overrides add or replace names visible to that agent
   - Unresolved secret references in shell commands are errors (not silently passed through)
-- If bitwarden is enabled, the agent knows it can search the vault and request unlocks
-  - The agent never sees password values — only template references `{{secret:bw.ID}}`
-- How to reference them: `{{secret:NAME}}` (static) or `{{secret:bw.UUID}}` (bitwarden)
+- How to reference them: `{{secret:NAME}}`
 - Nothing about their values
 
 ## Concurrency & Interrupts

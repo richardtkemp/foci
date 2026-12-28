@@ -1,25 +1,19 @@
 package main
 
 import (
-	"time"
-
 	"foci/internal/config"
 	"foci/internal/log"
 	"foci/internal/procx"
 	"foci/internal/secrets"
-	"foci/internal/secrets/bitwarden"
 	"foci/internal/tools"
 )
 
 type secretsResult struct {
 	store      *secrets.Store
-	bwStore    *bitwarden.Store
 	httpAPIKey string
-	cleanup    func()
 }
 
-// initSecrets loads secrets.toml, runs security checks, generates the HTTP API key,
-// and sets up bitwarden (if enabled).
+// initSecrets loads secrets.toml, runs security checks and generates the HTTP API key.
 func initSecrets(configPath string, cfg *config.Config) secretsResult {
 	// Load secrets (from secrets.toml alongside config file)
 	secretsPath := secrets.PathFor(configPath)
@@ -90,42 +84,8 @@ func initSecrets(configPath string, cfg *config.Config) secretsResult {
 		}
 	}
 
-	// Bitwarden store (optional)
-	var bwStore *bitwarden.Store
-	var cleanup func()
-	if cfg.Bitwarden.Enabled {
-		secretTTL, _ := time.ParseDuration(cfg.Bitwarden.SecretTTL)
-		bwExec := &bitwarden.DefaultExecutor{SessionFile: cfg.Bitwarden.SessionFile}
-		bwStore = bitwarden.New(bwExec, secretTTL)
-
-		if err := bwStore.Refresh(); err != nil {
-			mainLog.Errorf("bitwarden initial refresh: %v", err)
-		} else {
-			mainLog.Infof("bitwarden: loaded %d vault items", bwStore.ItemCount())
-		}
-
-		// Background refresh ticker
-		refreshInterval, _ := time.ParseDuration(cfg.Bitwarden.RefreshInterval)
-		go func() {
-			ticker := time.NewTicker(refreshInterval)
-			defer ticker.Stop()
-			for range ticker.C {
-				if err := bwStore.Refresh(); err != nil {
-					bitwardenLog.Warnf("background refresh: %v", err)
-				}
-			}
-		}()
-
-		// Background cleanup of expired values
-		cleanupInterval, _ := time.ParseDuration(cfg.Bitwarden.CleanupInterval)
-		bwStore.StartCleanup(cleanupInterval)
-		cleanup = bwStore.Close
-	}
-
 	return secretsResult{
 		store:      store,
-		bwStore:    bwStore,
 		httpAPIKey: httpAPIKey,
-		cleanup:    cleanup,
 	}
 }

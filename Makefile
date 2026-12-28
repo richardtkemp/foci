@@ -133,7 +133,7 @@ include mk/remote.mk
 # below); adding another is a one-word change here, not a copy of the rule.
 # Defined ABOVE .PHONY because .PHONY expands its prerequisites immediately —
 # referencing it before this assignment would silently expand to nothing.
-SIMPLE_BINS := foci-gw foci foci-call foci-cc-hook foci-codex-hook
+SIMPLE_BINS := foci-gw foci foci-call foci-cc-hook foci-codex-hook foci-bitwarden
 
 # Run right after acquiring /tmp/heavy in every NON-gradle heavy target: stops this
 # user's idle Gradle/Kotlin daemons, which outlive a foci-client build's hold on the
@@ -963,7 +963,8 @@ ASKGW_GROUP   ?= foci-askgw
 SERVICE_NAME  ?= foci
 SERVICE_FILE  := /etc/systemd/system/$(SERVICE_NAME).service
 SECRETS_FILE  := $(FOCI_HOME)/config/secrets.toml
-DEPLOY_BINS   := foci-gw foci foci-call foci-cc-hook foci-codex-hook
+BITWARDEN_USER ?= bitwarden
+DEPLOY_BINS   := foci-gw foci foci-call foci-cc-hook foci-codex-hook foci-bitwarden
 
 # Base PATH baked into the unit (shellenv layers the operator dotfile env on top
 # at startup): FOCI_HOME/.local/bin, FOCI_HOME/bin, plus the standard system dirs
@@ -1001,7 +1002,7 @@ WIZARD_ARGS += --api-key $(FOCI_API_KEY)
 endif
 endif
 
-.PHONY: deploy-build sync-main install-bin install-lib install-unit install-polkit provision install-shared install-docs install-scripts wizard protect-config check-config build-check-config check-config-built stage-changelog reload restart enable setup setup-unlocked update update-unlocked deploy-from-snapshot
+.PHONY: deploy-build sync-main install-bin install-lib install-unit install-bitwarden install-polkit provision install-shared install-docs install-scripts wizard protect-config check-config build-check-config check-config-built stage-changelog reload restart enable setup setup-unlocked update update-unlocked deploy-from-snapshot
 
 # sync-main (#1448 piece 4): deploy exactly origin/main, never a dirty or stale
 # local working tree. `make update` builds the working tree, so without this a
@@ -1082,6 +1083,26 @@ install-unit:
 	    -e 's|@INSTALL_DIR@|$(INSTALL_DIR)|g' \
 	    deploy/foci.service.tmpl > $(SERVICE_FILE)
 	systemctl daemon-reload
+
+# The Bitwarden helper (#3570): its own system user, a socket only the secrets
+# group can open, and the service behind it. It answers "not set up" until the
+# user enters an account in the foci app. The running helper is stopped first:
+# systemd does not restart a socket whose service is up, and the new binary
+# must take over. The stop waits for the request in progress.
+install-bitwarden:
+	id $(BITWARDEN_USER) >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin $(BITWARDEN_USER)
+	@for u in socket service; do \
+	  sed -e 's|@BITWARDEN_USER@|$(BITWARDEN_USER)|g' \
+	      -e 's|@SECRETS_GROUP@|$(SECRETS_GROUP)|g' \
+	      -e 's|@INSTALL_DIR@|$(INSTALL_DIR)|g' \
+	      deploy/foci-bitwarden.$$u.tmpl > /etc/systemd/system/foci-bitwarden.$$u || exit 1; \
+	  chmod 644 /etc/systemd/system/foci-bitwarden.$$u || exit 1; \
+	done
+	systemctl daemon-reload
+	systemctl stop foci-bitwarden.service
+	systemctl enable foci-bitwarden.socket foci-bitwarden.service
+	systemctl restart foci-bitwarden.socket
+	systemctl start foci-bitwarden.service
 
 install-polkit:
 	@install -d /etc/polkit-1/rules.d
@@ -1347,6 +1368,7 @@ setup-unlocked:
 	$(MAKE) install-bin
 	$(MAKE) install-lib
 	$(MAKE) install-unit
+	$(MAKE) install-bitwarden
 	$(MAKE) install-polkit
 	$(MAKE) wizard
 	$(MAKE) enable
@@ -1398,6 +1420,7 @@ deploy-from-snapshot:
 	$(MAKE) install-docs
 	$(MAKE) install-scripts
 	$(MAKE) install-unit
+	$(MAKE) install-bitwarden
 	$(MAKE) stage-changelog
 	$(MAKE) protect-config
 	$(MAKE) restart

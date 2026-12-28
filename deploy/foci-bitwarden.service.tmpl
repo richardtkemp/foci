@@ -1,0 +1,40 @@
+# Holds the user's Bitwarden vault for foci-gw (#3570, cmd/foci-bitwarden).
+# It runs as a user of its own, never as the foci user: agents run as that one,
+# and a process can read the memory and environment of its own user's processes.
+# The state directory holds the master password: root and this user only.
+# No WorkingDirectory: the Makefile's loops over foci*.service take a unit that
+# has one for a foci install.
+[Unit]
+Description=Bitwarden vault for foci
+Requires=foci-bitwarden.socket
+After=foci-bitwarden.socket network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=@BITWARDEN_USER@
+ExecStart=@INSTALL_DIR@/foci-bitwarden
+StateDirectory=foci-bitwarden
+StateDirectoryMode=0700
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+LockPersonality=yes
+# A stop lets the running request finish; bw children are killed only after it.
+KillMode=mixed
+TimeoutStopSec=60s
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

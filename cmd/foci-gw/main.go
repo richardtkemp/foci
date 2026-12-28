@@ -294,6 +294,7 @@ Subcommands:
 
 	// ========== Secrets & Bitwarden ==========
 	sec := initSecrets(configPath, cfg)
+	applyBitwardenConfig(cfg)
 
 	// ========== Tracing ==========
 	// After secrets (auth pair + redaction values), before any agent can run
@@ -302,9 +303,6 @@ Subcommands:
 	defer stopTracing()
 	rubrics, stopEvals := initEvals(cfg)
 	defer stopEvals()
-	if sec.cleanup != nil {
-		defer sec.cleanup()
-	}
 	warnMissingSecrets(cfg, sec.store)
 	warnStreamOutputWithoutStreaming(cfg)
 

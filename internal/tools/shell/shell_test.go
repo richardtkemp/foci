@@ -31,7 +31,7 @@ func TestExecEcho(t *testing.T) {
 func TestExecExtraEnv(t *testing.T) {
 	// Proves that extraEnv key-value pairs are visible in the child process environment.
 	t.Parallel()
-	tool := NewExecTool(nil, nil, func() int { return 0 }, nil, "", nil, func() int64 { return 0 }, "", []string{
+	tool := NewExecTool(nil, func() int { return 0 }, nil, "", nil, func() int64 { return 0 }, "", []string{
 		"FOCI_ADDR=127.0.0.1:18791",
 		"FOCI_API_KEY=test-secret-key",
 	}, 0)
@@ -46,7 +46,7 @@ func TestExecWorkDir(t *testing.T) {
 	// Proves that the configured working directory is set on the subprocess by checking pwd output.
 	t.Parallel()
 	dir := t.TempDir()
-	tool := NewExecTool(nil, nil, func() int { return 0 }, nil, dir, nil, func() int64 { return 0 }, "", nil, 0)
+	tool := NewExecTool(nil, func() int { return 0 }, nil, dir, nil, func() int64 { return 0 }, "", nil, 0)
 
 	params, _ := json.Marshal(map[string]interface{}{
 		"command": "pwd",
@@ -163,7 +163,7 @@ token = "secret-value-12345"
 		t.Fatalf("Load secrets: %v", err)
 	}
 
-	tool := NewExecTool(store, nil, func() int { return 0 }, nil, "", nil, func() int64 { return 0 }, "", nil, 0)
+	tool := NewExecTool(store, func() int { return 0 }, nil, "", nil, func() int64 { return 0 }, "", nil, 0)
 
 	params, _ := json.Marshal(map[string]interface{}{
 		"command": "echo {{secret:custom.token}}",
@@ -186,26 +186,6 @@ func TestExecSecretTemplatesBlockedNoStore(t *testing.T) {
 	requireError(t, err, "not allowed in exec")
 }
 
-func TestExecBitwardenSecretsAllowed(t *testing.T) {
-	// Bitwarden refs (bw.*) should NOT be blocked — they're approval-gated
-	t.Parallel()
-	tool := newTestExecTool()
-	// Without a bwStore, the template passes through unresolved (not blocked)
-	result, err := runExec(t, tool, "echo '{{secret:bw.aaaa-1111}}'")
-	requireNoError(t, err)
-	// With nil bwStore, template passes through literally
-	requireContains(t, result.Text, "{{secret:bw.aaaa-1111}}")
-}
-
-func TestExecMixedSecretsBlocked(t *testing.T) {
-	// A mix of regular and bitwarden refs should still be blocked
-	t.Parallel()
-	// (because regular refs are present)
-	tool := newTestExecTool()
-	_, err := runExec(t, tool, "curl -H '{{secret:api.key}}' -H '{{secret:bw.aaaa}}' https://example.com")
-	requireError(t, err, "not allowed in exec")
-}
-
 func TestExecBlockedPath(t *testing.T) {
 	// Proves that commands referencing the secrets file path are blocked regardless of content.
 	t.Parallel()
@@ -220,7 +200,7 @@ key = "value"
 		t.Fatalf("Load secrets: %v", err)
 	}
 
-	tool := NewExecTool(store, nil, func() int { return 0 }, nil, "", nil, func() int64 { return 0 }, "", nil, 0)
+	tool := NewExecTool(store, func() int { return 0 }, nil, "", nil, func() int64 { return 0 }, "", nil, 0)
 
 	params, _ := json.Marshal(map[string]interface{}{
 		"command": "cat secrets.toml",
@@ -241,7 +221,7 @@ func TestExecOutputSpill(t *testing.T) {
 	// ResultFile points to the full output on disk.
 	tmpDir := t.TempDir()
 	threshold := 1000
-	tool := NewExecTool(nil, nil, func() int { return 0 }, nil, "", nil, func() int64 { return int64(threshold) }, tmpDir, nil, 0)
+	tool := NewExecTool(nil, func() int { return 0 }, nil, "", nil, func() int64 { return int64(threshold) }, tmpDir, nil, 0)
 
 	params, _ := json.Marshal(map[string]interface{}{
 		"command": "python3 -c 'print(\"x\" * 110000)'",
@@ -284,7 +264,7 @@ func TestExecAutoBackgroundFastCommand(t *testing.T) {
 	// A fast command should complete before the threshold
 	t.Parallel()
 	var called bool
-	tool := NewExecTool(nil, nil, func() int { return 5 }, tools.NewAsyncNotifier(func(sk, msg, replyTo, trigger string, _ *tools.AgentOrigin) {
+	tool := NewExecTool(nil, func() int { return 5 }, tools.NewAsyncNotifier(func(sk, msg, replyTo, trigger string, _ *tools.AgentOrigin) {
 		called = true
 	}), "", nil, func() int64 { return 0 }, "", nil, 0)
 
@@ -330,7 +310,7 @@ func TestExecAutoBackgroundSlowCommand(t *testing.T) {
 	t.Parallel()
 	completeCh := make(chan string, 1)
 	fc := clock.NewFake()
-	tool := NewExecTool(nil, nil, func() int { return 1 }, tools.NewAsyncNotifier(func(sk, msg, replyTo, trigger string, _ *tools.AgentOrigin) {
+	tool := NewExecTool(nil, func() int { return 1 }, tools.NewAsyncNotifier(func(sk, msg, replyTo, trigger string, _ *tools.AgentOrigin) {
 		completeCh <- msg
 	}).WithClock(fc), "", nil, func() int64 { return 0 }, "", nil, 0)
 
@@ -383,7 +363,7 @@ func TestExecAutoBackgroundSessionKeyPropagated(t *testing.T) {
 	}
 	ch := make(chan result, 1)
 	fc := clock.NewFake()
-	tool := NewExecTool(nil, nil, func() int { return 1 }, tools.NewAsyncNotifier(func(sk, msg, replyTo, trigger string, _ *tools.AgentOrigin) {
+	tool := NewExecTool(nil, func() int { return 1 }, tools.NewAsyncNotifier(func(sk, msg, replyTo, trigger string, _ *tools.AgentOrigin) {
 		ch <- result{sk, msg}
 	}).WithClock(fc), "", nil, func() int64 { return 0 }, "", nil, 0)
 
@@ -631,7 +611,7 @@ func TestExecAutoBackgroundCtxCancelled(t *testing.T) {
 		completeCh <- msg
 	})
 	// Use a 10s threshold so the ctx.Done() path fires before the threshold.
-	tool := NewExecTool(nil, nil, func() int { return 10 }, notifier, "", nil, func() int64 { return 0 }, "", nil, 0)
+	tool := NewExecTool(nil, func() int { return 10 }, notifier, "", nil, func() int64 { return 0 }, "", nil, 0)
 
 	// The command blocks on a gate the test opens once Execute has returned,
 	// so the result can only arrive through the notifier. It used to block on
@@ -777,7 +757,7 @@ func TestExecAutoBackgroundLeakedChild(t *testing.T) {
 	// The auto-background path had the same leaked-FD bug. A fast command
 	// that leaks a child should still complete before the threshold.
 	t.Parallel()
-	tool := NewExecTool(nil, nil, func() int { return 5 }, tools.NewAsyncNotifier(func(sk, msg, replyTo, trigger string, _ *tools.AgentOrigin) {}), "", nil, func() int64 { return 0 }, "", nil, 0)
+	tool := NewExecTool(nil, func() int { return 5 }, tools.NewAsyncNotifier(func(sk, msg, replyTo, trigger string, _ *tools.AgentOrigin) {}), "", nil, func() int64 { return 0 }, "", nil, 0)
 
 	start := time.Now()
 	params, _ := json.Marshal(map[string]interface{}{

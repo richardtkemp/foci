@@ -20,7 +20,6 @@ import (
 	"foci/internal/platform"
 	"foci/internal/provider"
 	"foci/internal/secrets"
-	"foci/internal/secrets/bitwarden"
 	"foci/internal/session"
 	"foci/internal/skills"
 	"foci/internal/tools"
@@ -46,7 +45,6 @@ type cmdRegParams struct {
 	client         provider.Client
 	clientProvider provider.ClientProvider
 	store          *secrets.Store
-	bwStore        *bitwarden.Store
 	startTime      time.Time
 
 	// Stores
@@ -222,8 +220,7 @@ func registerAgentCommands(p cmdRegParams, lastMsgStore *command.LastMessageStor
 		ActivityFunc:          app.ResolvedActivity,
 		ModelMetaFn:           modelMetaFn(modelsGetter(p.models, p.cfg)),
 		SecretsStore:          p.store,
-		BitwardenStore:        p.bwStore,
-		BitwardenEnabled:      p.cfg.Bitwarden.Enabled,
+		Bitwarden:             gwBitwarden,
 		AgentListFn:           p.agentListFn,
 		AgentRenameFn:         p.renameAgentFn,
 		AgentDeleteFn:         p.deleteAgentFn,

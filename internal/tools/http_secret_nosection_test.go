@@ -20,7 +20,7 @@ api_key = "sk-secret"
 allowed_hosts = ["example.com"]
 allowed_in_body = ["api_key"]
 `)
-	tool := NewHTTPRequestTool(store, nil, "", func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 0 }, func() int64 { return 0 }, nil, 0640)
+	tool := NewHTTPRequestTool(store, "", func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 0 }, func() int64 { return 0 }, nil, 0640)
 
 	cases := map[string]map[string]interface{}{
 		"body": {

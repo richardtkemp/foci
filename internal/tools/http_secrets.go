@@ -9,7 +9,6 @@ import (
 
 	"foci/internal/log"
 	"foci/internal/secrets"
-	"foci/internal/secrets/bitwarden"
 )
 
 // isLoopbackHost reports whether host (a URL hostname, no port) is a loopback
@@ -44,7 +43,6 @@ func validateAndResolveSecrets(
 	files []fileAttachment,
 	maxUploadFileSize int64,
 	store *secrets.Store,
-	bwStore *bitwarden.Store,
 ) (*secretResolution, error) {
 	// Mutual exclusivity: body, body_file, files
 	bodySourceCount := 0
@@ -99,12 +97,12 @@ func validateAndResolveSecrets(
 	}
 	bodyRefs := secrets.FindSecretRefs(bodyText.String())
 
-	// Every non-bitwarden ref must have the "section.key" form. The checks
+	// Every ref must have the "section.key" form. The checks
 	// below split the name on "." and index both halves; a sectionless
 	// {{secret:NAME}} used to panic there and take the gateway down (#2961).
 	for _, refs := range [][]string{headerRefs, bodyRefs} {
 		for _, name := range refs {
-			if !bitwarden.IsBitwardenRef(name) && !strings.Contains(name, ".") {
+			if !strings.Contains(name, ".") {
 				return nil, fmt.Errorf("secret reference {{secret:%s}} has no section: use the {{secret:section.key}} form, e.g. {{secret:custom.%s}}", name, name)
 			}
 		}
@@ -113,9 +111,6 @@ func validateAndResolveSecrets(
 	// Enforce allowed_in_body: secrets in body/body_file/form_fields are blocked
 	// unless explicitly listed in allowed_in_body for the secret's section.
 	for _, name := range bodyRefs {
-		if bitwarden.IsBitwardenRef(name) {
-			return nil, fmt.Errorf("bitwarden secret %q is not permitted in request body", name)
-		}
 		if store != nil && !store.IsAllowedInBody(name) {
 			section, key, _ := strings.Cut(name, ".")
 			return nil, fmt.Errorf("secret %q found in request body but not listed in allowed_in_body for [%s] — add %q to allowed_in_body in secrets.toml to permit body resolution",
@@ -153,49 +148,25 @@ func validateAndResolveSecrets(
 		}
 	}
 
-	// Split refs into regular (custom.key) and bitwarden (bw.UUID) groups
-	var regularRefs, bwRefs []string
-	for _, name := range secretRefs {
-		if bitwarden.IsBitwardenRef(name) {
-			bwRefs = append(bwRefs, name)
-		} else {
-			regularRefs = append(regularRefs, name)
-		}
-	}
-	hasBWSecrets := len(bwRefs) > 0
-
 	if parsed, err := url.Parse(reqURL); err == nil {
-		http_requestLog.Debugf("session=%s request %s %s secrets=%d (bw=%d)", sessionKey, method, parsed.Hostname(), len(secretRefs), len(bwRefs))
+		http_requestLog.Debugf("session=%s request %s %s secrets=%d", sessionKey, method, parsed.Hostname(), len(secretRefs))
 	}
 
-	// Validate regular secrets against allowed_hosts
-	if len(regularRefs) > 0 {
+	// Validate secrets against allowed_hosts
+	if len(secretRefs) > 0 {
 		if store == nil {
 			return nil, fmt.Errorf("secrets referenced but no secret store configured")
 		}
-		for _, name := range regularRefs {
+		for _, name := range secretRefs {
 			if err := store.CheckHostAllowed(name, reqURL); err != nil {
 				return nil, fmt.Errorf("secret host check: %w", err)
 			}
 		}
 	}
 
-	// Validate bitwarden secrets against vault item URIs
-	if hasBWSecrets {
-		if bwStore == nil {
-			return nil, fmt.Errorf("bitwarden secrets referenced but bitwarden is not configured")
-		}
-		for _, name := range bwRefs {
-			id := bitwarden.ExtractID(name)
-			if err := bwStore.CheckHostAllowed(id, reqURL); err != nil {
-				return nil, fmt.Errorf("bitwarden host check: %w", err)
-			}
-		}
-	}
-
 	// Log secret suffixes for debugging (only when debug.log_api_key_suffix is enabled).
 	if log.DebugLogKeySuffix {
-		for _, name := range regularRefs {
+		for _, name := range secretRefs {
 			if store != nil {
 				if val, _ := store.Get(name); len(val) >= 4 {
 					http_requestLog.Debugf("secret %q suffix: ...%s", name, val[len(val)-4:])
@@ -204,19 +175,12 @@ func validateAndResolveSecrets(
 		}
 	}
 
-	// resolveValue resolves secret templates in a string using both stores.
+	// resolveValue resolves secret templates in a string using the store.
 	resolveValue := func(v, label string) (string, error) {
-		if store != nil && len(regularRefs) > 0 {
+		if store != nil && len(secretRefs) > 0 {
 			resolved, err := store.Resolve(v)
 			if err != nil {
 				return "", fmt.Errorf("resolve %s: %w", label, err)
-			}
-			v = resolved
-		}
-		if bwStore != nil && hasBWSecrets {
-			resolved, err := bwStore.Resolve(v)
-			if err != nil {
-				return "", fmt.Errorf("resolve bw %s: %w", label, err)
 			}
 			v = resolved
 		}

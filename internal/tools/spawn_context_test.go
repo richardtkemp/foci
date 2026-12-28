@@ -313,7 +313,7 @@ func TestSpawnExploreToolSet(t *testing.T) {
 		"read", "write", "edit",
 		"web_fetch", "web_search", "http_request",
 		"memory_search", "scratchpad", "todo",
-		"bitwarden_search", "bitwarden_unlock",
+
 		"send_to_chat", "send_to_session",
 		"remind", "spawn", "send_to_spawner",
 	}
@@ -361,7 +361,7 @@ func TestSpawnExploreToolSet(t *testing.T) {
 	excluded := []string{
 		"shell", "write", "edit", "spawn", "send_to_chat",
 		"send_to_session", "scratchpad", "remind",
-		"http_request", "tmux", "bitwarden_search", "bitwarden_unlock",
+		"http_request", "tmux",
 	}
 	for _, name := range excluded {
 		if toolNames[name] {
@@ -409,18 +409,16 @@ func TestSpawnExploreToolAllowlist(t *testing.T) {
 
 	// Tools blocked from explore mode (everything not in the allowlist).
 	blockedInExplore := map[string]bool{
-		"shell":            true,
-		"tmux":             true,
-		"write":            true,
-		"edit":             true,
-		"http_request":     true,
-		"send_to_chat":     true,
-		"send_to_session":  true,
-		"scratchpad":       true,
-		"remind":           true,
-		"bitwarden_search": true,
-		"bitwarden_unlock": true,
-		"spawn":            true,
+		"shell":           true,
+		"tmux":            true,
+		"write":           true,
+		"edit":            true,
+		"http_request":    true,
+		"send_to_chat":    true,
+		"send_to_session": true,
+		"scratchpad":      true,
+		"remind":          true,
+		"spawn":           true,
 	}
 
 	// Every tool in the real system.
@@ -429,7 +427,7 @@ func TestSpawnExploreToolAllowlist(t *testing.T) {
 		"read", "write", "edit",
 		"web_fetch", "web_search", "http_request",
 		"memory_search", "scratchpad", "todo",
-		"bitwarden_search", "bitwarden_unlock",
+
 		"send_to_chat", "send_to_session",
 		"remind", "spawn",
 	}

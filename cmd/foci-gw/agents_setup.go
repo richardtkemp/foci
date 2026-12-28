@@ -40,7 +40,7 @@ func setupBootstrapAndSkills(p setupParams, agentStore *secrets.Store) bootstrap
 	acfg := p.acfg
 
 	bootstrap := workspace.NewBootstrap(acfg.Workspace, acfg.System.SystemFiles)
-	bootstrap.SetSecretNames(agentStore.Names(), p.bwStore != nil)
+	bootstrap.SetSecretNames(agentStore.Names())
 	maxFileChars := acfg.Sessions.EffectiveMaxSystemPromptFile(p.cfg.Sessions.MaxSystemPromptFile)
 	maxTotalChars := acfg.Sessions.EffectiveMaxSystemPromptTotal(p.cfg.Sessions.MaxSystemPromptTotal)
 	checkSystemPromptSizes(bootstrap, maxFileChars, maxTotalChars, acfg.ID)
@@ -319,15 +319,8 @@ var nudgeFastCaller delegator.FastCaller = fociFastCaller
 
 // setupRedaction configures secret redaction on the agent.
 func setupRedaction(ag *agent.Agent, p setupParams, agentStore *secrets.Store) {
-	if p.store != nil && p.bwStore != nil {
-		ag.Redact = func(text string) string {
-			text = agentStore.Redact(text)
-			return p.bwStore.Redact(text)
-		}
-	} else if p.store != nil {
+	if p.store != nil {
 		ag.Redact = agentStore.Redact
-	} else if p.bwStore != nil {
-		ag.Redact = p.bwStore.Redact
 	}
 }
 

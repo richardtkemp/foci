@@ -39,7 +39,7 @@ func TestHTTPRequestSpillsLargeBody(t *testing.T) {
 	srv := bigBodyServer(t, bodySize)
 	defer srv.Close()
 
-	tool := NewHTTPRequestTool(nil, nil, t.TempDir(), func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return ceiling }, func() int64 { return 0 }, nil, 0640)
+	tool := NewHTTPRequestTool(nil, t.TempDir(), func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return ceiling }, func() int64 { return 0 }, nil, 0640)
 	params, _ := json.Marshal(map[string]any{"url": srv.URL})
 
 	result, err := tool.Execute(context.Background(), params)
@@ -78,7 +78,7 @@ func TestHTTPRequestSmallBodyInline(t *testing.T) {
 	srv := bigBodyServer(t, 200)
 	defer srv.Close()
 
-	tool := NewHTTPRequestTool(nil, nil, t.TempDir(), func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 1 << 20 }, func() int64 { return 0 }, nil, 0640)
+	tool := NewHTTPRequestTool(nil, t.TempDir(), func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 1 << 20 }, func() int64 { return 0 }, nil, 0640)
 	params, _ := json.Marshal(map[string]any{"url": srv.URL})
 
 	result, err := tool.Execute(context.Background(), params)
@@ -104,7 +104,7 @@ func TestHTTPRequestCeilingTruncates(t *testing.T) {
 	srv := bigBodyServer(t, bodySize)
 	defer srv.Close()
 
-	tool := NewHTTPRequestTool(nil, nil, t.TempDir(), func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return ceiling }, func() int64 { return 0 }, nil, 0640)
+	tool := NewHTTPRequestTool(nil, t.TempDir(), func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return ceiling }, func() int64 { return 0 }, nil, 0640)
 	params, _ := json.Marshal(map[string]any{"url": srv.URL})
 
 	result, err := tool.Execute(context.Background(), params)
@@ -133,7 +133,7 @@ func TestHTTPRequestMaxResponseBytesBelowBodyTruncates(t *testing.T) {
 	srv := bigBodyServer(t, bodySize)
 	defer srv.Close()
 
-	tool := NewHTTPRequestTool(nil, nil, t.TempDir(), func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 1 << 20 }, func() int64 { return 0 }, nil, 0640)
+	tool := NewHTTPRequestTool(nil, t.TempDir(), func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 1 << 20 }, func() int64 { return 0 }, nil, 0640)
 	params, _ := json.Marshal(map[string]any{
 		"url":                srv.URL,
 		"max_response_bytes": maxBytes,
@@ -161,7 +161,7 @@ func TestHTTPRequestInlinePreviewCappedByMaxResultChars(t *testing.T) {
 	srv := bigBodyServer(t, bodySize)
 	defer srv.Close()
 
-	tool := NewHTTPRequestTool(nil, nil, t.TempDir(), func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 4 << 20 }, func() int64 { return maxResultChars }, nil, 0640)
+	tool := NewHTTPRequestTool(nil, t.TempDir(), func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 4 << 20 }, func() int64 { return maxResultChars }, nil, 0640)
 	params, _ := json.Marshal(map[string]any{"url": srv.URL})
 
 	result, err := tool.Execute(context.Background(), params)
@@ -197,7 +197,7 @@ func TestHTTPRequestInlinePreviewCapAppliesUnderMaxResponseBytes(t *testing.T) {
 	srv := bigBodyServer(t, 64*1024)
 	defer srv.Close()
 
-	tool := NewHTTPRequestTool(nil, nil, t.TempDir(), func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 4 << 20 }, func() int64 { return maxResultChars }, nil, 0640)
+	tool := NewHTTPRequestTool(nil, t.TempDir(), func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 4 << 20 }, func() int64 { return maxResultChars }, nil, 0640)
 	params, _ := json.Marshal(map[string]any{"url": srv.URL, "max_response_bytes": maxBytes})
 
 	result, err := tool.Execute(context.Background(), params)
@@ -229,7 +229,7 @@ func spillEchoBody(value string) string {
 func spillScrubTool(t *testing.T, value string) *Tool {
 	t.Helper()
 	store := writeTestSecrets(t, fmt.Sprintf("[custom]\napi_key = %q\nallowed_hosts = [\"127.0.0.1\"]\n", value))
-	return NewHTTPRequestTool(store, nil, t.TempDir(), func() int { return 0 }, func() int64 { return 50 << 20 }, func() int64 { return 4 << 20 }, func() int64 { return 0 }, nil, 0640)
+	return NewHTTPRequestTool(store, t.TempDir(), func() int { return 0 }, func() int64 { return 50 << 20 }, func() int64 { return 4 << 20 }, func() int64 { return 0 }, nil, 0640)
 }
 
 // assertSpillScrubbed proves file holds the body with each secret value

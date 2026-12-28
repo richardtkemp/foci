@@ -719,11 +719,7 @@ bind = "127.0.0.1"
 
 # ─── Bitwarden ────────────────────────────────────────────────────────
 # [bitwarden]
-# enabled = false
-# refresh_interval = "15m"
-# secret_ttl = "30m"
-# session_file = "/home/bitwarden/.bw_session"
-# cleanup_interval = "1m"
+# server_url = "https://vault.example.com"   # then /bitwarden setup (docs/BITWARDEN.md)
 
 # Cache settings (strategy, ttl) are now per-model via [models.*].cache_strategy and .cache_ttl
 

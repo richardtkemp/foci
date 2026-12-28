@@ -21,7 +21,7 @@ func basicAuthTool(t *testing.T, host string) *Tool {
 api_key = "sk-secret-123"
 allowed_hosts = [%q]
 `, host))
-	return NewHTTPRequestTool(store, nil, "", func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 0 }, func() int64 { return 0 }, nil, 0640)
+	return NewHTTPRequestTool(store, "", func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 }, func() int64 { return 0 }, func() int64 { return 0 }, nil, 0640)
 }
 
 // TestHTTPRequestBasicAuthResolvesSecretThenEncodes proves basic_auth resolves

@@ -1,0 +1,13 @@
+# The way in to foci-bitwarden.service (#3570). Only the secrets group may
+# connect: foci-gw is in it, and drops it from every process it starts.
+[Unit]
+Description=Bitwarden vault for foci (socket)
+
+[Socket]
+ListenStream=/run/foci-bitwarden.sock
+SocketUser=root
+SocketGroup=@SECRETS_GROUP@
+SocketMode=0660
+
+[Install]
+WantedBy=sockets.target

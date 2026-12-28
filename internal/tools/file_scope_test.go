@@ -83,7 +83,7 @@ func (stubSummariser) Summarise(_ context.Context, content []byte, _, _ string) 
 }
 
 func httpTool(opts ...FileOpt) *Tool {
-	return NewHTTPRequestTool(nil, nil, "", func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 },
+	return NewHTTPRequestTool(nil, "", func() int { return 0 }, func() int64 { return 50 * 1024 * 1024 },
 		func() int64 { return 0 }, func() int64 { return 0 }, nil, 0o640, opts...)
 }
 

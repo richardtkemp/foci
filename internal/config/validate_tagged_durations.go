@@ -111,13 +111,13 @@ func walkTaggedDurations(v reflect.Value, s durationScope) error {
 		// Config-only exceptions, gated on the exact type:
 		//   - Agents is skipped here; validateTaggedDurations walks each
 		//     block itself so its errors carry the agent id.
-		//   - Tracing/Bitwarden are skipped while disabled, keeping
-		//     validateTracing's and the duration table's enabled-only rule.
+		//   - Tracing is skipped while disabled, keeping validateTracing's
+		//     enabled-only rule.
 		if t == configType {
 			switch f.Name {
 			case "Agents":
 				continue
-			case "Tracing", "Bitwarden":
+			case "Tracing":
 				if !fieldBool(fv, "Enabled") {
 					continue
 				}

@@ -1416,12 +1416,11 @@ func (e STTConfig) SecretEndpoint() string {
 	return e.Endpoint
 }
 
+// BitwardenConfig says where the user's Bitwarden vault is (#3570). The login
+// itself is not configuration: the user enters it in the app (/bitwarden setup)
+// and only the helper process keeps it.
 type BitwardenConfig struct {
-	Enabled         bool   `toml:"enabled" desc:"Enable Bitwarden secret resolution for {{secret:NAME}} templates"`
-	RefreshInterval string `toml:"refresh_interval" default:"15m" desc:"How often to refresh item metadata from the Bitwarden vault (default 15m)" type:"duration"`
-	SecretTTL       string `toml:"secret_ttl"       default:"30m" desc:"How long unlocked secret values stay cached before re-fetching (default 30m)" type:"duration"`
-	SessionFile     string `toml:"session_file"     default:"/home/bitwarden/.bw_session" desc:"Path to the Bitwarden session file used by the bitwarden user"`
-	CleanupInterval string `toml:"cleanup_interval" default:"1m"  desc:"How often to purge expired cached secret values (default 1m)" type:"duration"`
+	ServerURL string `toml:"server_url" hot:"immediate" desc:"Address of your Bitwarden or Vaultwarden server, https:// included. /bitwarden setup logs in to it; a change needs a new setup"`
 }
 
 // PermissionsConfig controls foci-level auto-approval of delegated backend

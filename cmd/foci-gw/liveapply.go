@@ -219,6 +219,9 @@ var (
 	// session launch.
 	liveApplySpawnDepthAddrs = []string{"tools.max_spawn_depth"}
 
+	// liveApplyBitwardenAddrs: the server that /bitwarden setup logs in to (bitwarden.go).
+	liveApplyBitwardenAddrs = []string{"bitwarden.server_url"}
+
 	// Extra skill dirs (#2657): a derived handle — each agent's
 	// *skills.LiveDirs, read at every skill reload (session start) and every
 	// reflection snapshot. The shared dir and skills_dir stay restart-only.
@@ -525,6 +528,11 @@ func registerLiveAppliers(la *liveApply, agents *agentRegistry) {
 
 	la.register(liveApplySpawnDepthAddrs, func(fresh *config.Config) error {
 		tools.SetMaxSpawnDepth(fresh.Tools.MaxSpawnDepth)
+		return nil
+	})
+
+	la.register(liveApplyBitwardenAddrs, func(fresh *config.Config) error {
+		applyBitwardenConfig(fresh)
 		return nil
 	})
 

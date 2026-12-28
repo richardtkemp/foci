@@ -21,7 +21,6 @@ import (
 	"foci/internal/platform"
 	"foci/internal/provider"
 	"foci/internal/secrets"
-	"foci/internal/secrets/bitwarden"
 	"foci/internal/session"
 	"foci/internal/skills"
 	"foci/internal/suggestion"
@@ -117,7 +116,6 @@ type setupParams struct {
 	clientProvider  provider.ClientProvider
 	sessions        *session.Store
 	store           *secrets.Store
-	bwStore         *bitwarden.Store
 	memBackends     map[string]memory.Searcher
 	memSources      func() map[string]memory.SourceConfig // the agent's memory sources now (#3337, live); nil = from cfg/acfg (tests)
 	convReader      *memory.ConversationReader
@@ -485,7 +483,6 @@ func setupUserShell(ag *agent.Agent, p setupParams, registry *tools.Registry) {
 	acfg := p.acfg
 	ag.UserShell = &shell.UserRunner{
 		Store:          p.store.ForAgent(acfg.ID),
-		Bitwarden:      p.bwStore,
 		WorkDir:        acfg.Workspace,
 		Registry:       registry,
 		SpillThreshold: func() int64 { return int64(resolvedLive.Load().Summary.MaxResultChars) },

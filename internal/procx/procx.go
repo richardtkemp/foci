@@ -31,7 +31,7 @@
 //
 // The helper lives in its own leaf package (rather than internal/tools)
 // because several packages that need to spawn children — internal/voice,
-// internal/secrets/bitwarden, internal/anthropic — are imported by
+// internal/anthropic — are imported by
 // internal/tools, so they can't import internal/tools back without an
 // import cycle. internal/procx imports only stdlib + internal/log, so
 // every spawn site can reach it.
@@ -57,7 +57,7 @@ import (
 //
 // Duplicated as a string literal here (rather than imported from
 // internal/secrets) so this package stays leaf and can be imported by
-// internal/secrets/bitwarden et al. without an import cycle.
+// others without an import cycle.
 const SecurityGroupName = "foci-secrets"
 
 // securityDropGroups is the full set of supplementary groups that Setup strips
