@@ -5,8 +5,9 @@ package main
 // foci_todo. The engine is built per delegated agent once its shell-job rules exist
 // (configureDelegated): a check's commands are judged and run exactly as a
 // shell job's (Agent.ShellJobs), their output goes through the shell tool's
-// output rules (Agent.GuardCommandOutput), approval requests are chat prompts
-// from the owning session (postApprovalPrompt), and a red or failed check's
+// output rules (Agent.GuardCommandOutput), approval requests are the
+// app-wide dialog, else chat prompts from the owning session
+// (postApprovalPrompt), and a red or failed check's
 // report opens a new named session with an app chat on every device, as
 // `foci send -s <new name>` does (#3097).
 
@@ -14,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -41,10 +43,13 @@ const (
 	checkDenyData    = "deny"
 )
 
-// checkPrompter is checks.Prompter on chat prompts. A prompt is exempt from
-// the expiry sweep (platform.KeepInteractive): the engine moves it.
+// checkPrompter is checks.Prompter: the app-wide dialog (appPresent), else a
+// chat prompt. A chat prompt is exempt from the expiry sweep
+// (platform.KeepInteractive): the engine moves it.
 type checkPrompter struct {
-	d backendPromptDeps
+	ctx        context.Context // the agent's
+	appPresent appPromptFn
+	d          backendPromptDeps
 }
 
 func (p checkPrompter) buttons() []platform.ButtonChoice {
@@ -72,8 +77,18 @@ func checkPromptSummary(item memory.TodoItem) string {
 func (p checkPrompter) Ask(item memory.TodoItem, target string, answer func(bool)) (string, string, error) {
 	logger := log.NewComponentLogger("agent:" + p.d.agentID)
 	id := checkPromptID(p.d.agentID, item.ID)
-	shownIn, msgID, refused, err := postApprovalPrompt(p.d, logger, target, id, checkPromptSummary(item),
-		checkPromptText(item), p.buttons(), p.onClick(item, answer), nil)
+	summary, onClick := checkPromptSummary(item), p.onClick(item, answer)
+	host, _ := os.Hostname()
+	if p.appPresent(id, summary, checkPromptText(item, true), host, "", p.buttons(), func(data string) {
+		go onClick(platform.ButtonChoice{Data: data}) // off the device's socket goroutine
+	}) {
+		// The dialog of an agent that stops (a live rename or delete) can no
+		// longer be answered; an agent that starts again asks again.
+		context.AfterFunc(p.ctx, func() { app.CloseAskgwPrompt(id) })
+		return checks.InAppDialog, "", nil
+	}
+	shownIn, msgID, refused, err := postApprovalPrompt(p.d, logger, target, id, summary,
+		checkPromptText(item, false), p.buttons(), onClick, nil)
 	if refused {
 		return "", "", errors.New("the chat's platform cannot show approval prompts")
 	}
@@ -96,7 +111,7 @@ func (p checkPrompter) Restore(item memory.TodoItem, answer func(bool)) {
 
 // Withdraw implements checks.Prompter.
 func (p checkPrompter) Withdraw(id int64, text string) {
-	if err := platform.CancelInteractiveMessage(checkPromptID(p.d.agentID, id), text); err != nil {
+	if err := closeApprovalPrompt(checkPromptID(p.d.agentID, id), text); err != nil {
 		log.NewComponentLogger("agent:"+p.d.agentID).Warnf("check on todo #%d: withdraw its approval request: %v", id, err)
 	}
 }
@@ -104,11 +119,17 @@ func (p checkPrompter) Withdraw(id int64, text string) {
 // checkPromptWhyMax caps the todo text quoted in an approval request.
 const checkPromptWhyMax = 600
 
-// checkPromptText is the body of a check's approval request.
-func checkPromptText(item memory.TodoItem) string {
+// checkPromptText is the body of a check's approval request. inDialog is the
+// app-wide dialog's: it names the asking session, which a chat shows by itself.
+func checkPromptText(item memory.TodoItem, inDialog bool) string {
 	c := item.Check
+	origin, unanswered := "", "The request does not expire: unanswered for 24 h, it is asked again."
+	if inDialog {
+		origin, unanswered = "Session: "+c.Session+"\n\n", "The request does not expire."
+	}
 	title, body := tools.SplitTodoTitle(item.Text)
 	var b strings.Builder
+	b.WriteString(origin)
 	fmt.Fprintf(&b, "🩺 **The check on todo #%d %q wants to run commands** with no model, at %s, each for up to %s:\n\n```\n%s\n```\n",
 		item.ID, title, timeutil.Format(c.DueAt), c.Timeout, strings.Join(tools.TodoCheckCommands(*c), "\n"))
 	if c.Script != "" {
@@ -121,9 +142,9 @@ func checkPromptText(item memory.TodoItem) string {
 		fmt.Fprintf(&b, "\nThe todo: %s\n", body)
 	}
 	fmt.Fprintf(&b, "\nYou are asked because no rule of the agent allows:\n%s\n\n"+
-		"Approve covers exactly these commands. The request does not expire: unanswered for 24 h, it moves to the agent's default chat. "+
+		"Approve covers exactly these commands. %s "+
 		"Deny: the check does not run, and the todo goes back in the agent's open list.",
-		c.ApprovalWhy)
+		c.ApprovalWhy, unanswered)
 	return b.String()
 }
 
@@ -142,7 +163,7 @@ func newCheckEngine(ag *agent.Agent, p setupParams, promptDeps backendPromptDeps
 			res := jobs.Run(ctx, command, timeout)
 			return ag.GuardCommandOutput(ctx, sessionKey, res)
 		},
-		Prompts:        checkPrompter{d: promptDeps},
+		Prompts:        checkPrompter{ctx: p.ctx, appPresent: app.PresentAskgwPrompt, d: promptDeps},
 		DefaultSession: promptDeps.defaultSession,
 		WorkDir:        p.acfg.Workspace,
 		Report: func(item memory.TodoItem, sessionKey, brief string, done func(bool)) {

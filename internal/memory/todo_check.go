@@ -58,14 +58,15 @@ type TodoCheck struct {
 	ScriptHash string
 	Timeout    time.Duration // per command
 	// Session is the owning session: the one that last set the check. Its
-	// chat gets the approval request and a denial notice.
+	// chat gets a denial notice, and the approval request when the app-wide
+	// dialog cannot show it.
 	Session string
 	// Approved is set when the user approved exactly these commands (and
 	// script hash); an approved check runs them without the rules being
 	// asked again. Changing the commands or the script clears it.
 	Approved bool
 	// ApprovalTarget is the session whose chat shows the approval request
-	// now, ApprovalAskedAt when it was posted there, ApprovalMsgID the
+	// now, or checks.InAppDialog, ApprovalAskedAt when it was posted there, ApprovalMsgID the
 	// platform message id of the prompt (for a restart's restore), and
 	// ApprovalWhy which commands no rule allows.
 	ApprovalTarget  string

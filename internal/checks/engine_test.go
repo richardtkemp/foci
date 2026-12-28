@@ -29,6 +29,7 @@ type fakePrompter struct {
 	mu       sync.Mutex
 	answers  map[int64]func(bool)
 	fail     map[string]bool
+	dialog   bool // Ask shows every request in the app-wide dialog
 	asked    chan askCall
 	withdraw chan int64
 	restored chan int64
@@ -48,6 +49,9 @@ func (p *fakePrompter) Ask(item memory.TodoItem, target string, answer func(bool
 	p.answers[item.ID] = answer
 	p.mu.Unlock()
 	p.asked <- askCall{target, item.ID}
+	if p.dialog {
+		return InAppDialog, "", nil
+	}
 	return target, "msg-" + target, nil
 }
 
@@ -544,6 +548,38 @@ func TestUnansweredRequestMoves(t *testing.T) {
 	}
 	if got := h.e.AwaitingApproval("a/c9/bleaf"); len(got) != 0 {
 		t.Fatalf("the leaf still holds a moved request: %v", got)
+	}
+	h.prompts.answer(t, id, true)
+	h.waitState(t, id, memory.CheckStateGreen)
+}
+
+// TestDialogRequestStays: a request in the app-wide dialog is in no chat, so
+// it is never moved and does not hold a leaf's report; a restart, which
+// empties the dialog, asks it again.
+func TestDialogRequestStays(t *testing.T) {
+	h := newHarness(t, time.Hour)
+	h.prompts.dialog = true
+	h.judge("x", tools.ShellJobAsk)
+	id := h.newTodo(t)
+	if _, err := h.e.Set("a/c9/bleaf", id, spec("x")); err != nil {
+		t.Fatal(err)
+	}
+	recv(t, h.prompts.asked, "ask")
+	if got := h.todo(t, id).Check.ApprovalTarget; got != InAppDialog {
+		t.Fatalf("approval target = %q", got)
+	}
+	h.e.mu.Lock()
+	moves := len(h.e.moves)
+	h.e.mu.Unlock()
+	if moves != 0 {
+		t.Errorf("a dialog request has %d move timer(s), want none", moves)
+	}
+	if got := h.e.AwaitingApproval("a/c9/bleaf"); len(got) != 0 {
+		t.Errorf("the leaf is held by a request in no chat: %v", got)
+	}
+	h.e.Restore()
+	if a := recv(t, h.prompts.asked, "ask after a restart"); a.id != id || a.target != "a/c9/bleaf" {
+		t.Fatalf("asked again: %+v", a)
 	}
 	h.prompts.answer(t, id, true)
 	h.waitState(t, id, memory.CheckStateGreen)

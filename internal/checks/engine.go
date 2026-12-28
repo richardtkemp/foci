@@ -15,9 +15,11 @@
 // per issue, every command run and reported; the output follows the shell
 // tool's output rules (whole, or a summary and the saved file when long); a
 // command outside the agent's permission rules needs the user's approval,
-// asked at creation in the owning session's chat and never lost (no timeout;
-// after 24 h unanswered it moves to the agent's default chat, and again
-// every 24 h). A script's content is pinned by hash. #3505 (2026-12-21):
+// asked at creation and never lost (no timeout). The request is an app-wide
+// dialog, like a sudo approval (Dick 2026-12-28), which stays until it is
+// answered; when no app device can show it, it goes to the owning session's
+// chat, and after 24 h unanswered it is asked again, then in the agent's
+// default chat, and so on every 24 h. A script's content is pinned by hash. #3505 (2026-12-21):
 // checks are part of the todo system, not a tool of their own; editing the
 // check's commands or script needs approval again, editing the todo's text
 // does not.
@@ -59,14 +61,19 @@ const (
 	DefaultReparentAfter = 24 * time.Hour
 )
 
+// InAppDialog is the shownIn of a request shown in the app-wide dialog: no
+// session's chat holds it. It has nowhere to move, and it does not survive a
+// restart, so Restore asks it again.
+const InAppDialog = "the app-wide dialog"
+
 // Prompter shows and withdraws approval requests (the gateway's chat
 // prompts). A prompt never expires on its own: the engine moves it.
 type Prompter interface {
-	// Ask shows the approval request of item's check in target's chat, or
-	// the next chat up when target's cannot show it. answer is called at
-	// most once, with the user's choice. It returns the session whose chat
-	// shows the request and the platform message id of the prompt ("" when
-	// unknown).
+	// Ask shows the approval request of item's check in the app-wide dialog,
+	// else in target's chat, or the next chat up when target's cannot show
+	// it. answer is called at most once, with the user's choice. It returns
+	// InAppDialog or the session whose chat shows the request, and the
+	// platform message id of a chat prompt ("" when unknown).
 	Ask(item memory.TodoItem, target string, answer func(approved bool)) (shownIn, msgID string, err error)
 	// Restore re-registers the buttons of a request shown before a restart
 	// (item.Check.ApprovalTarget, ApprovalMsgID), so it can still be
@@ -159,7 +166,7 @@ func label(item memory.TodoItem) string {
 // a pending check, or re-arms one that already ran. The commands are judged
 // by the agent's rules for sessionKey (which becomes the owning session): a
 // command a rule refuses refuses the change; one no rule allows needs the
-// user's approval, asked now in sessionKey's chat. An approval stays only
+// user's approval, asked now. An approval stays only
 // while the commands and the script content are the ones approved.
 func (e *Engine) Set(sessionKey string, id int64, spec tools.TodoCheckSpec) (memory.TodoCheck, error) {
 	item, err := e.d.Todos.Get(e.d.AgentID, id)
@@ -362,8 +369,8 @@ func (e *Engine) AwaitingApproval(sessionKey string) []string {
 
 // Restore re-arms the checks the last process left: an armed check fires at
 // its due time (at once when overdue), an open approval request is
-// re-registered (or asked, if it never reached a chat) and its move
-// re-timed, and a report not yet delivered is delivered.
+// re-registered and its move re-timed (or asked again, if it was in the
+// app-wide dialog or never reached a chat), and a report not yet delivered is delivered.
 func (e *Engine) Restore() {
 	all, err := e.d.Todos.ListChecks(e.d.AgentID)
 	if err != nil {
@@ -376,7 +383,7 @@ func (e *Engine) Restore() {
 		case memory.CheckStateScheduled:
 			e.arm(item.ID, c.DueAt)
 		case memory.CheckStateApproval:
-			if c.ApprovalTarget == "" {
+			if c.ApprovalTarget == "" || c.ApprovalTarget == InAppDialog {
 				e.ask(item, c.Session)
 				continue
 			}
@@ -418,8 +425,9 @@ func (e *Engine) arm(id int64, due time.Time) {
 
 // --- approval ---
 
-// ask posts the approval request of item's check in target's chat (the
-// owner's first, the default chat on a move) and times its move. A request
+// ask shows the approval request of item's check, in target's chat (the
+// owner's first, the default chat on a move) when the app-wide dialog cannot,
+// and times the move of one in a chat. A request
 // no chat could show is tried again at the next move: it is never dropped.
 func (e *Engine) ask(item memory.TodoItem, target string) {
 	id := item.ID
@@ -440,6 +448,9 @@ func (e *Engine) ask(item memory.TodoItem, target string) {
 		checkLog.Errorf("check on todo #%d: record where its approval request is: %v", id, serr)
 	}
 	checkLog.Infof("check on todo #%d: approval asked in %s", id, shownIn)
+	if shownIn == InAppDialog {
+		return
+	}
 	e.armMove(id, e.d.ReparentAfter)
 }
 
@@ -482,7 +493,7 @@ func (e *Engine) move(id int64) {
 		def = c.Session
 	}
 	if c.ApprovalTarget != "" {
-		e.d.Prompts.Withdraw(id, fmt.Sprintf("⏩ Check on %s: unanswered for %s, so the request was moved to session %s.", label(*item), e.d.ReparentAfter, def))
+		e.d.Prompts.Withdraw(id, fmt.Sprintf("⏩ Check on %s: unanswered for %s, so it is asked again.", label(*item), e.d.ReparentAfter))
 	}
 	checkLog.Infof("check on todo #%d: approval request unanswered in %s for %s — moving it to %s", id, c.ApprovalTarget, e.d.ReparentAfter, def)
 	e.ask(*item, def)

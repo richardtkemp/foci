@@ -227,9 +227,9 @@ func todoCheckJSONFor(c *memory.TodoCheck) *todoCheckJSON {
 func todoCheckSetText(id int64, c memory.TodoCheck) string {
 	var b strings.Builder
 	if c.State == memory.CheckStateApproval {
-		fmt.Fprintf(&b, "Check on #%d stored, but NOT armed yet: it is WAITING FOR THE USER'S APPROVAL in this chat, because no permission rule of yours allows:\n%s\n"+
+		fmt.Fprintf(&b, "Check on #%d stored, but NOT armed yet: it is WAITING FOR THE USER'S APPROVAL, because no permission rule of yours allows:\n%s\n"+
 			"It runs at its due time once approved (at once, if approved after it). If the user denies it, you are told and the todo shows in your list again. "+
-			"An unanswered request moves to your default chat after 24 h.\n", id, c.ApprovalWhy)
+			"The request does not expire.\n", id, c.ApprovalWhy)
 	} else {
 		fmt.Fprintf(&b, "Check on #%d armed.\n", id)
 	}

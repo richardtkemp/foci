@@ -14,9 +14,9 @@ A todo can carry a **scheduled check**: shell commands foci runs at a set time w
 
 ## Permissions
 - Commands run as you, in your workspace, under your own permission rules. A command a deny rule refuses refuses the check (on add, the todo is not added).
-- A command no rule allows is put to the user NOW, in this chat; the check runs only once approved. A denied check does not run, you are told, and the todo is back in your list.
+- A command no rule allows is put to the user NOW, in an app-wide dialog like a sudo approval (in this chat when no app device can show it); the check runs only once approved. A denied check does not run, you are told, and the todo is back in your list.
 - The approval covers exactly that command list and script content: changing `--check` or `--check-script` asks again; changing `--check-due`, `--check-timeout` or the todo's text, title, priority or tags does not.
-- The request never expires: unanswered for 24 h, it moves to your default chat, and again every 24 h. In a depth leaf, `foci_depth_report` is refused while your check's request is in the leaf's chat.
+- The request never expires: the dialog stays until it is answered; one in a chat is asked again every 24 h, in your default chat if there is still no dialog. In a depth leaf, `foci_depth_report` is refused while your check's request is in the leaf's chat.
 
 ## What happens
 - **Until it runs, the todo is hidden** from `list` (active, open, started), the open count in `[state]`, and triage. `list --status checking` shows the hidden ones, soonest due first; `list-all`, `search` and `get` show them with a badge (`🩺 check due …`, or `awaiting the user's approval`). `get <id>` shows the whole check.

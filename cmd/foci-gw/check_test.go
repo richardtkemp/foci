@@ -9,8 +9,10 @@ import (
 	"time"
 
 	"foci/internal/agent"
+	"foci/internal/checks"
 	"foci/internal/config"
 	"foci/internal/memory"
+	"foci/internal/platform"
 	"foci/internal/tools"
 )
 
@@ -22,11 +24,16 @@ func TestCheckPromptText(t *testing.T) {
 		Check: &memory.TodoCheck{State: memory.CheckStateApproval, Commands: []string{"curl -sf https://x/health"},
 			Script: "/w/check.sh", ScriptHash: "deadbeef", Timeout: 5 * time.Minute,
 			DueAt: time.Date(2030, 1, 1, 9, 0, 0, 0, time.UTC), ApprovalWhy: "/w/check.sh: no auto-approve rule"}}
-	got := checkPromptText(item)
-	for _, want := range []string{"todo #4", "deploy live", "curl -sf https://x/health", "/w/check.sh", "deadbeef", "PR #77", "no auto-approve rule", "does not expire", "default chat"} {
+	got := checkPromptText(item, false)
+	for _, want := range []string{"todo #4", "deploy live", "curl -sf https://x/health", "/w/check.sh", "deadbeef", "PR #77", "no auto-approve rule", "does not expire", "24 h"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("prompt lacks %q:\n%s", want, got)
 		}
+	}
+	item.Check.Session = "a/c1"
+	dialog := checkPromptText(item, true)
+	if !strings.Contains(dialog, "Session: a/c1") || !strings.Contains(dialog, "does not expire") || strings.Contains(dialog, "24 h") {
+		t.Errorf("dialog text must name the session and no repeat:\n%s", dialog)
 	}
 }
 
@@ -59,4 +66,37 @@ func TestTodoCheckWithoutEngine(t *testing.T) {
 	if _, err := tool.Call(ctx, json.RawMessage(`{"action":"add","title":"plain"}`)); err != nil {
 		t.Fatalf("plain add: %v", err)
 	}
+}
+
+// TestCheckPrompterAsk: a check's approval request is the app-wide dialog and
+// posts to no chat; with no app device it is posted to the chat.
+func TestCheckPrompterAsk(t *testing.T) {
+	item := memory.TodoItem{ID: 7, Text: "*x*", Check: &memory.TodoCheck{Commands: []string{"true"}, Session: "a/c1"}}
+	var choose func(string)
+	conn := &promptConn{}
+	p := checkPrompter{ctx: t.Context(), d: backendPromptDeps{agentID: "a", connMgr: oneConnMgr{conn: conn}},
+		appPresent: func(_, _, _, _, _ string, _ []platform.ButtonChoice, onChoice func(string)) bool {
+			choose = onChoice
+			return true
+		}}
+	answers := make(chan bool, 1)
+	shownIn, _, err := p.Ask(item, "a/c1", func(ok bool) { answers <- ok })
+	if err != nil || shownIn != checks.InAppDialog || len(conn.texts) != 0 {
+		t.Fatalf("shown in %q, err %v, chat messages %d; want the dialog only", shownIn, err, len(conn.texts))
+	}
+	for _, c := range []struct {
+		data string
+		want bool
+	}{{checkApproveData, true}, {checkDenyData, false}} {
+		choose(c.data)
+		if got := <-answers; got != c.want {
+			t.Errorf("choice %q answered %t", c.data, got)
+		}
+	}
+	p.appPresent = noAppDevice
+	shownIn, msgID, err := p.Ask(item, "a/c1", func(bool) {})
+	if err != nil || shownIn != "a/c1" || msgID == "" || len(conn.texts) != 1 {
+		t.Fatalf("fallback: shown in %q, msg %q, err %v, chat messages %d", shownIn, msgID, err, len(conn.texts))
+	}
+	p.Withdraw(item.ID, "gone")
 }

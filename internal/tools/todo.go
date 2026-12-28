@@ -111,7 +111,7 @@ func NewTodoTool(store *memory.TodoStore, agentID string, checks func() TodoChec
 				},
 				"check": {
 					"type": "string",
-					"description": "add/edit: give the todo a scheduled check: shell commands, one per line (bash), all run in order at check_due whatever each exits with. One check per issue: put every test of it here. They run as you, in your workspace, under your permission rules; a command no rule allows is put to the user for approval now, in this chat. On edit it replaces the commands (and needs approval again if they leave your rules); editing the todo's text never touches the check"
+					"description": "add/edit: give the todo a scheduled check: shell commands, one per line (bash), all run in order at check_due whatever each exits with. One check per issue: put every test of it here. They run as you, in your workspace, under your permission rules; a command no rule allows is put to the user for approval now. On edit it replaces the commands (and needs approval again if they leave your rules); editing the todo's text never touches the check"
 				},
 				"check_script": {
 					"type": "string",
