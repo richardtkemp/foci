@@ -454,6 +454,29 @@ func TestReArmAfterRed(t *testing.T) {
 	}
 }
 
+// TestReArmWhileReportGoesOut: a check whose report is out has run, so it can
+// be re-armed at once. The re-arm is made inside Report, before the engine has
+// come back from the delivery (#3563: it was refused as "running now").
+func TestReArmWhileReportGoesOut(t *testing.T) {
+	h := newHarness(t, time.Hour)
+	h.set("probe", usercmd.Result{State: usercmd.StateExited, ExitCode: 2})
+	id := h.newTodo(t)
+	rearmed := make(chan error, 1)
+	h.e.d.Report = func(memory.TodoItem, string, string, func(bool)) {
+		_, err := h.e.Set("a/c1", id, tools.TodoCheckSpec{Due: time.Now().Add(time.Hour)})
+		rearmed <- err
+	}
+	if _, err := h.e.Set("a/c1", id, spec("probe")); err != nil {
+		t.Fatal(err)
+	}
+	if err := recv(t, rearmed, "re-arm from the report"); err != nil {
+		t.Fatalf("re-arm once the report is out: %v", err)
+	}
+	if c := h.todo(t, id).Check; c.State != memory.CheckStateScheduled {
+		t.Fatalf("re-armed check: %+v", c)
+	}
+}
+
 // TestUnapprovedCommandLeavingRulesFails: a check that needed no approval,
 // whose command left the rules after it was set, fails instead of running it.
 func TestUnapprovedCommandLeavingRulesFails(t *testing.T) {

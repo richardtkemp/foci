@@ -119,7 +119,8 @@ type Engine struct {
 	due map[int64]*time.Timer
 	// moves holds the timer that moves an unanswered approval request.
 	moves map[int64]*time.Timer
-	// running marks a todo whose check's commands run now.
+	// running marks a todo whose check runs now: from the claim of its timer
+	// until its outcome is stored (run), not until its report is delivered.
 	running map[int64]bool
 }
 
@@ -410,11 +411,6 @@ func (e *Engine) arm(id int64, due time.Time) {
 		delete(e.due, id)
 		e.running[id] = true
 		e.mu.Unlock()
-		defer func() {
-			e.mu.Lock()
-			delete(e.running, id)
-			e.mu.Unlock()
-		}()
 		e.fire(id)
 	})
 	e.due[id] = t
@@ -581,37 +577,52 @@ func (r cmdResult) output() string {
 	return strings.TrimRight(out, "\n")
 }
 
-// fire runs todo id's check now.
+// fire runs todo id's check now and delivers the report of a red or failed
+// one. The check is no longer marked running when the report goes out, so
+// whoever reads the report can re-arm the check at once (#3563).
 func (e *Engine) fire(id int64) {
+	if item := e.run(id); item != nil {
+		e.deliver(*item)
+	}
+}
+
+// run runs todo id's check and stores its outcome, then clears its running
+// mark. It returns the todo when there is a report to deliver, else nil.
+func (e *Engine) run(id int64) *memory.TodoItem {
+	defer func() {
+		e.mu.Lock()
+		delete(e.running, id)
+		e.mu.Unlock()
+	}()
 	if e.ctx.Err() != nil {
-		return
+		return nil
 	}
 	item, err := e.d.Todos.Get(e.d.AgentID, id)
 	if err != nil {
 		checkLog.Infof("check on todo #%d: not run: %v", id, err)
-		return
+		return nil
 	}
 	c := item.Check
 	if c == nil || c.State != memory.CheckStateScheduled || item.Status == "done" || item.Status == "dropped" {
-		return
+		return nil
 	}
 	ran := time.Now()
 	results := e.runAll(*c)
 	if e.ctx.Err() != nil {
 		// foci is stopping: the check stays armed and runs at the next start.
 		checkLog.Infof("check on todo #%d cut short by shutdown — it runs again at the next start", id)
-		return
+		return nil
 	}
 	outcome := outcomeOf(results)
 	if outcome == Green {
 		e.green(*item, ran, results)
-		return
+		return nil
 	}
 	name := reportSessionName(*item, outcome)
 	sk, err := session.NamedIndependentSessionKey(e.d.AgentID, name)
 	if err != nil {
 		checkLog.Errorf("check on todo #%d: report session name %q: %v", id, name, err)
-		return
+		return nil
 	}
 	state := memory.CheckStateRed
 	if outcome == Failed {
@@ -622,11 +633,11 @@ func (e *Engine) fire(id int64) {
 		// The todo was closed, or its check changed, while it ran: what it
 		// was meant to confirm is no longer asked.
 		checkLog.Infof("check on %s was %s, but the todo or its check changed while it ran — not reported: %v", label(*item), outcome, err)
-		return
+		return nil
 	}
 	c.State, c.RanAt, c.ReportSession, c.Report = state, ran, sk, report
 	checkLog.Infof("check on %s is %s — todo back in the open list, opening %s", label(*item), outcome, sk)
-	e.deliver(*item)
+	return item
 }
 
 // runAll runs every command of c in order, whatever the others exit with,
