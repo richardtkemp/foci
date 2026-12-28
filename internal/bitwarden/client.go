@@ -95,6 +95,36 @@ func (c *Client) Trash(ctx context.Context, u Use, id string) (Item, error) {
 	return c.write(ctx, u, "id:"+id, Request{Op: OpTrash, ID: id})
 }
 
+// Remembered lists the logins agents may use without asking.
+func (c *Client) Remembered(ctx context.Context) ([]Remembered, error) {
+	r, err := c.call(ctx, Request{Op: OpRemembered})
+	return r.Remembered, err
+}
+
+// Remember lets r.Agent use the login r.ItemID on r.Site without asking.
+func (c *Client) Remember(ctx context.Context, r Remembered) error {
+	if _, err := c.call(ctx, Request{Op: OpRemember, Remember: &r}); err != nil {
+		logger.Warnf("vault remember failed: agent=%s item=%q site=%q: %v", r.Agent, r.ItemName, r.Site, err)
+		return err
+	}
+	logger.Infof("vault remember: agent=%s item=%q site=%q", r.Agent, r.ItemName, r.Site)
+	return nil
+}
+
+// Forget removes one remembered login and returns it.
+func (c *Client) Forget(ctx context.Context, id string) (Remembered, error) {
+	r, err := c.call(ctx, Request{Op: OpForget, ID: id})
+	if err != nil {
+		return Remembered{}, err
+	}
+	if len(r.Remembered) != 1 {
+		return Remembered{}, incomplete(OpForget)
+	}
+	f := r.Remembered[0]
+	logger.Infof("vault forget: agent=%s item=%q site=%q", f.Agent, f.ItemName, f.Site)
+	return f, nil
+}
+
 // write makes a call that changes the vault. label names the item in the log
 // line of a call that failed before the item's name was known.
 func (c *Client) write(ctx context.Context, u Use, label string, req Request) (Item, error) {

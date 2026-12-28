@@ -191,6 +191,63 @@ func TestCreateChangeTrash(t *testing.T) {
 	wantKind(t, v, fetch("Old"), bitwarden.KindInvalid) // bw would take it for a search
 }
 
+// What the user allowed for good survives a restart, is there once, ends with
+// a forget or with the item, and is gone with the account.
+func TestRemembered(t *testing.T) {
+	s := newFakeServer(t)
+	s.put(login(idA, "Shop", "d", "pw", "https://shop.com"), login(idB, "Bank", "d", "pw", "https://bank.com"))
+	v, dir := setUp(t, s)
+	add := func(agent, item, site string) bitwarden.Remembered {
+		t.Helper()
+		got := must(t, v, bitwarden.Request{Op: bitwarden.OpRemember, Remember: &bitwarden.Remembered{Agent: agent, ItemID: item, ItemName: "n", Site: site}}).Remembered
+		if len(got) != 1 || got[0].ID == "" || got[0].Since.IsZero() {
+			t.Fatalf("remember = %+v", got)
+		}
+		return got[0]
+	}
+	list := func() []bitwarden.Remembered {
+		t.Helper()
+		return must(t, v, bitwarden.Request{Op: bitwarden.OpRemembered}).Remembered
+	}
+	if got := list(); len(got) != 0 {
+		t.Errorf("remembered at first: %+v", got)
+	}
+	first := add("clutch", idA, "shop.com")
+	if again := add("clutch", idA, "shop.com"); again != first {
+		t.Errorf("the same login twice: %+v and %+v", first, again)
+	}
+	other := add("scout", idA, "shop.com")
+	bank := add("clutch", idB, "bank.com")
+	v = open(t, dir)
+	if got := list(); !reflect.DeepEqual(got, []bitwarden.Remembered{first, other, bank}) {
+		t.Errorf("after a restart: %+v", got)
+	}
+	forget := bitwarden.Request{Op: bitwarden.OpForget, ID: other.ID}
+	must(t, v, forget)
+	wantKind(t, v, forget, bitwarden.KindNotFound)
+	must(t, v, bitwarden.Request{Op: bitwarden.OpTrash, ID: idA})
+	if got := list(); !reflect.DeepEqual(got, []bitwarden.Remembered{bank}) {
+		t.Errorf("after a forget and a trash: %+v", got)
+	}
+	wantKind(t, v, bitwarden.Request{Op: bitwarden.OpRemember, Remember: &bitwarden.Remembered{Agent: "clutch", ItemID: idB}}, bitwarden.KindInvalid)
+	must(t, v, bitwarden.Request{Op: bitwarden.OpRemove})
+	if got := list(); len(got) != 0 {
+		t.Errorf("after the removal of the account: %+v", got)
+	}
+}
+
+// A search says which logins can make a two-step code.
+func TestFindSaysWhichHaveACode(t *testing.T) {
+	s := newFakeServer(t)
+	withCode := login(idA, "Shop", "d", "pw", "https://shop.com")
+	withCode["login"].(map[string]any)["totp"] = "SEED"
+	s.put(withCode, login(idB, "Shop 2", "d", "pw", "https://shop.com"))
+	v, _ := setUp(t, s)
+	if got := must(t, v, byName("shop")).Items; len(got) != 2 || !got[0].HasCode || got[1].HasCode {
+		t.Errorf("find = %+v", got)
+	}
+}
+
 // An edit in the user's own Bitwarden app is seen at the next use.
 func TestSeesOutsideEdits(t *testing.T) {
 	s := newFakeServer(t)

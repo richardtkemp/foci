@@ -90,6 +90,12 @@ func (v *Vault) handle(ctx context.Context, req bitwarden.Request) (resp bitward
 		resp.Item, err = v.change(ctx, req.ID, req.Change)
 	case bitwarden.OpTrash:
 		resp.Item, err = v.trash(ctx, req.ID)
+	case bitwarden.OpRemembered:
+		resp.Remembered, err = v.store.remembered()
+	case bitwarden.OpRemember:
+		resp.Remembered, err = v.remember(req.Remember)
+	case bitwarden.OpForget:
+		resp.Remembered, err = v.forget(req.ID)
 	default:
 		err = invalid("unknown request %q", req.Op)
 	}
@@ -294,7 +300,7 @@ type rawItem struct {
 func (r rawItem) public() bitwarden.Item {
 	it := bitwarden.Item{ID: r.ID, Type: r.Type, Name: r.Name, Favorite: r.Favorite}
 	if r.Login != nil {
-		it.Username = r.Login.Username
+		it.Username, it.HasCode = r.Login.Username, r.Login.TOTP != ""
 		for _, u := range r.Login.URIs {
 			if h := siteOf(u.URI); h != "" && !slices.Contains(it.Sites, h) {
 				it.Sites = append(it.Sites, h)
@@ -500,6 +506,9 @@ func (v *Vault) trash(ctx context.Context, id string) (*bitwarden.Item, error) {
 	}
 	if _, err := v.run(ctx, "", "delete", "item", id); err != nil {
 		return nil, err
+	}
+	if err := v.forgetItem(id); err != nil {
+		logger.Warnf("forget the trashed login %q: %v", r.Name, err)
 	}
 	it := r.public()
 	return &it, nil

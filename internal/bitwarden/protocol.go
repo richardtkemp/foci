@@ -37,6 +37,10 @@ const (
 	OpCreate Op = "create"
 	OpChange Op = "change"
 	OpTrash  Op = "trash"
+	// What the user allowed without asking again (#3571).
+	OpRemembered Op = "remembered"
+	OpRemember   Op = "remember"
+	OpForget     Op = "forget"
 )
 
 // Request is one call to the helper. Only the fields of its Op are set.
@@ -44,9 +48,11 @@ type Request struct {
 	Op     Op        `json:"op"`
 	Setup  *Account  `json:"setup,omitempty"`
 	Query  *Query    `json:"query,omitempty"`
-	ID     string    `json:"id,omitempty"` // fetch, change, trash
+	ID     string    `json:"id,omitempty"` // fetch, change, trash, forget
 	Login  *NewLogin `json:"login,omitempty"`
 	Change *Change   `json:"change,omitempty"`
+
+	Remember *Remembered `json:"remember,omitempty"`
 }
 
 // Response is the helper's answer: Error, or the fields of the Op.
@@ -56,6 +62,20 @@ type Response struct {
 	Items   []Item   `json:"items,omitempty"`   // find
 	Item    *Item    `json:"item,omitempty"`    // create, change, trash
 	Secrets *Secrets `json:"secrets,omitempty"` // fetch
+
+	Remembered []Remembered `json:"remembered,omitempty"` // remembered, remember, forget
+}
+
+// Remembered is one login an agent may use on one site without asking. The
+// helper keeps the list, because agents can write every file of the gateway's
+// user: a list there would let an agent allow itself a login.
+type Remembered struct {
+	ID       string    `json:"id"` // given by the helper; names the entry for OpForget
+	Agent    string    `json:"agent"`
+	ItemID   string    `json:"itemId"`
+	ItemName string    `json:"itemName"` // as it was when remembered
+	Site     string    `json:"site"`
+	Since    time.Time `json:"since"`
 }
 
 // Account is what the user enters to set the vault up. Code is the current
@@ -102,6 +122,7 @@ type Item struct {
 	Name     string   `json:"name"`
 	Username string   `json:"username,omitempty"` // logins
 	Sites    []string `json:"sites,omitempty"`    // logins: host names
+	HasCode  bool     `json:"hasCode,omitempty"`  // logins: the item makes two-step codes
 	Favorite bool     `json:"favorite,omitempty"` // starred in Bitwarden
 }
 

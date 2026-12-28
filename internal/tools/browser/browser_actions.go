@@ -169,6 +169,12 @@ func browserNavigate(mgr *BrowserManager, p browserParams) (tools.ToolResult, er
 		return tools.ToolResult{}, err
 	}
 
+	if isScriptURL(p.URL) {
+		if err := mgr.noteScript(page); err != nil {
+			return tools.ToolResult{}, err
+		}
+	}
+
 	mgr.ResetSnapshot()
 
 	pt := mgr.withTimeout(page, 0)
@@ -239,12 +245,8 @@ func browserFill(mgr *BrowserManager, p browserParams) (tools.ToolResult, error)
 	result := fmt.Sprintf("Filled %s", desc)
 
 	if p.Submit {
-		page, err := mgr.getPage()
-		if err != nil {
-			return tools.ToolResult{}, fmt.Errorf("getting page for submit: %w", err)
-		}
-		if err := page.Keyboard.Press(input.Enter); err != nil {
-			return tools.ToolResult{}, fmt.Errorf("submit (Enter) failed: %w", err)
+		if err := pressEnter(mgr); err != nil {
+			return tools.ToolResult{}, err
 		}
 		result += " and submitted"
 	}
@@ -335,18 +337,22 @@ func browserScreenshot(mgr *BrowserManager, p browserParams) (tools.ToolResult, 
 	}
 
 	var buf []byte
-	if p.FullPage {
-		buf, err = page.ScrollScreenshot(nil)
-		if err != nil {
-			return tools.ToolResult{}, fmt.Errorf("scroll screenshot failed: %w", err)
+	err = mgr.takePicture(page, func() (err error) {
+		if p.FullPage {
+			if buf, err = page.ScrollScreenshot(nil); err != nil {
+				return fmt.Errorf("scroll screenshot failed: %w", err)
+			}
+			return nil
 		}
-	} else {
-		buf, err = page.Screenshot(false, &proto.PageCaptureScreenshot{
+		if buf, err = page.Screenshot(false, &proto.PageCaptureScreenshot{
 			Format: proto.PageCaptureScreenshotFormatPng,
-		})
-		if err != nil {
-			return tools.ToolResult{}, fmt.Errorf("screenshot failed: %w", err)
+		}); err != nil {
+			return fmt.Errorf("screenshot failed: %w", err)
 		}
+		return nil
+	})
+	if err != nil {
+		return tools.ToolResult{}, err
 	}
 
 	path, err := writeTempFileExcl("browser-screenshot-*.png", buf, mgr.FileMode)
@@ -368,14 +374,19 @@ func browserPDF(mgr *BrowserManager) (tools.ToolResult, error) {
 		return tools.ToolResult{}, err
 	}
 
-	reader, err := page.PDF(&proto.PagePrintToPDF{})
+	var buf []byte
+	err = mgr.takePicture(page, func() error {
+		reader, err := page.PDF(&proto.PagePrintToPDF{})
+		if err != nil {
+			return fmt.Errorf("pdf failed: %w", err)
+		}
+		if buf, err = io.ReadAll(reader); err != nil {
+			return fmt.Errorf("read pdf failed: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return tools.ToolResult{}, fmt.Errorf("pdf failed: %w", err)
-	}
-
-	buf, err := io.ReadAll(reader)
-	if err != nil {
-		return tools.ToolResult{}, fmt.Errorf("read pdf failed: %w", err)
+		return tools.ToolResult{}, err
 	}
 
 	path, err := writeTempFileExcl("browser-page-*.pdf", buf, mgr.FileMode)
@@ -441,6 +452,10 @@ func browserEvaluate(mgr *BrowserManager, p browserParams) (tools.ToolResult, er
 
 	page, err := mgr.getPage()
 	if err != nil {
+		return tools.ToolResult{}, err
+	}
+
+	if err := mgr.noteScript(page); err != nil {
 		return tools.ToolResult{}, err
 	}
 

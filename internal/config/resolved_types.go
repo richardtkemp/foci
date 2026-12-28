@@ -671,25 +671,38 @@ func jitChoice(s, def string, choices ...string) string {
 }
 
 type ResolvedBrowser struct {
-	Enabled        bool
-	Headless       bool
-	TimeoutSec     int
-	UserDataDir    string
-	ExecutablePath string
-	DOMStableSec   float64 // default 1.0
-	DOMStableDiff  float64 // default 0.2
+	Enabled              bool
+	Headless             bool
+	TimeoutSec           int
+	UserDataDir          string
+	ExecutablePath       string
+	DOMStableSec         float64 // default 1.0
+	DOMStableDiff        float64 // default 0.2
+	Logins               bool
+	LoginApprovalTimeout time.Duration
 }
 
 func resolveBrowser(m BrowserConfig) ResolvedBrowser {
 	return ResolvedBrowser{
-		Enabled:        DerefBool(m.Enabled),
-		Headless:       DerefBool(m.Headless),
-		TimeoutSec:     DerefInt(m.TimeoutSec),
-		UserDataDir:    DerefStr(m.UserDataDir),
-		ExecutablePath: DerefStr(m.ExecutablePath),
-		DOMStableSec:   DerefFloat(m.DOMStableSec),
-		DOMStableDiff:  DerefFloat(m.DOMStableDiff),
+		Enabled:              DerefBool(m.Enabled),
+		Headless:             DerefBool(m.Headless),
+		TimeoutSec:           DerefInt(m.TimeoutSec),
+		UserDataDir:          DerefStr(m.UserDataDir),
+		ExecutablePath:       DerefStr(m.ExecutablePath),
+		DOMStableSec:         DerefFloat(m.DOMStableSec),
+		DOMStableDiff:        DerefFloat(m.DOMStableDiff),
+		Logins:               DerefBool(m.Logins),
+		LoginApprovalTimeout: loginApprovalTimeout(m.LoginApprovalTimeout),
 	}
+}
+
+// loginApprovalTimeout falls back to the default for a value that would leave
+// no time to answer.
+func loginApprovalTimeout(s *string) time.Duration {
+	if d, err := time.ParseDuration(DerefStr(s)); err == nil && d > 0 {
+		return d
+	}
+	return 30 * time.Minute
 }
 
 type ResolvedDisplay struct {

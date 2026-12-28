@@ -54,7 +54,12 @@ func (s store) save(a account) error {
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(s.dir, accountFile+".new")
+	return s.write(accountFile, b)
+}
+
+// write replaces the file name with b, atomically and durably.
+func (s store) write(name string, b []byte) error {
+	tmp := filepath.Join(s.dir, name+".new")
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err
@@ -62,7 +67,7 @@ func (s store) save(a account) error {
 	_, err = f.Write(b)
 	err = errors.Join(err, f.Sync(), f.Close())
 	if err == nil {
-		err = os.Rename(tmp, filepath.Join(s.dir, accountFile))
+		err = os.Rename(tmp, filepath.Join(s.dir, name))
 	}
 	if err != nil {
 		return errors.Join(err, os.Remove(tmp))
@@ -70,10 +75,10 @@ func (s store) save(a account) error {
 	return s.syncDir()
 }
 
-// remove deletes the account and every vault copy.
+// remove deletes the account, every vault copy and what was remembered.
 func (s store) remove() error {
 	var errs []error
-	for _, name := range []string{accountFile, accountFile + ".new"} {
+	for _, name := range []string{accountFile, accountFile + ".new", rememberedFile, rememberedFile + ".new"} {
 		if err := os.Remove(filepath.Join(s.dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			errs = append(errs, err)
 		}

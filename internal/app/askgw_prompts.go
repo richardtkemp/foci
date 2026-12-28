@@ -18,11 +18,10 @@ import (
 // snapshot closes the dialog on the others.
 
 // askgwPrompt is one pending prompt: the frame the app renders, plus the
-// callback that resolves it when a choice is tapped. value is the text typed
-// in the prompt's ValueInput step (#3090), empty for every other answer.
+// callback that resolves it when a choice is tapped.
 type askgwPrompt struct {
 	frame    fap.AskgwPrompt
-	onAnswer func(data, value string)
+	onAnswer func(AppAnswer)
 }
 
 // featureAskgwPrompts is the ClientHello feature a client advertises when it
@@ -163,9 +162,9 @@ func (h *Hub) presentAskgw(id, header, text, host, source string, noWait bool, b
 		return false
 	}
 	h.putAskgw(fap.AskgwPrompt{PromptID: id, Header: header, Text: text, Host: host, Source: source, NoWait: noWait, Choices: askgwChoices(buttons)},
-		func(data, _ string) {
+		func(a AppAnswer) {
 			if onChoice != nil {
-				onChoice(data)
+				onChoice(a.Data)
 			}
 		})
 	return true
@@ -185,7 +184,7 @@ func askgwChoices(buttons []platform.ButtonChoice) []fap.Choice {
 
 // putAskgw registers f as pending, sends the new set and wakes the offline
 // devices that can show it.
-func (h *Hub) putAskgw(f fap.AskgwPrompt, onAnswer func(data, value string)) {
+func (h *Hub) putAskgw(f fap.AskgwPrompt, onAnswer func(AppAnswer)) {
 	h.askgw.put(f.PromptID, &askgwPrompt{frame: f, onAnswer: onAnswer})
 	h.broadcastAskgw()
 	if h.pusher != nil {
@@ -196,11 +195,10 @@ func (h *Hub) putAskgw(f fap.AskgwPrompt, onAnswer func(data, value string)) {
 // presentAppPrompt shows an app-only prompt (#3090: an agent's secret
 // request) in the same app-wide dialog as askgw prompts. Unlike presentAskgw
 // there is no chat fallback: it returns an error naming why no device can
-// show it, and registers nothing. value, when non-nil, adds the typed-value
-// step; then only devices advertising featureAskgwValueInput count. warning,
-// when set, is shown large and red above the text (#3092).
-func (h *Hub) presentAppPrompt(id, header, text, warning string, noWait bool, buttons []platform.ButtonChoice, value *fap.ValueInput, onAnswer func(data, value string)) error {
-	needValue := value != nil
+// show it, and registers nothing. With p.Value set, only devices advertising
+// featureAskgwValueInput count.
+func (h *Hub) presentAppPrompt(p AppPrompt) error {
+	needValue := p.Value != nil
 	if !h.appPromptReachable(needValue) {
 		feature := featureAskgwPrompts
 		if needValue {
@@ -208,7 +206,8 @@ func (h *Hub) presentAppPrompt(id, header, text, warning string, noWait bool, bu
 		}
 		return fmt.Errorf("no foci app device can show it: none is connected or push-wakeable with an app build that advertises %s (update the app, or open it if it has not connected since the gateway started)", feature)
 	}
-	h.putAskgw(fap.AskgwPrompt{PromptID: id, Header: header, Text: text, Warning: warning, NoWait: noWait, Choices: askgwChoices(buttons), ValueInput: value}, onAnswer)
+	h.putAskgw(fap.AskgwPrompt{PromptID: p.ID, Header: p.Header, Text: p.Text, Warning: p.Warning, NoWait: p.NoWait,
+		Choices: askgwChoices(p.Buttons), ValueInput: p.Value, Checkbox: p.Checkbox}, p.OnAnswer)
 	return nil
 }
 
@@ -270,7 +269,7 @@ func (h *Hub) handleAskgwResponse(client *wsClient, f fap.AskgwResponse) {
 	// The callback may present the ask's next question (a new prompt id)
 	// synchronously; the broadcast after it carries both changes at once.
 	if p.onAnswer != nil {
-		p.onAnswer(f.Data, f.Value)
+		p.onAnswer(AppAnswer{Data: f.Data, Value: f.Value, Checked: f.Checked && p.frame.Checkbox != ""})
 	}
 	h.broadcastAskgw()
 }

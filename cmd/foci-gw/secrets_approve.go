@@ -68,7 +68,8 @@ func presentSecretsPrompt(p secretsapprove.Prompt) error {
 	}
 	// The answer arrives on the device's socket goroutine; the file write and
 	// the agent's notice run off it, like the /secrets wizard's writes.
-	return app.PresentAppPrompt(p.ID, p.Header, p.Text, p.Warning, true, buttons, value, func(data, v string) {
-		go p.OnAnswer(secretsapprove.Answer{Decision: data, Value: v})
-	})
+	return app.PresentAppPrompt(app.AppPrompt{ID: p.ID, Header: p.Header, Text: p.Text, Warning: p.Warning, NoWait: true, Buttons: buttons, Value: value,
+		OnAnswer: func(a app.AppAnswer) {
+			go p.OnAnswer(secretsapprove.Answer{Decision: a.Data, Value: a.Value})
+		}})
 }

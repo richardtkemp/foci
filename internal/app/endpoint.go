@@ -98,21 +98,38 @@ func PresentAskgwPrompt(id, header, text, host, source string, noWait bool, butt
 	return h.presentAskgw(id, header, platform.StripEmbeddedHeader(header, text), host, source, noWait, buttons, onChoice)
 }
 
+// AppPrompt is an app-only prompt (#3090) for PresentAppPrompt.
+type AppPrompt struct {
+	ID, Header, Text string
+	Warning          string // shown large and red above Text (#3092)
+	NoWait           bool   // drops the app's 3 s wait before it takes a choice
+	Buttons          []platform.ButtonChoice
+	Value            *fap.ValueInput // adds the typed-value step
+	Checkbox         string          // the label of a box the user can tick (#3571)
+	// OnAnswer gets the answer, once, on the device's socket goroutine.
+	OnAnswer func(AppAnswer)
+}
+
+// AppAnswer is the user's answer to an AppPrompt. Value is the text typed in
+// the prompt's value step, empty for every other answer. It is a secret: do
+// not log or echo it.
+type AppAnswer struct {
+	Data, Value string
+	Checked     bool // the Checkbox was ticked
+}
+
 // PresentAppPrompt shows an app-only prompt (#3090: an agent's secret
 // request) in the app-wide askgw dialog on every device that can show it. It
 // never falls back to a chat: an error says why no device can show it, and
-// nothing is registered. value, when non-nil, adds the masked typed-value
-// step; onAnswer then receives the typed text with value.Choice. The typed
-// text is a secret: onAnswer must not log or echo it. Close it with
-// CloseAskgwPrompt.
-func PresentAppPrompt(id, header, text, warning string, noWait bool, buttons []platform.ButtonChoice, value *fap.ValueInput, onAnswer func(data, value string)) error {
+// nothing is registered. Close it with CloseAskgwPrompt.
+func PresentAppPrompt(p AppPrompt) error {
 	activeMu.RLock()
 	h := activeHub
 	activeMu.RUnlock()
 	if h == nil {
 		return errors.New("the foci app provider is not running")
 	}
-	return h.presentAppPrompt(id, header, text, warning, noWait, buttons, value, onAnswer)
+	return h.presentAppPrompt(p)
 }
 
 // CloseAskgwPrompt withdraws an app-wide askgw prompt (cancelled or timed out)

@@ -436,6 +436,9 @@ var (
 		// #2603: the depth tools' live gate reads LiveConfig().Depth.Enabled;
 		// an off→on edit restores the trees (getDepth's OnChange).
 		"depth.enabled", "agent.depth.enabled",
+		// #3571: the browser tool's login actions read both at each call.
+		"browser.logins", "agent.browser.logins",
+		"browser.login_approval_timeout", "agent.browser.login_approval_timeout",
 		// #3175: JIT memory reads LiveConfig().JITMemory at each message.
 		"jit_memory.enabled", "agent.jit_memory.enabled",
 		"jit_memory.skip_chars", "agent.jit_memory.skip_chars",

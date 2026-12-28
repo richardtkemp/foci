@@ -42,6 +42,14 @@ type BrowserManager struct {
 	// when the exit cannot be watched; Stop then does not wait.
 	launcher *launcher.Launcher
 	exited   <-chan struct{}
+
+	// What foci typed from the user's vault, and must not show (hide.go). A
+	// SessionPool shares passwords across its managers: a persistent profile
+	// can show one again in a later browser.
+	passwords *secretSet
+	codes     secretSet
+	docs      docMarks
+	logins    loginState
 }
 
 // NewBrowserManager creates a new browser manager with the given config.
@@ -52,6 +60,7 @@ func NewBrowserManager(cfg *config.ResolvedBrowser, fileMode os.FileMode) *Brows
 		logger:    log.NewComponentLogger("browser"),
 		incognito: true,
 		profile:   &profileLock{},
+		passwords: &secretSet{},
 	}
 }
 
@@ -88,6 +97,9 @@ func (m *BrowserManager) baseLauncher() *launcher.Launcher {
 	// user, on the user's own errands, and shops refuse a browser that sets it
 	// (foci_todo #98). go-rod turns enable-automation on by default.
 	l = l.Delete("enable-automation").Set("disable-blink-features", "AutomationControlled")
+	// No back/forward cache: it would bring a page back with the values foci
+	// typed into it still in its fields and scripts (#3571).
+	l = l.Append("disable-features", "BackForwardCache")
 	// Append, not Set: go-rod's own disabled features share this one flag.
 	return l.Append("disable-features", noScreenCaptureFeatures...)
 }
@@ -281,6 +293,7 @@ func (m *BrowserManager) Stop() error {
 	m.browser = nil
 	m.page = nil
 	m.snapshot = nil
+	m.forgetLogins()
 	m.releaseProfile()
 	m.logger.Infof("Browser stopped")
 	return nil
@@ -411,7 +424,7 @@ func (m *BrowserManager) ResetSnapshot() {
 // newBrowserTool builds the tool definition using the snapshot/ref paradigm;
 // run executes one parsed call against whichever manager the caller picks.
 func newBrowserTool(run func(context.Context, browserParams) (tools.ToolResult, error)) *tools.Tool {
-	description := `Control a headless browser via accessibility snapshots and element refs. Navigate to URLs, read the snapshot YAML to find [ref=...] locators, then use click/fill/select/press with refs to interact. Each action auto-returns a fresh snapshot. Read the browser skill (SKILL.md) for the full action and parameter reference.`
+	description := `Control a headless browser via accessibility snapshots and element refs. Navigate to URLs, read the snapshot YAML to find [ref=...] locators, then use click/fill/select/press with refs to interact. Each action auto-returns a fresh snapshot. login and sign_up use the user's saved logins without showing you a password. Read the browser skill (SKILL.md) for the full action and parameter reference.`
 
 	return &tools.Tool{
 		Name:        "browser",
@@ -424,7 +437,7 @@ func newBrowserTool(run func(context.Context, browserParams) (tools.ToolResult, 
 				"action": {
 					"type": "string",
 					"description": "Action to perform",
-					"enum": ["start", "snapshot", "navigate", "click", "fill", "select", "press", "go_back", "go_forward", "reload", "screenshot", "pdf", "evaluate", "wait", "close"]
+					"enum": ["start", "snapshot", "navigate", "click", "fill", "select", "press", "go_back", "go_forward", "reload", "screenshot", "pdf", "evaluate", "wait", "close", "find_login", "login", "sign_up", "change_password", "undo_password", "address"]
 				},
 				"url": {"type": "string", "description": "URL to navigate to"},
 				"ref": {"type": "string", "description": "Element ref from snapshot (e.g., s1e5)"},
@@ -438,7 +451,18 @@ func newBrowserTool(run func(context.Context, browserParams) (tools.ToolResult, 
 				"waitType": {"type": "string", "description": "Wait type: load or idle"},
 				"fullPage": {"type": "boolean", "description": "Capture full page screenshot"},
 				"returnPath": {"type": "boolean", "description": "Return file path instead of base64"},
-				"incognito": {"type": "boolean", "description": "Use incognito mode (default true). Only applies to start action."}
+				"incognito": {"type": "boolean", "description": "Use incognito mode (default true). Only applies to start action."},
+				"site": {"type": "string", "description": "find_login: web address to find saved logins for (default: the open page)"},
+				"name": {"type": "string", "description": "find_login: part of the login's name, username or site"},
+				"item": {"type": "string", "description": "login, change_password, address: the saved item, from find_login. Needed only when several match"},
+				"usernameRef": {"type": "string", "description": "login, sign_up: ref of the username or email field"},
+				"passwordRef": {"type": "string", "description": "login, sign_up, change_password: ref of the password field (the new password's, for change_password)"},
+				"confirmRef": {"type": "string", "description": "sign_up, change_password: ref of the field that repeats the password"},
+				"codeRef": {"type": "string", "description": "login: ref of the two-step code field, or of its first box"},
+				"username": {"type": "string", "description": "sign_up: the email address or username of the new account"},
+				"newAccount": {"type": "boolean", "description": "sign_up: the user asked for another account on a site that has a saved login"},
+				"length": {"type": "integer", "description": "sign_up, change_password: password length (default 20)"},
+				"symbols": {"type": "string", "description": "sign_up, change_password: symbols the site allows, or none"}
 			},
 			"required": ["action"]
 		}`),
@@ -473,9 +497,32 @@ type browserParams struct {
 	FullPage  bool        `json:"fullPage"`
 	RetPath   bool        `json:"returnPath"`
 	Incognito *bool       `json:"incognito"`
+
+	// The login actions (logins.go).
+	Site        string `json:"site"`
+	Name        string `json:"name"`
+	Item        string `json:"item"`
+	UsernameRef string `json:"usernameRef"`
+	PasswordRef string `json:"passwordRef"`
+	ConfirmRef  string `json:"confirmRef"`
+	CodeRef     string `json:"codeRef"`
+	Username    string `json:"username"`
+	NewAccount  bool   `json:"newAccount"`
+	Length      int    `json:"length"`
+	Symbols     string `json:"symbols"`
 }
 
+// dispatchBrowserAction runs an action. What it returns holds no value that
+// foci typed; a screenshot is an image, blanked where it was taken.
 func dispatchBrowserAction(mgr *BrowserManager, p browserParams) (tools.ToolResult, error) {
+	res, err := runBrowserAction(mgr, p)
+	if p.Action == "screenshot" && err == nil {
+		return res, nil
+	}
+	return mgr.clean(res, err)
+}
+
+func runBrowserAction(mgr *BrowserManager, p browserParams) (tools.ToolResult, error) {
 	switch p.Action {
 	case "start":
 		return browserStart(mgr, p)

@@ -234,7 +234,7 @@ var toolTable = []toolEntry{
 				bc.UserDataDir = filepath.Join(d.p.acfg.Workspace, ".data", "browser-profile")
 			}
 			fileMode, _ := config.ParseFileMode(d.p.cfg.FileMode)
-			return browser.NewSessionBrowserTool(browser.NewSessionPool(&bc, fileMode))
+			return browser.NewSessionBrowserTool(browser.NewSessionPool(&bc, fileMode, browserLogins(d.p.resolvedLive, d.notifier)))
 		}},
 
 	{name: "read", paths: pathAPI, build: func(d *toolDeps) *tools.Tool {

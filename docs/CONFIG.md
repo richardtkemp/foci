@@ -831,8 +831,10 @@ Browser automation tool configuration. Enabled by default. Agents get a `browser
 | `executable_path` | string | `""` | Path to Chrome/Chromium binary. Empty runs go-rod's pinned Chromium build from `$HOME/.cache/rod/browser`, downloading it on first launch if absent. An installed Chrome or Chromium (e.g. `/usr/bin/chromium`) is never auto-detected; set this key to use one. The pinned Chromium cannot play H.264 or AAC, so most site video players fail in it; point this key at Chrome or Chrome for Testing to play them. The pinned build is Chromium 128 (2024), and some sites refuse a browser that old (Sports Direct's sign-in does); an up-to-date system browser gets through. |
 | `dom_stable_sec` | float | `1.0` | DOM stability check interval in seconds before capturing auto-snapshots. |
 | `dom_stable_diff` | float | `0.2` | DOM change threshold (0.0–1.0) for stability detection. Lower = stricter. |
+| `logins` | bool | `false` | Let the agent log in and sign up on websites with your Bitwarden vault. You approve each saved login in the foci app; the agent never sees a password. Needs `/bitwarden setup`. See [BITWARDEN.md](BITWARDEN.md). Live. |
+| `login_approval_timeout` | duration | `"30m"` | How long a login approval waits for your answer. Live. |
 
-Per-agent override: `[agents.browser] enabled` overrides `[browser] enabled`.
+Per-agent override: each key under `[agents.browser]` overrides the same key under `[browser]`.
 
 Example:
 ```toml

@@ -43,7 +43,7 @@ func testPoolConfig() *config.ResolvedBrowser {
 // fork, branch, another chat) never share one.
 func TestSessionPoolManagerPerSession(t *testing.T) {
 	t.Parallel()
-	pool := NewSessionPool(testPoolConfig(), 0o640)
+	pool := NewSessionPool(testPoolConfig(), 0o640, nil)
 
 	keys := []string{"clutch/c1", "clutch/c1/b2", "clutch/c1/f3", "clutch/c9"}
 	seen := map[*BrowserManager]string{}
@@ -72,7 +72,7 @@ func TestSessionPoolManagerPerSession(t *testing.T) {
 // the TTL, and that a call still in flight keeps it alive.
 func TestSessionPoolIdleReap(t *testing.T) {
 	t.Parallel()
-	pool := NewSessionPool(testPoolConfig(), 0o640)
+	pool := NewSessionPool(testPoolConfig(), 0o640, nil)
 	pool.idleTTL = 20 * time.Millisecond
 
 	pool.acquire("busy") // never released: in flight throughout
@@ -130,7 +130,7 @@ func TestSessionBrowserToolIsolatesSessions(t *testing.T) {
 	srvA := testHTMLServer(t, `<html><head><title>Page Alpha</title></head><body><h1>Alpha</h1></body></html>`)
 	srvB := testHTMLServer(t, `<html><head><title>Page Bravo</title></head><body><h1>Bravo</h1></body></html>`)
 
-	pool := NewSessionPool(testPoolConfig(), 0o640)
+	pool := NewSessionPool(testPoolConfig(), 0o640, nil)
 	t.Cleanup(func() {
 		for _, e := range pool.entries {
 			_ = e.mgr.Stop()
@@ -176,7 +176,7 @@ func TestSessionPoolPersistentProfileExclusive(t *testing.T) {
 	}
 	cfg := testPoolConfig()
 	cfg.UserDataDir = filepath.Join(base, "browser-profile")
-	pool := NewSessionPool(cfg, 0o640)
+	pool := NewSessionPool(cfg, 0o640, nil)
 	t.Cleanup(func() {
 		for _, e := range pool.entries {
 			_ = e.mgr.Stop()
@@ -202,7 +202,7 @@ func TestSessionPoolPersistentProfileExclusive(t *testing.T) {
 func TestBrowserToolExecBridgeFunction(t *testing.T) {
 	t.Parallel()
 	reg := tools.NewRegistry()
-	reg.Register(NewSessionBrowserTool(NewSessionPool(testPoolConfig(), 0o640)))
+	reg.Register(NewSessionBrowserTool(NewSessionPool(testPoolConfig(), 0o640, nil)))
 	bridge, err := tools.NewExecBridge(reg, context.Background())
 	if err != nil {
 		t.Fatalf("NewExecBridge: %v", err)

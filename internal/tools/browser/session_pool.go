@@ -28,6 +28,9 @@ type SessionPool struct {
 	idleTTL  time.Duration
 	profile  *profileLock
 	entries  map[string]*poolEntry
+
+	passwords *secretSet
+	logins    *Logins // nil: no vault on this gateway
 }
 
 type poolEntry struct {
@@ -37,13 +40,17 @@ type poolEntry struct {
 }
 
 // NewSessionPool creates a pool whose managers all share cfg and fileMode.
-func NewSessionPool(cfg *config.ResolvedBrowser, fileMode os.FileMode) *SessionPool {
+// logins serves the login actions; nil refuses them.
+func NewSessionPool(cfg *config.ResolvedBrowser, fileMode os.FileMode, logins *Logins) *SessionPool {
 	return &SessionPool{
 		cfg:      cfg,
 		fileMode: fileMode,
 		idleTTL:  SessionIdleTTL,
 		profile:  &profileLock{},
 		entries:  make(map[string]*poolEntry),
+
+		passwords: &secretSet{},
+		logins:    logins,
 	}
 }
 
@@ -59,6 +66,7 @@ func (p *SessionPool) acquire(key string) *BrowserManager {
 		// All of an agent's sessions share one configured persistent profile
 		// directory; chromium cannot open it twice, so they share its lock.
 		mgr.profile = p.profile
+		mgr.passwords = p.passwords
 		e = &poolEntry{mgr: mgr}
 		p.entries[key] = e
 	}
@@ -110,6 +118,9 @@ func NewSessionBrowserTool(pool *SessionPool) *tools.Tool {
 		key := tools.SessionKeyFromContext(ctx)
 		mgr := pool.acquire(key)
 		defer pool.release(key)
+		if loginActions[params.Action] != nil {
+			return mgr.clean(pool.runLogin(ctx, key, mgr, params))
+		}
 		return dispatchBrowserAction(mgr, params)
 	})
 }

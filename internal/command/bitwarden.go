@@ -1,12 +1,19 @@
 package command
 
-import "context"
+import (
+	"context"
+	"strings"
+)
 
 // BitwardenManager is the vault's set-up (internal/bitwarden.Manager).
 type BitwardenManager interface {
 	Setup(ctx context.Context) error
 	Remove(ctx context.Context) error
 	StatusText(ctx context.Context) string
+	// LoginsText lists the logins agents may use without asking (#3571).
+	LoginsText(ctx context.Context) string
+	// ForgetText removes one of them, by the id LoginsText shows.
+	ForgetText(ctx context.Context, id string) string
 }
 
 // BitwardenCommand creates /bitwarden. Its set-up and removal run in dialogs of
@@ -26,7 +33,7 @@ func BitwardenCommand() *Command {
 	}
 	cmd := &Command{
 		Name:        "bitwarden",
-		Description: "Your Bitwarden vault (setup/remove/status)",
+		Description: "Your Bitwarden vault (setup/remove/status/logins/forget)",
 		Category:    "operations",
 		Subcommands: []Subcommand{
 			{
@@ -37,6 +44,26 @@ func BitwardenCommand() *Command {
 						return Response{Text: bitwardenUnavailable}, nil
 					}
 					return Response{Text: cc.Bitwarden.StatusText(ctx)}, nil
+				},
+			},
+			{
+				Name:        "logins",
+				Description: "The logins agents may use without asking you",
+				Execute: func(ctx context.Context, _ Request, cc CommandContext) (Response, error) {
+					if cc.Bitwarden == nil {
+						return Response{Text: bitwardenUnavailable}, nil
+					}
+					return Response{Text: cc.Bitwarden.LoginsText(ctx)}, nil
+				},
+			},
+			{
+				Name:        "forget",
+				Description: "Ask me again for one of those logins: /bitwarden forget <id>",
+				Execute: func(ctx context.Context, req Request, cc CommandContext) (Response, error) {
+					if cc.Bitwarden == nil {
+						return Response{Text: bitwardenUnavailable}, nil
+					}
+					return Response{Text: cc.Bitwarden.ForgetText(ctx, strings.TrimSpace(req.Args))}, nil
 				},
 			},
 			{

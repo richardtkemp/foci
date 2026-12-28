@@ -48,6 +48,12 @@ Each interactive element gets a ref like [ref=s1e5]. Use these refs to interact.
 | evaluate | script | Run JavaScript in page context |
 | wait | waitType: load or idle | Wait for page state |
 | close | — | Close browser |
+| find_login | site, name | Saved logins for a site or name (default: the open page). No passwords. |
+| login | usernameRef, passwordRef, codeRef, item, submit | foci types a saved login. See below. |
+| sign_up | username, passwordRef, confirmRef, usernameRef, length, symbols, newAccount, submit | foci makes, saves and types a password. |
+| change_password | passwordRef, confirmRef, item, length, symbols, submit | A new password for a saved login. |
+| undo_password | — | Take back the last sign_up or change_password. |
+| address | item | The user's name, address, email and phone. |
 
 ## Parameters
 
@@ -63,6 +69,29 @@ Each interactive element gets a ref like [ref=s1e5]. Use these refs to interact.
 - **returnPath** — Boolean. Return file path instead of base64-encoded image.
 - **incognito** — Boolean. Enable (`true`, default) or disable (`false`) incognito mode. Used with `start` action. From the shell, pass JSON to turn it off (`foci_browser '{"action":"start","incognito":false}'`); the `--incognito` flag can only set it on. Only one session at a time can hold the persistent profile.
 - From the shell, pass `--returnPath` with `screenshot`, or the base64 image is printed into your output.
+
+## Logins (the user's Bitwarden)
+
+You never see a password: foci types it. Works when the user switched `[browser] logins` on.
+
+- **A site that needs an account:** try `login` first. Make an account with `sign_up` only where no login is saved.
+- **login:** give the refs of the fields on the page, e.g.
+  `foci_browser login --usernameRef s1e5 --passwordRef s1e7 --submit`. The user is asked in the foci app, so the
+  call returns at once and the outcome (with a snapshot) arrives as a later message. End your turn, and leave the
+  page as it is. A login the user remembered, or that you signed up with, is typed at once.
+- **Password or code on a later page:** call `login` again there with `passwordRef` or `codeRef`. The approval covers
+  each once. For one box per digit, give the first box.
+- **Several logins match:** ask the user which one, then pass its `item`.
+- **sign_up:** `foci_browser sign_up --username <email> --usernameRef … --passwordRef … --confirmRef … --submit`.
+  No approval, so **tell the user about the new account**. If the site refuses the password's form, call it again
+  with `--length` or `--symbols '!-_'` (or `none`). If the sign-up fails, call `undo_password`. When a login for
+  the site exists it is refused; pass `--newAccount` only when the user asked for another account.
+- **The saved login is refused, or the site says the email has an account and none is saved:** stop and tell the user.
+  Do not reset a password or make a second account on your own.
+- **change_password** always asks the user. Use `login --passwordRef` for the form's current-password field first.
+- **Emailed codes** are not in the vault: read the mailbox if you have access, else ask the user.
+- `[hidden]` in an output is a value foci typed. `evaluate` is refused in a page foci filled (it works on the next
+  page), and foci does not fill a page you ran `evaluate` in: `reload` it first.
 
 ## Video and audio
 

@@ -133,6 +133,60 @@ func TestSetupDialogs(t *testing.T) {
 	}
 }
 
+// The email address and the code are shown as they are typed, the password is
+// not, and each field says where the value goes.
+func TestSetupFields(t *testing.T) {
+	s := newFakeServer(t)
+	s.set("2fa")
+	u := newUser(t, serve(t, open(t, t.TempDir())), s.url())
+	if err := u.manager.Setup(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		want, value string
+		plain       bool
+	}{{"email address", testEmail, true}, {"master password", testPassword, false}, {"authenticator app", testCode, true}} {
+		d := u.next(step.want)
+		if d.Plain != step.plain || !strings.Contains(d.Note, "Agents never see it") {
+			t.Errorf("%s: plain=%t, note %q", step.want, d.Plain, d.Note)
+		}
+		d.OnAnswer(true, step.value)
+	}
+	u.next("is set up").OnAnswer(false, "")
+}
+
+// The user can see what is remembered, and end it.
+func TestRememberedTexts(t *testing.T) {
+	v, _ := setUp(t, newFakeServer(t))
+	c := serve(t, v)
+	m := &bitwarden.Manager{Client: c}
+	ctx := t.Context()
+	if got := m.LoginsText(ctx); !strings.Contains(got, "Nothing is remembered") {
+		t.Errorf("logins = %q", got)
+	}
+	if err := c.Remember(ctx, bitwarden.Remembered{Agent: "clutch", ItemID: idA, ItemName: "Shop", Site: "shop.com"}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := c.Remembered(ctx)
+	if err != nil || len(list) != 1 {
+		t.Fatalf("remembered = %+v, %v", list, err)
+	}
+	for _, want := range []string{list[0].ID, "clutch", "Shop", "shop.com"} {
+		if got := m.LoginsText(ctx); !strings.Contains(got, want) {
+			t.Errorf("logins lacks %q: %q", want, got)
+		}
+	}
+	if got := m.ForgetText(ctx, "zz"); !strings.HasPrefix(got, "❌") {
+		t.Errorf("forget of an unknown id = %q", got)
+	}
+	if got := m.ForgetText(ctx, list[0].ID); !strings.HasPrefix(got, "✅") {
+		t.Errorf("forget = %q", got)
+	}
+	if got := m.LoginsText(ctx); !strings.Contains(got, "Nothing is remembered") {
+		t.Errorf("logins after the forget = %q", got)
+	}
+}
+
 // Cancel ends the set-up with nothing stored, and a new one can start.
 func TestSetupCancel(t *testing.T) {
 	u := newUser(t, serve(t, open(t, t.TempDir())), newFakeServer(t).url())

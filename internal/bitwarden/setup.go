@@ -24,8 +24,10 @@ type Dialog struct {
 	// Confirm is the label of the button that goes on, empty for a dialog that
 	// only tells the user something.
 	Confirm string
-	// Value, when set, is the label of a masked field shown after Confirm.
-	Value string
+	// Value, when set, is the label of a field shown after Confirm; Note is the
+	// text above it. The field is masked unless Plain.
+	Value, Note string
+	Plain       bool
 	// OnAnswer takes the user's answer: ok is false for Cancel.
 	OnAnswer func(ok bool, value string)
 }
@@ -99,14 +101,14 @@ func (m *Manager) setup(server string) error {
 	problem := ""
 	for {
 		if a.Email == "" {
-			email, err := m.ask("Set up Bitwarden: email", problem, fmt.Sprintf("foci will log in to **%s** and keep your master password on this host, where agents cannot read it.\n\nFirst, the email address of your Bitwarden account.", server), "Email address")
+			email, err := m.ask("Set up Bitwarden: email", problem, fmt.Sprintf("foci will log in to **%s** and keep your master password on this host, where agents cannot read it.\n\nFirst, the email address of your Bitwarden account.", server), "Email address", true)
 			if err != nil {
 				return err
 			}
 			a.Email, problem = strings.TrimSpace(email), ""
 		}
 		if a.Password == "" {
-			pw, err := m.ask("Set up Bitwarden: master password", problem, "Now your Bitwarden master password.", "Master password")
+			pw, err := m.ask("Set up Bitwarden: master password", problem, "Now your Bitwarden master password.", "Master password", false)
 			if err != nil {
 				return err
 			}
@@ -122,7 +124,7 @@ func (m *Manager) setup(server string) error {
 			if KindOf(err) == KindBadCode {
 				problem = "The code was refused: " + err.Error()
 			}
-			code, askErr := m.ask("Set up Bitwarden: code", problem, "Your account uses two-step login. The code your authenticator app shows now.", "6-digit code")
+			code, askErr := m.ask("Set up Bitwarden: code", problem, "Your account uses two-step login. The code your authenticator app shows now.", "6-digit code", true)
 			if askErr != nil {
 				return askErr
 			}
@@ -148,12 +150,15 @@ func (m *Manager) remove() error {
 	return m.tell("Bitwarden is removed", "✅ foci no longer has your master password or your vault.")
 }
 
+// valueNote is the text above every field.
+const valueNote = "It goes to foci's Bitwarden helper on this host. Agents never see it."
+
 // ask shows one step that takes a value. problem says what went wrong before.
-func (m *Manager) ask(title, problem, text, label string) (string, error) {
+func (m *Manager) ask(title, problem, text, label string, plain bool) (string, error) {
 	if problem != "" {
 		text = "❌ " + problem + "\n\n" + text
 	}
-	return m.show(Dialog{Title: title, Text: text, Confirm: "Continue", Value: label})
+	return m.show(Dialog{Title: title, Text: text, Confirm: "Continue", Value: label, Note: valueNote, Plain: plain})
 }
 
 func (m *Manager) tell(title, text string) error {
@@ -208,4 +213,33 @@ func (m *Manager) StatusText(ctx context.Context) string {
 		return fmt.Sprintf("❌ Bitwarden is set up on %s but cannot be used now: %v", st.Server, st.Problem)
 	}
 	return fmt.Sprintf("✅ Bitwarden is set up on %s. The vault opens and is up to date.", st.Server)
+}
+
+// LoginsText is /bitwarden logins.
+func (m *Manager) LoginsText(ctx context.Context) string {
+	list, err := m.Client.Remembered(ctx)
+	if err != nil {
+		return "❌ " + err.Error()
+	}
+	if len(list) == 0 {
+		return "Agents ask you before every use of a login. Nothing is remembered."
+	}
+	var b strings.Builder
+	b.WriteString("These logins are used without asking you. `/bitwarden forget <id>` ends one.\n\n| Id | Agent | Login | Site | Since |\n|---|---|---|---|---|\n")
+	for _, r := range list {
+		fmt.Fprintf(&b, "| `%s` | %s | %s | %s | %s |\n", r.ID, r.Agent, strings.ReplaceAll(r.ItemName, "|", " "), r.Site, r.Since.Local().Format("2 Jan 2006"))
+	}
+	return b.String()
+}
+
+// ForgetText is /bitwarden forget.
+func (m *Manager) ForgetText(ctx context.Context, id string) string {
+	if id == "" {
+		return "Say which one: /bitwarden forget <id>. /bitwarden logins shows the ids."
+	}
+	r, err := m.Client.Forget(ctx, id)
+	if err != nil {
+		return "❌ " + err.Error()
+	}
+	return fmt.Sprintf("✅ %s asks you again before it uses the login %q on %s.", r.Agent, r.ItemName, r.Site)
 }

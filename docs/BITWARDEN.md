@@ -1,7 +1,8 @@
 # Your Bitwarden vault
 
 foci can hold your Bitwarden or Vaultwarden account, so that it can use your logins, cards and
-identities for you. Agents cannot read the vault. This part gives agents no action of their own yet.
+identities for you. Agents cannot read the vault. An agent you allow can use the vault in foci's
+browser: log in, sign up, and look up your address. It never sees a password.
 
 Linux only. On macOS `/bitwarden` says that it is not available.
 
@@ -19,11 +20,41 @@ After that the vault opens by itself, also after a restart. Two-step login works
 authenticator app only, not with email codes, Duo or security keys.
 
 - `/bitwarden status` opens the vault and says whether that worked.
+- `/bitwarden logins` lists the logins agents may use without asking you. `/bitwarden forget <id>` ends one.
 - `/bitwarden remove` asks in the app, then deletes your master password and the vault copy from the
   host. Your Bitwarden server still lists foci as a device until you remove it there.
 
 You must run the set-up again when the server ends foci's login: after a change of the master password,
 after "deauthorize sessions", or when the host was off for 30 days. An error then says so.
+
+## Logging in and signing up
+
+Off by default. Switch it on with `logins = true` under `[browser]`, for every agent or for one
+([CONFIG.md](CONFIG.md)); no restart is needed.
+
+| The agent wants to | You are asked |
+|---|---|
+| Find a login, by site or by name | No. It sees names, usernames and sites only. |
+| Log in with a saved login | Yes, in the foci app, for each login. Tick the box to stop the question for this login, this site and this agent. |
+| Sign up on a site | No. It tells you afterwards. |
+| Change the password of a saved login | Yes, every time. |
+| Read your address | No. It is the starred identity in Bitwarden, without passport, licence and insurance numbers. With none or several starred, the agent asks you which. |
+
+- **Site.** foci reads the site from the browser, not from the agent. It types a login only on a site that
+  Bitwarden matches to that login. If the field is in a frame, the frame's site must match too.
+- **One approval is one login:** the username, the password and the two-step code, once each, also when the
+  site asks for them on separate pages.
+- **Sign-up.** foci makes the password, saves the login, and only then types it. The login has a note that
+  foci made it, for which agent, and when. The agent that made it can use it without asking. If the site
+  refuses the password's form, foci makes another for the same login. A failed sign-up moves only that login
+  to the trash. A site you already have a login for is refused, unless the agent says that you asked for a
+  second account.
+- **What the agent sees.** Values that foci typed are replaced by `[hidden]` in everything the browser tool
+  returns, and blanked in screenshots and PDFs, also on later pages. No script of the agent runs in a page
+  that foci filled, and foci fills no page a script of the agent ran in, until it is loaded again.
+
+The browser itself runs as the foci user, like the agent. An agent that attacks the browser process from its
+shell could read what was typed there: the login in use, not the rest of the vault.
 
 ## Who can read what
 
@@ -34,6 +65,7 @@ its own user's processes: so the gateway must not hold the key.
 | What | Who can read it |
 |---|---|
 | Master password, vault copy (`/var/lib/foci-bitwarden`, 0700) | root and the `bitwarden` user |
+| The list of logins agents may use without asking (same directory) | root and the `bitwarden` user |
 | Vault key, running `bw` (its environment and memory) | root and the `bitwarden` user |
 | The helper's socket (`/run/foci-bitwarden.sock`, 0660) | root and the `foci-secrets` group |
 

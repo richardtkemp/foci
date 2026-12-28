@@ -232,6 +232,8 @@ Manage secrets. **User only**: type it in chat; the agent cannot call it.
 Your Bitwarden vault ([BITWARDEN.md](BITWARDEN.md)). **User only**: type it in chat; the agent cannot call it. Linux only. The set-up and the removal run in dialogs of the foci app, whatever chat the command came from.
 - `/bitwarden setup` — enter your email address, master password and 2FA code. Needs `bitwarden.server_url`
 - `/bitwarden status` — open the vault and say whether that worked
+- `/bitwarden logins` — list the logins agents may use without asking you
+- `/bitwarden forget <id>` — ask again for one of them
 - `/bitwarden remove` — forget the login and delete the vault copy
 
 ---

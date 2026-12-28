@@ -1047,6 +1047,10 @@ type AskgwPrompt struct {
 	// (#3090: an agent-requested secret). Only clients whose hello advertised
 	// "askgwValueInput" are sent such a prompt. Absent on every other prompt.
 	ValueInput *ValueInput `json:"valueInput,omitempty"`
+	// Checkbox, when set, is the label of an unticked box shown under Text
+	// (#3571: "do not ask again" on a login). AskgwResponse.Checked says
+	// whether it was ticked. An older client shows no box and never ticks it.
+	Checkbox string `json:"checkbox,omitempty"`
 }
 
 // ValueInput is an AskgwPrompt's typed-value step (#3090). Tapping the choice
@@ -1059,6 +1063,12 @@ type ValueInput struct {
 	Choice     string `json:"choice"`
 	Label      string `json:"label"`
 	CancelData string `json:"cancelData"`
+	// Note says above the field where the value goes (#3571). Absent, the app
+	// shows its own text, which is about foci's secret store.
+	Note string `json:"note,omitempty"`
+	// Plain shows the typed text: the value is no secret (an email address).
+	// An older client masks it.
+	Plain bool `json:"plain,omitempty"`
 }
 
 // AskgwPrompts carries the WHOLE list of pending askgw prompts, oldest first
@@ -2228,6 +2238,8 @@ type AskgwResponse struct {
 	// Value is the text typed in a ValueInput step (#3090), sent only with
 	// Data = ValueInput.Choice. It is a secret: never log or store it.
 	Value string `json:"value,omitempty"`
+	// Checked is whether AskgwPrompt.Checkbox was ticked (#3571).
+	Checked bool `json:"checked,omitempty"`
 	// FocusedMs is how long the app's dialog window had held focus, without
 	// a break, when the choice was tapped (#3156). The app takes no choice
 	// before it has held focus for 3s; nil from builds older than that.
