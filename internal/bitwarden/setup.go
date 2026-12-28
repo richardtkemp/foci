@@ -119,7 +119,7 @@ func (m *Manager) setup(server string) error {
 		switch KindOf(err) {
 		case "":
 			logger.Infof("Bitwarden is set up on %s", server)
-			return m.tell("Bitwarden is set up", "✅ foci can use your vault now, also after a restart.")
+			return m.tell("Bitwarden is set up", "foci can use your vault now.")
 		case KindNeedsCode, KindBadCode:
 			if KindOf(err) == KindBadCode {
 				problem = "The code was refused: " + err.Error()
@@ -151,7 +151,7 @@ func (m *Manager) remove() error {
 }
 
 // valueNote is the text above every field.
-const valueNote = "It goes to foci's Bitwarden helper on this host. Agents never see it."
+const valueNote = "Agents never see it."
 
 // ask shows one step that takes a value. problem says what went wrong before.
 func (m *Manager) ask(title, problem, text, label string, plain bool) (string, error) {

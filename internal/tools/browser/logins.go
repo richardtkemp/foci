@@ -419,7 +419,7 @@ func (c *loginCall) changePassword() (tools.ToolResult, error) {
 	}
 	return c.ask(Approval{
 		Title: "Change a saved password",
-		Text: fmt.Sprintf("**%s** asks to give a saved login a new password.\n\n%s\nfoci makes the password, saves it in Bitwarden, then types it on the site. If the site refuses it, the agent can put the old one back. Bitwarden also keeps the old one in the item's history.",
+		Text: fmt.Sprintf("**%s** asks to give a saved login a new password.\n\n%s\nfoci makes the password, saves it in Bitwarden, then types it on the site. If the site refuses it, the agent can put the old one back.",
 			c.agent, table("Site", t.String(), "Login", it.Name, "Username", it.Username)),
 	}, func(bool) (tools.ToolResult, error) {
 		if err := t.unchanged(c.mgr); err != nil {
