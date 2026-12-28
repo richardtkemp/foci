@@ -287,7 +287,7 @@ func newRenameCommandFn(ctx context.Context, starter func() *liveAgentStarter, a
 			if err := presentRenameApproval(agents, connMgr, a, plan, run); err != nil {
 				return fmt.Sprintf("Rename %s → %s not sent for approval, nothing changed: %v", a.Old, a.New, err)
 			}
-			return fmt.Sprintf("Rename %s → %s sent to the user for approval (Approve/Deny in %s's chat). Nothing changes unless they approve; the result is posted to that chat.", a.Old, a.New, session.AgentIDFromAnyKey(a.Session))
+			return fmt.Sprintf("Rename %s → %s sent to the user for approval. Nothing changes unless they approve; the result is posted to the requesting chat.", a.Old, a.New)
 		case !a.Yes:
 			move := ""
 			if a.Move {
@@ -302,45 +302,35 @@ func newRenameCommandFn(ctx context.Context, starter func() *liveAgentStarter, a
 }
 
 // presentRenameApproval asks the owner to approve an HTTP-requested rename,
-// with Approve/Deny buttons in the requesting agent's default chat (the
-// chat #479's config approvals use). run starts the rename on Approve.
+// with the same prompt as a config change (showAgentRequest). run starts the
+// rename on Approve.
 func presentRenameApproval(agents *agentRegistry, connMgr platform.ConnectionManager, a command.AgentRenameArgs, plan string, run func()) error {
-	agentID := session.AgentIDFromAnyKey(a.Session)
-	inst, ok := agents.Get(agentID)
-	if !ok {
-		return fmt.Errorf("the requesting session %q names no running agent", a.Session)
-	}
-	target := defaultSessionKeyFor(inst.ag, agentID)
-	resolve := connResolver(connMgr, target, agentID)
-	if resolve() == nil {
-		return fmt.Errorf("no chat connection for %s", target)
-	}
 	id := "rename-" + fap.NewULID()
 	summary := fmt.Sprintf("Approve renaming agent %s to %s?", a.Old, a.New)
 	// The question leads the body too: Telegram shows the body, not the header.
 	text := fmt.Sprintf("%s\nSession %s asks to rename agent %q to %q. Only %q stops while it runs.\n\n%s", summary, a.Session, a.Old, a.New, a.Old, strings.TrimSpace(plan))
-	buttons := []platform.ButtonChoice{{Label: "Approve", Data: "approve"}, {Label: "Deny", Data: "deny"}}
 	var once sync.Once // the answer or the expiry, whichever comes first
-	_, err := platform.SendInteractiveMessageWithID(resolve, id, summary, text, buttons,
-		func(choice platform.ButtonChoice) string {
+	err := showAgentRequest(app.PresentAskgwPrompt, agents, connMgr, mainLog, agentRequest{
+		agentID: session.AgentIDFromAnyKey(a.Session), id: id, header: summary, text: text,
+		onAnswer: func(approve bool) string {
 			result := "Already answered."
 			once.Do(func() {
-				if choice.Data != "approve" {
+				if !approve {
 					result = fmt.Sprintf("Denied: agent %q was not renamed.", a.Old)
 					return
 				}
 				run()
-				result = fmt.Sprintf("Approved: renaming %q to %q. The result is posted to this chat.", a.Old, a.New)
+				result = fmt.Sprintf("Approved: renaming %q to %q. The result is posted to the requesting chat.", a.Old, a.New)
 			})
 			return result
 		},
-		func() {})
+	})
 	if err != nil {
 		return err
 	}
 	time.AfterFunc(renameApprovalTimeout, func() {
 		once.Do(func() {
-			_ = platform.CancelInteractiveMessage(id, fmt.Sprintf("Expired: agent %q was not renamed.", a.Old))
+			_ = closeApprovalPrompt(id, fmt.Sprintf("Expired: agent %q was not renamed.", a.Old))
 		})
 	})
 	return nil

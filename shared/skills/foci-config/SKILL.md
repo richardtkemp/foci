@@ -1,6 +1,6 @@
 ---
 name: foci-config
-description: Read foci's config or change a setting in foci.toml. foci.toml is read-only to agents; `foci config set` asks the user to approve one change in chat and waits for the answer. Use whenever a task needs a config value read or changed — never edit foci.toml directly.
+description: Read foci's config or change a setting in foci.toml. foci.toml is read-only to agents; `foci config set` asks the user to approve one change and waits for the answer. Use whenever a task needs a config value read or changed — never edit foci.toml directly.
 owner: foci
 seeded: true
 ---
@@ -28,7 +28,7 @@ seeded: true
 | `foci config wait <id>` | Follow a request made earlier, e.g. one `/config set` made over the HTTP API. |
 | `foci config cancel <id>` | Withdraw a request you made that is still waiting for the user. |
 
-**Cancel a request as soon as you no longer want it.** Stopping the waiting command does NOT withdraw it: the prompt stays in the user's chat, and an Approve still writes the change. The id (`cfg-…`) is in the `waiting for the user to approve …` line the command prints first. To correct a value, cancel, then ask again. You can cancel only your own agent's requests.
+**Cancel a request as soon as you no longer want it.** Stopping the waiting command does NOT withdraw it: the prompt stays up, and an Approve still writes the change. The id (`cfg-…`) is in the `waiting for the user to approve …` line the command prints first. To correct a value, cancel, then ask again. You can cancel only your own agent's requests.
 
 Flags: `--wait <duration>` sets how long the user has to answer (default 10m, at most 1h); `--session <key>` overrides `$FOCI_SESSION_KEY`; `--config <file>` points `get` at another file.
 
@@ -81,7 +81,7 @@ A `set` of a whole array replaces every entry, so list all the ones you want to 
 
 ## What the user sees
 
-A chat message with **Approve** and **Deny** buttons: the asking session, the setting, its current value and the new one. A line is added when the setting takes effect only after a foci restart.
+An app-wide dialog, like a sudo approval, with **Approve** and **Deny** buttons (a message in your default chat when no app device can show it): the asking session, the setting, its current value and the new one. A line is added when the setting takes effect only after a foci restart.
 
 Before the prompt, foci checks that the change touches only that setting and that the changed file passes `foci check config`. A change that fails is refused at once and the user never sees it. One exception: a key the running binary does not know (a typo, or a key not yet deployed) gets a `warning:` in the prompt and in your output, and the user decides. Such a key is ignored until a binary that knows it runs, and `foci check config` (the deploy gate) fails on it until then.
 

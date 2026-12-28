@@ -19,8 +19,8 @@ import (
 // (internal/configapprove), its HTTP API — POST /config/request to ask,
 // GET /config/request?id=…&wait=N to follow, DELETE
 // /config/request?id=…&session=… to cancel (#3479) — and the hook the command
-// registry uses for /config set over HTTP. The prompt goes to the requesting
-// agent's owner's default chat, the chat its other approval prompts use.
+// registry uses for /config set over HTTP. The prompt is shown app-wide, as a
+// sudo approval is (approval_prompt.go).
 
 // gwConfigApprove is the process-wide approval service, set in main before
 // the HTTP server starts. The command registry reaches it through
@@ -32,7 +32,8 @@ var gwConfigApprove *configapprove.Service
 const configRequestPollMax = 20 * time.Second
 
 // newConfigApproveService builds the service for the gateway's config file.
-func newConfigApproveService(cfg *config.Config, configPath string, agents *agentRegistry, connMgr platform.ConnectionManager) *configapprove.Service {
+// appPresent shows its prompts app-wide (app.PresentAskgwPrompt).
+func newConfigApproveService(appPresent appPromptFn, cfg *config.Config, configPath string, agents *agentRegistry, connMgr platform.ConnectionManager) *configapprove.Service {
 	mode, err := config.ParseFileMode(cfg.FileMode)
 	if err != nil {
 		mode = 0o600
@@ -43,23 +44,13 @@ func newConfigApproveService(cfg *config.Config, configPath string, agents *agen
 		CheckProtected: gwConfigProtect,
 		CheckContent:   configcheck.CheckContentAllowUnknown,
 		Present: func(p configapprove.Prompt) error {
-			inst, _ := agents.Get(p.AgentID)
-			if inst == nil {
-				return fmt.Errorf("unknown agent %q", p.AgentID)
-			}
-			target := defaultSessionKeyFor(inst.ag, p.AgentID)
-			resolve := connResolver(connMgr, target, p.AgentID)
-			if resolve() == nil {
-				return fmt.Errorf("no chat connection for %s", target)
-			}
-			buttons := []platform.ButtonChoice{{Label: "Approve", Data: "approve"}, {Label: "Deny", Data: "deny"}}
-			_, err := platform.SendInteractiveMessageWithID(resolve, p.ID, p.Summary, p.Text, buttons,
-				func(choice platform.ButtonChoice) string { return p.OnAnswer(choice.Data == "approve") },
-				p.OnExpire)
-			return err
+			return showAgentRequest(appPresent, agents, connMgr, configLog, agentRequest{
+				agentID: p.AgentID, id: p.ID, header: p.Summary, text: p.Text,
+				onAnswer: p.OnAnswer, onExpire: p.OnExpire,
+			})
 		},
 		Close: func(id, finalText string) {
-			if err := platform.CancelInteractiveMessage(id, finalText); err != nil {
+			if err := closeApprovalPrompt(id, finalText); err != nil {
 				configLog.Warnf("config request %s: close prompt: %v", id, err)
 			}
 		},

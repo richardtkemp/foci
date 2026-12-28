@@ -7,7 +7,6 @@ import (
 	"foci/internal/askgw"
 	"foci/internal/config"
 	"foci/internal/platform"
-	"foci/internal/question"
 	"foci/internal/route"
 )
 
@@ -47,15 +46,8 @@ func setupAskgw(cfg *config.Config, agents *agentRegistry, connMgr platform.Conn
 		return agentID, sk
 	}
 
-	chatPresent := askgwPresentFn(connMgr)
-
-	present := askgwPresenter(app.PresentAskgwPrompt, chatPresent)
-
 	cancelPrompt := func(msgID, finalText string) {
-		if app.CloseAskgwPrompt(msgID) {
-			return
-		}
-		if err := platform.CancelInteractiveMessage(msgID, finalText); err != nil {
+		if err := closeApprovalPrompt(msgID, finalText); err != nil {
 			askgwLog.Warnf("cancel prompt %s: %v", msgID, err)
 		}
 	}
@@ -93,7 +85,7 @@ func setupAskgw(cfg *config.Config, agents *agentRegistry, connMgr platform.Conn
 		MaxFrameBytes:  cfg.Askgw.MaxFrameBytes,
 		DefaultTimeout: timeout,
 		Group:          cfg.Askgw.ResolvedGroup(),
-		Present:        present,
+		Present:        askgwPresentFn(app.PresentAskgwPrompt, connMgr),
 		EditMessage:    editMessage,
 		NotifyFallback: notifyFallback,
 		CancelPrompt:   cancelPrompt,
@@ -108,33 +100,4 @@ func setupAskgw(cfg *config.Config, agents *agentRegistry, connMgr platform.Conn
 		return nil
 	}
 	return srv
-}
-
-// appPromptFn shows an askgw question app-wide (app.PresentAskgwPrompt);
-// false means it was not shown. host is the ask's origin (#2800).
-type appPromptFn func(id, header, text, host, source string, buttons []platform.ButtonChoice, onChoice func(data string)) bool
-
-// askgwPresenter is askgw's PresentFn (#2707): the question is shown app-wide,
-// as a dialog over whatever is on screen on every app device, not posted into
-// an agent's chat. When appPresent refuses — no app provider, or no paired
-// device with a build that can show it — it goes to the agent chat (chat), as
-// before: a sudo approval must never be invisible. An app-wide prompt returns
-// an empty platform msgID, so a later `notify` goes to notifyFallback: there
-// is no chat message to edit.
-func askgwPresenter(appPresent appPromptFn, chat askgw.PresentFn) askgw.PresentFn {
-	return func(agentID, sessionKey, msgID, text, summary, origin, source string, choices []question.Choice, onResponse func(data string)) (string, askgw.PresentOutcome) {
-		if appPresent(msgID, summary, text, origin, source, askgwButtons(choices), onResponse) {
-			return "", askgw.Presented
-		}
-		return chat(agentID, sessionKey, msgID, text, summary, origin, source, choices, onResponse)
-	}
-}
-
-// askgwButtons maps askgw's question choices onto platform buttons.
-func askgwButtons(choices []question.Choice) []platform.ButtonChoice {
-	buttons := make([]platform.ButtonChoice, len(choices))
-	for i, c := range choices {
-		buttons[i] = platform.ButtonChoice{Label: c.Label, Data: c.Data}
-	}
-	return buttons
 }

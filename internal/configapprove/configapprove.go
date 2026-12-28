@@ -119,12 +119,12 @@ type Status struct {
 // Prompt is what the presenter shows the user.
 type Prompt struct {
 	ID         string
-	AgentID    string // the requesting agent: the prompt goes to its owner's default chat
+	AgentID    string // the requesting agent: its default chat is the fallback when no app device can show the prompt
 	SessionKey string // the requesting session, named in Text
 	Summary    string
 	Text       string
 	// OnAnswer is called once with the user's choice; it returns the text
-	// the prompt is edited to.
+	// a chat prompt is edited to.
 	OnAnswer func(approve bool) string
 	// OnExpire is called if the platform expires the prompt unanswered.
 	OnExpire func()
@@ -141,9 +141,9 @@ type Deps struct {
 	// with unknown keys returned instead of failed
 	// (configcheck.CheckContentAllowUnknown). unknown is read even with err.
 	CheckContent func(content, path string) (unknown []string, err error)
-	// Present shows the prompt; an error means no chat could show it.
+	// Present shows the prompt; an error means nothing could show it.
 	Present func(p Prompt) error
-	// Close edits a shown prompt to finalText and removes its buttons.
+	// Close withdraws a shown prompt; one in a chat is edited to finalText.
 	Close func(id, finalText string)
 	// Apply live-applies the written path where an applier exists. live is
 	// false when the path has no applier (restart-only); err is a live apply
@@ -410,7 +410,7 @@ func (s *Service) Submit(sub Submission) Status {
 		OnExpire:   func() { s.timeout(r.id) },
 	})
 	if err != nil {
-		s.resolve(r, Failed, "the approval prompt could not be shown in any chat: "+err.Error())
+		s.resolve(r, Failed, "the approval prompt could not be shown: "+err.Error())
 		return s.statusOf(r)
 	}
 	r.stop = s.d.AfterFunc(ClampTimeout(sub.Timeout), func() { s.timeout(r.id) })
@@ -422,7 +422,7 @@ func (s *Service) Submit(sub Submission) Status {
 }
 
 // SubmitAction shows the approval prompt for an action and returns its
-// pending status, or Failed at once when no chat could show the prompt.
+// pending status, or Failed at once when nothing could show the prompt.
 func (s *Service) SubmitAction(a ActionSubmission) Status {
 	s.prune()
 	if a.Run == nil {
@@ -451,7 +451,7 @@ func (s *Service) SubmitAction(a ActionSubmission) Status {
 		OnExpire:   func() { s.timeout(r.id) },
 	})
 	if err != nil {
-		s.resolve(r, Failed, "the approval prompt could not be shown in any chat: "+err.Error())
+		s.resolve(r, Failed, "the approval prompt could not be shown: "+err.Error())
 		return s.statusOf(r)
 	}
 	r.stop = s.d.AfterFunc(ClampTimeout(a.Timeout), func() { s.timeout(r.id) })

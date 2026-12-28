@@ -671,7 +671,7 @@ Subcommands:
 		go sweeper.run(ctx)
 	}
 
-	gwConfigApprove = newConfigApproveService(cfg, configPath, agents, connMgr)
+	gwConfigApprove = newConfigApproveService(app.PresentAskgwPrompt, cfg, configPath, agents, connMgr)
 	gwSecretsApprove.Store(newSecretsRequester(sec.store, agents))
 
 	mux := http.NewServeMux()
