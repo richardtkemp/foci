@@ -137,11 +137,13 @@ func TestL2_SlashCommands_HelpListsRegisteredCommands(t *testing.T) {
 	token := h.AgentBotToken("alpha")
 	// HelpCommand groups by category and emits "/<name> — <desc>" lines.
 	// We assert on a few well-known names from the registered set rather
-	// than the exact formatting, which is allowed to evolve.
-	text := waitForSendMessageText(t, h, token, 15*time.Second, "/help", "/ping", "/reset")
-	if text == "" {
-		t.Fatalf("/help reply never arrived (or didn't enumerate expected commands)\nsent so far:\n%v\nstderr tail:\n%s",
-			peekSendMessageTexts(h, token), stderrTail(h.Stderr()))
+	// than the exact formatting, which is allowed to evolve. Each name may be
+	// in a message of its own: the list is longer than one Telegram message.
+	for _, name := range []string{"/help", "/ping", "/reset"} {
+		if waitForSendMessageText(t, h, token, 15*time.Second, name) == "" {
+			t.Fatalf("no /help reply lists %s\nsent so far:\n%v\nstderr tail:\n%s",
+				name, peekSendMessageTexts(h, token), stderrTail(h.Stderr()))
+		}
 	}
 }
 
