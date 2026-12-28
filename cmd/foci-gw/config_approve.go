@@ -45,7 +45,7 @@ func newConfigApproveService(appPresent appPromptFn, cfg *config.Config, configP
 		CheckContent:   configcheck.CheckContentAllowUnknown,
 		Present: func(p configapprove.Prompt) error {
 			return showAgentRequest(appPresent, agents, connMgr, configLog, agentRequest{
-				agentID: p.AgentID, id: p.ID, header: p.Summary, text: p.Text,
+				agentID: p.AgentID, id: p.ID, header: p.Summary, text: p.Text, noWait: true,
 				onAnswer: p.OnAnswer, onExpire: p.OnExpire,
 			})
 		},

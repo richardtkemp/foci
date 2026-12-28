@@ -1036,7 +1036,12 @@ type AskgwPrompt struct {
 	// Warning, when set, is shown in large red type above Text, so the user
 	// sees at a glance what kind of operation this is (#3092: every secrets
 	// dialog). An older client ignores it. Absent on askgw prompts.
-	Warning string   `json:"warning,omitempty"`
+	Warning string `json:"warning,omitempty"`
+	// NoWait drops the app's 3 s wait before the dialog takes a choice
+	// (#3156). Dick 2026-12-28: keep the wait "only for agent deletion/rename,
+	// and sudo". Absent means wait, so an older server's prompts and any
+	// prompt that does not ask keep it; an older client always waits.
+	NoWait  bool     `json:"noWait,omitempty"`
 	Choices []Choice `json:"choices"`
 	// ValueInput, when set, asks the user to type a value after one choice
 	// (#3090: an agent-requested secret). Only clients whose hello advertised

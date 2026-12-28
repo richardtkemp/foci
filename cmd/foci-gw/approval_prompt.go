@@ -20,14 +20,17 @@ import (
 
 // appPromptFn shows a prompt app-wide (app.PresentAskgwPrompt); false means it
 // was not shown. host is the host the ask came from (#2800).
-type appPromptFn func(id, header, text, host, source string, buttons []platform.ButtonChoice, onChoice func(data string)) bool
+type appPromptFn func(id, header, text, host, source string, noWait bool, buttons []platform.ButtonChoice, onChoice func(data string)) bool
 
 // approvalPrompt is one prompt for showApprovalPrompt.
 type approvalPrompt struct {
 	id, header, text string
 	// host and source (#2800, #3156) are used only by the app dialog.
 	host, source string
-	buttons      []platform.ButtonChoice
+	// noWait drops the dialog's 3 s wait before it takes a choice
+	// (fap.AskgwPrompt.NoWait).
+	noWait  bool
+	buttons []platform.ButtonChoice
 	// agentID and sessionKey name the chat the prompt falls back to.
 	agentID, sessionKey string
 	// onApp receives the choice made in the app dialog, on the device's
@@ -48,7 +51,7 @@ var errApprovalRefused = errors.New("the chat's platform cannot show approval pr
 // message's platform id, empty for an app-wide prompt. On an error nothing is
 // shown and nothing is pending.
 func showApprovalPrompt(appPresent appPromptFn, connMgr platform.ConnectionManager, logger *log.ComponentLogger, p approvalPrompt) (msgID string, err error) {
-	if appPresent(p.id, p.header, p.text, p.host, p.source, p.buttons, p.onApp) {
+	if appPresent(p.id, p.header, p.text, p.host, p.source, p.noWait, p.buttons, p.onApp) {
 		return "", nil
 	}
 	resolve := connResolver(connMgr, p.sessionKey, p.agentID)
@@ -75,6 +78,7 @@ func closeApprovalPrompt(id, finalText string) error {
 type agentRequest struct {
 	agentID          string // the requesting agent
 	id, header, text string
+	noWait           bool // see approvalPrompt
 	// onAnswer acts on the answer, off the caller's goroutine when it came
 	// from the app. It returns the text a chat prompt is edited to.
 	onAnswer func(approve bool) string
@@ -91,7 +95,7 @@ func showAgentRequest(appPresent appPromptFn, agents *agentRegistry, connMgr pla
 	const approve = "approve"
 	host, _ := os.Hostname()
 	_, err := showApprovalPrompt(appPresent, connMgr, logger, approvalPrompt{
-		id: r.id, header: r.header, text: r.text, host: host,
+		id: r.id, header: r.header, text: r.text, host: host, noWait: r.noWait,
 		buttons:    []platform.ButtonChoice{{Label: "Approve", Data: approve}, {Label: "Deny", Data: "deny"}},
 		agentID:    r.agentID,
 		sessionKey: defaultSessionKeyFor(inst.ag, r.agentID),

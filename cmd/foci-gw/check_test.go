@@ -75,7 +75,10 @@ func TestCheckPrompterAsk(t *testing.T) {
 	var choose func(string)
 	conn := &promptConn{}
 	p := checkPrompter{ctx: t.Context(), d: backendPromptDeps{agentID: "a", connMgr: oneConnMgr{conn: conn}},
-		appPresent: func(_, _, _, _, _ string, _ []platform.ButtonChoice, onChoice func(string)) bool {
+		appPresent: func(_, _, _, _, _ string, noWait bool, _ []platform.ButtonChoice, onChoice func(string)) bool {
+			if !noWait {
+				t.Error("a check keeps the 3 s wait")
+			}
 			choose = onChoice
 			return true
 		}}

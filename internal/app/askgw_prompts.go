@@ -152,7 +152,8 @@ func (s *askgwPromptSet) snapshot(withValue bool) fap.AskgwPrompts {
 // when unknown.
 // source is the App that asked (askgw frame Source, #3156); it rides on the
 // frame for the desktop owner check. Empty when unknown.
-func (h *Hub) presentAskgw(id, header, text, host, source string, buttons []platform.ButtonChoice, onChoice func(data string)) bool {
+// noWait drops the app's wait before it takes a choice (fap.AskgwPrompt.NoWait).
+func (h *Hub) presentAskgw(id, header, text, host, source string, noWait bool, buttons []platform.ButtonChoice, onChoice func(data string)) bool {
 	if !h.askgwReachable() {
 		if h.tokens.askgwSeenSinceStart() {
 			appLog.Infof("askgw: no device can show prompt %s (none connected or push-wakeable with %s), falling back to the agent chat", id, featureAskgwPrompts)
@@ -161,7 +162,7 @@ func (h *Hub) presentAskgw(id, header, text, host, source string, buttons []plat
 		}
 		return false
 	}
-	h.putAskgw(fap.AskgwPrompt{PromptID: id, Header: header, Text: text, Host: host, Source: source, Choices: askgwChoices(buttons)},
+	h.putAskgw(fap.AskgwPrompt{PromptID: id, Header: header, Text: text, Host: host, Source: source, NoWait: noWait, Choices: askgwChoices(buttons)},
 		func(data, _ string) {
 			if onChoice != nil {
 				onChoice(data)
@@ -198,7 +199,7 @@ func (h *Hub) putAskgw(f fap.AskgwPrompt, onAnswer func(data, value string)) {
 // show it, and registers nothing. value, when non-nil, adds the typed-value
 // step; then only devices advertising featureAskgwValueInput count. warning,
 // when set, is shown large and red above the text (#3092).
-func (h *Hub) presentAppPrompt(id, header, text, warning string, buttons []platform.ButtonChoice, value *fap.ValueInput, onAnswer func(data, value string)) error {
+func (h *Hub) presentAppPrompt(id, header, text, warning string, noWait bool, buttons []platform.ButtonChoice, value *fap.ValueInput, onAnswer func(data, value string)) error {
 	needValue := value != nil
 	if !h.appPromptReachable(needValue) {
 		feature := featureAskgwPrompts
@@ -207,7 +208,7 @@ func (h *Hub) presentAppPrompt(id, header, text, warning string, buttons []platf
 		}
 		return fmt.Errorf("no foci app device can show it: none is connected or push-wakeable with an app build that advertises %s (update the app, or open it if it has not connected since the gateway started)", feature)
 	}
-	h.putAskgw(fap.AskgwPrompt{PromptID: id, Header: header, Text: text, Warning: warning, Choices: askgwChoices(buttons), ValueInput: value}, onAnswer)
+	h.putAskgw(fap.AskgwPrompt{PromptID: id, Header: header, Text: text, Warning: warning, NoWait: noWait, Choices: askgwChoices(buttons), ValueInput: value}, onAnswer)
 	return nil
 }
 
@@ -265,7 +266,7 @@ func (h *Hub) handleAskgwResponse(client *wsClient, f fap.AskgwResponse) {
 		h.pushAskgw(client)
 		return
 	}
-	logAskgwAnswer(device, client.ip, f)
+	logAskgwAnswer(device, client.ip, f, p.frame.NoWait)
 	// The callback may present the ask's next question (a new prompt id)
 	// synchronously; the broadcast after it carries both changes at once.
 	if p.onAnswer != nil {
@@ -336,7 +337,7 @@ func askgwPreview(header, text string) string {
 }
 
 // askgwMinFocusedMs is the shortest focus time a current app reports with an
-// answer: its dialog takes no choice until it has held window focus this long
+// answer to a prompt that keeps the wait: its dialog takes no choice until it has held window focus this long
 // (#3156, the app's ASKGW_ARM_DELAY_MS).
 const askgwMinFocusedMs = 3000
 
@@ -345,13 +346,13 @@ const askgwMinFocusedMs = 3000
 // app's dialog sends on a tapped choice, with the time the dialog had held
 // focus. A sudo approval nobody remembers making is traced from this line.
 // An answer reporting less focus than the app's arm delay is logged at WARN:
-// the app's guard did not hold. Never logs f.Value (a secret).
-func logAskgwAnswer(device, ip string, f fap.AskgwResponse) {
+// the app's guard did not hold (a noWait prompt has no such guard). Never logs f.Value (a secret).
+func logAskgwAnswer(device, ip string, f fap.AskgwResponse, noWait bool) {
 	if f.FocusedMs == nil {
 		appLog.Infof("askgw: prompt %s answered by device=%s ip=%s action=dialog-choice choice=%q focused=unknown (app build predates #3156)", f.PromptID, device, ip, f.Data)
 		return
 	}
-	if *f.FocusedMs < askgwMinFocusedMs {
+	if !noWait && *f.FocusedMs < askgwMinFocusedMs {
 		appLog.Warnf("askgw: prompt %s answered by device=%s ip=%s action=dialog-choice choice=%q focused=%dms, under the app's %dms arm delay", f.PromptID, device, ip, f.Data, *f.FocusedMs, askgwMinFocusedMs)
 		return
 	}

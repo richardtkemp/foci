@@ -14,7 +14,7 @@ import (
 )
 
 // noAppDevice is an appPromptFn with no device to show the prompt.
-func noAppDevice(string, string, string, string, string, []platform.ButtonChoice, func(string)) bool {
+func noAppDevice(string, string, string, string, string, bool, []platform.ButtonChoice, func(string)) bool {
 	return false
 }
 
@@ -52,8 +52,11 @@ func TestConfigApproval_AppWideThenAgentChat(t *testing.T) {
 			conn := &promptConn{}
 			var text string
 			var answer func(string)
-			svc, path := newService(t, func(_, _, body, _, _ string, _ []platform.ButtonChoice, onChoice func(string)) bool {
+			svc, path := newService(t, func(_, _, body, _, _ string, noWait bool, _ []platform.ButtonChoice, onChoice func(string)) bool {
 				text, answer = body, onChoice
+				if !noWait {
+					t.Error("a config change keeps the 3 s wait")
+				}
 				return true
 			}, conn)
 			st := svc.Submit(sub)

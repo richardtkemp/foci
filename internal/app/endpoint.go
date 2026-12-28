@@ -87,15 +87,15 @@ func ExpireBatchPrompts(maxAge time.Duration) {
 // that is offline sees the prompt on its next connect. host is the host the
 // ask came from (#2800), shown in the dialog; empty when unknown.
 // source is the App that asked (#3156), sent with the prompt; empty when
-// unknown.
-func PresentAskgwPrompt(id, header, text, host, source string, buttons []platform.ButtonChoice, onChoice func(data string)) bool {
+// unknown. noWait: see fap.AskgwPrompt.NoWait.
+func PresentAskgwPrompt(id, header, text, host, source string, noWait bool, buttons []platform.ButtonChoice, onChoice func(data string)) bool {
 	activeMu.RLock()
 	h := activeHub
 	activeMu.RUnlock()
 	if h == nil {
 		return false
 	}
-	return h.presentAskgw(id, header, platform.StripEmbeddedHeader(header, text), host, source, buttons, onChoice)
+	return h.presentAskgw(id, header, platform.StripEmbeddedHeader(header, text), host, source, noWait, buttons, onChoice)
 }
 
 // PresentAppPrompt shows an app-only prompt (#3090: an agent's secret
@@ -105,14 +105,14 @@ func PresentAskgwPrompt(id, header, text, host, source string, buttons []platfor
 // step; onAnswer then receives the typed text with value.Choice. The typed
 // text is a secret: onAnswer must not log or echo it. Close it with
 // CloseAskgwPrompt.
-func PresentAppPrompt(id, header, text, warning string, buttons []platform.ButtonChoice, value *fap.ValueInput, onAnswer func(data, value string)) error {
+func PresentAppPrompt(id, header, text, warning string, noWait bool, buttons []platform.ButtonChoice, value *fap.ValueInput, onAnswer func(data, value string)) error {
 	activeMu.RLock()
 	h := activeHub
 	activeMu.RUnlock()
 	if h == nil {
 		return errors.New("the foci app provider is not running")
 	}
-	return h.presentAppPrompt(id, header, text, warning, buttons, value, onAnswer)
+	return h.presentAppPrompt(id, header, text, warning, noWait, buttons, value, onAnswer)
 }
 
 // CloseAskgwPrompt withdraws an app-wide askgw prompt (cancelled or timed out)

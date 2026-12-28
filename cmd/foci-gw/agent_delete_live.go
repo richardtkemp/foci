@@ -252,7 +252,7 @@ func appDeletePresenter(notify func(string)) deletePresenter {
 			})
 		}
 		buttons := []platform.ButtonChoice{{Label: p.Confirm, Data: deleteConfirmed}, {Label: "Cancel", Data: deleteCancelled}}
-		err := app.PresentAppPrompt(p.ID, p.Header, p.Text, p.Warning, buttons, nil, func(data, _ string) {
+		err := app.PresentAppPrompt(p.ID, p.Header, p.Text, p.Warning, false, buttons, nil, func(data, _ string) {
 			go resolve(data, p.Cancel)
 		})
 		if err != nil {

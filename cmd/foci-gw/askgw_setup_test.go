@@ -27,8 +27,11 @@ func TestAskgwPresentFn_AppFirstThenAgentChat(t *testing.T) {
 			var appCalls int
 			var appButtons []platform.ButtonChoice
 			var appHost, appSource string
-			app := func(id, header, text, host, source string, buttons []platform.ButtonChoice, onChoice func(string)) bool {
+			app := func(id, header, text, host, source string, noWait bool, buttons []platform.ButtonChoice, onChoice func(string)) bool {
 				appCalls++
+				if noWait {
+					t.Error("a sudo approval lost the 3 s wait")
+				}
 				appButtons = buttons
 				appHost = host
 				appSource = source

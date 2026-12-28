@@ -507,6 +507,16 @@ func TestEncode_AskgwPromptsWire(t *testing.T) {
 			t.Errorf("wire %s missing %s", wire, want)
 		}
 	}
+	if strings.Contains(wire, "noWait") {
+		t.Errorf("wire %s carries noWait; absent means the app waits", wire)
+	}
+	quick, err := Encode(AskgwPrompts{Prompts: []AskgwPrompt{{PromptID: "c", NoWait: true}}}, 0, 0, "id", "ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(quick, `"noWait":true`) {
+		t.Errorf("wire %s missing noWait", quick)
+	}
 	empty, err := Encode(AskgwPrompts{Prompts: []AskgwPrompt{}}, 0, 0, "id", "ts")
 	if err != nil {
 		t.Fatal(err)

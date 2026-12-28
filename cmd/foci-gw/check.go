@@ -79,7 +79,7 @@ func (p checkPrompter) Ask(item memory.TodoItem, target string, answer func(bool
 	id := checkPromptID(p.d.agentID, item.ID)
 	summary, onClick := checkPromptSummary(item), p.onClick(item, answer)
 	host, _ := os.Hostname()
-	if p.appPresent(id, summary, checkPromptText(item, true), host, "", p.buttons(), func(data string) {
+	if p.appPresent(id, summary, checkPromptText(item, true), host, "", true, p.buttons(), func(data string) {
 		go onClick(platform.ButtonChoice{Data: data}) // off the device's socket goroutine
 	}) {
 		// The dialog of an agent that stops (a live rename or delete) can no
