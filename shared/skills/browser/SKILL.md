@@ -54,6 +54,8 @@ Each interactive element gets a ref like [ref=s1e5]. Use these refs to interact.
 | change_password | passwordRef, confirmRef, item, length, symbols, submit | A new password for a saved login. |
 | undo_password | — | Take back the last sign_up or change_password. |
 | address | item | The user's name, address, email and phone. |
+| find_card | name | The user's saved cards. Names only. |
+| fill_card | numberRef, expiryRef (or monthRef, yearRef), cvcRef, holderRef, deliverTo, item | foci types a saved card. See below. |
 
 ## Parameters
 
@@ -92,6 +94,24 @@ You never see a password: foci types it. Works when the user switched `[browser]
 - **Emailed codes** are not in the vault: read the mailbox if you have access, else ask the user.
 - `[hidden]` in an output is a value foci typed. `evaluate` is refused in a page foci filled (it works on the next
   page), and foci does not fill a page you ran `evaluate` in: `reload` it first.
+
+## Paying with a saved card
+
+You never see the card: foci types it. Same switch as logins.
+
+- **First** put the order together completely: items, delivery, address. The user approves a picture of the page, so
+  the page with the card fields must show the **total**. Then:
+  `foci_browser fill_card --numberRef … --expiryRef … --cvcRef … --deliverTo "<name, address>"`.
+  For two fields or lists for the date, give `--monthRef` and `--yearRef` instead of `--expiryRef`. `--holderRef` is the
+  name on the card. Fields inside a payment form in a frame (Stripe, Shopify) work the same way.
+- **deliverTo** is the delivery address on the shop's page, for the user to check. With no delivery, say that.
+- The user is asked every time. The call returns at once and the outcome arrives as a later message: end your turn
+  and leave the page as it is. After the approval change nothing in the order.
+- **foci does not place the order.** After the fill, check the page, then click the shop's button yourself. If the
+  bank asks for an approval, tell the user. Afterwards tell the user the total and the order number.
+- **Several cards:** ask the user which one, then pass its `item`.
+- **The shop refuses the card, or the fill failed:** stop and tell the user. Another try needs a new approval.
+- Do not click a button that saves the card at the shop unless the user asked for that.
 
 ## Video and audio
 

@@ -35,7 +35,7 @@ func TestPushTokens_SurviveHubRestart(t *testing.T) {
 	if got := h2.tokens.readWakeTargetsExcluding(nil); got["phone"] != "tok-phone" {
 		t.Errorf("read wake targets after restart = %v", got)
 	}
-	if got := h2.tokens.askgwValueTargetsExcluding(nil); got["phone"] != "tok-phone" {
+	if got := h2.tokens.askgwTargetsExcluding([]string{featureAskgwPrompts, featureAskgwValueInput}, nil); got["phone"] != "tok-phone" {
 		t.Errorf("askgw value targets after restart = %v", got)
 	}
 	if !h2.tokens.askgwSeenSinceStart() {

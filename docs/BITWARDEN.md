@@ -2,7 +2,8 @@
 
 foci can hold your Bitwarden or Vaultwarden account, so that it can use your logins, cards and
 identities for you. Agents cannot read the vault. An agent you allow can use the vault in foci's
-browser: log in, sign up, and look up your address. It never sees a password.
+browser: log in, sign up, look up your address, and pay with a saved card. It never sees a password or a card
+number.
 
 Linux only. On macOS `/bitwarden` says that it is not available.
 
@@ -39,6 +40,8 @@ Off by default. Switch it on with `logins = true` under `[browser]`, for every a
 | Sign up on a site | No. It tells you afterwards. |
 | Change the password of a saved login | Yes, every time. |
 | Read your address | No. It is the starred identity in Bitwarden, without passport, licence and insurance numbers. With none or several starred, the agent asks you which. |
+| Find a card | No. It sees the names of your cards only. |
+| Fill in a card | Yes, every time. |
 
 - **Site.** foci reads the site from the browser, not from the agent. It types a login only on a site that
   Bitwarden matches to that login. If the field is in a frame, the frame's site must match too.
@@ -53,8 +56,23 @@ Off by default. Switch it on with `logins = true` under `[browser]`, for every a
   returns, and blanked in screenshots and PDFs, also on later pages. No script of the agent runs in a page
   that foci filled, and foci fills no page a script of the agent ran in, until it is loaded again.
 
+### Paying with a card
+
+You approve each card in the foci app before foci types it. The dialog shows the shop's site (read from the
+browser), the name of the card, the delivery address (as the agent gives it) and a picture of the page: check the
+total there. Tap the picture to see it large. You can approve only once the picture is on the screen.
+
+- One approval fills one card on one page, once. If the page changes to another before that, foci types nothing.
+- foci does not place the order. The agent presses the shop's button after the card is filled, and your bank may
+  still ask you.
+- The picture shows the page before you approve. The agent could change the order between your approval and the
+  button, so look at the shop's confirmation too.
+- foci hides the card number, the expiry date and the code from the agent, as it does for passwords. The
+  cardholder's name is not hidden.
+- The app must be new enough to show the picture. With only older ones, the agent gets an error and nothing is typed.
+
 The browser itself runs as the foci user, like the agent. An agent that attacks the browser process from its
-shell could read what was typed there: the login in use, not the rest of the vault.
+shell could read what was typed there: the login or card in use, not the rest of the vault.
 
 ## Who can read what
 

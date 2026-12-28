@@ -35,6 +35,23 @@ const featureAskgwPrompts = "askgwPrompts"
 // and answer without the value.
 const featureAskgwValueInput = "askgwValueInput"
 
+// featureAskgwPicture is the ClientHello feature a client advertises when its
+// askgw dialog shows a prompt's Picture (#3572). An older dialog would take an
+// approval without the picture.
+const featureAskgwPicture = "askgwPicture"
+
+// askgwNeeds lists the features a client needs to show f.
+func askgwNeeds(f fap.AskgwPrompt) []string {
+	needs := []string{featureAskgwPrompts}
+	if f.ValueInput != nil {
+		needs = append(needs, featureAskgwValueInput)
+	}
+	if f.Picture != nil {
+		needs = append(needs, featureAskgwPicture)
+	}
+	return needs
+}
+
 // askgwPromptSet is the hub's pending askgw prompts, in arrival order.
 type askgwPromptSet struct {
 	mu    sync.Mutex
@@ -124,16 +141,15 @@ func (s *askgwPromptSet) removeLocked(id string) *askgwPrompt {
 }
 
 // snapshot is the frame listing every pending prompt, oldest first. Prompts
-// is never nil: an empty list is the "close any dialog" signal. Without
-// withValue, prompts carrying a ValueInput are left out (a client that
-// cannot render the value step).
-func (s *askgwPromptSet) snapshot(withValue bool) fap.AskgwPrompts {
+// is never nil: an empty list is the "close any dialog" signal. A prompt that
+// can says no to is left out (a client that cannot show all of it).
+func (s *askgwPromptSet) snapshot(can func(needs []string) bool) fap.AskgwPrompts {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	out := make([]fap.AskgwPrompt, 0, len(s.order))
 	for _, id := range s.order {
 		f := s.byID[id].frame
-		if f.ValueInput != nil && !withValue {
+		if !can(askgwNeeds(f)) {
 			continue
 		}
 		out = append(out, f)
@@ -153,7 +169,7 @@ func (s *askgwPromptSet) snapshot(withValue bool) fap.AskgwPrompts {
 // frame for the desktop owner check. Empty when unknown.
 // noWait drops the app's wait before it takes a choice (fap.AskgwPrompt.NoWait).
 func (h *Hub) presentAskgw(id, header, text, host, source string, noWait bool, buttons []platform.ButtonChoice, onChoice func(data string)) bool {
-	if !h.askgwReachable() {
+	if !h.askgwReachable([]string{featureAskgwPrompts}) {
 		if h.tokens.askgwSeenSinceStart() {
 			appLog.Infof("askgw: no device can show prompt %s (none connected or push-wakeable with %s), falling back to the agent chat", id, featureAskgwPrompts)
 		} else {
@@ -188,64 +204,65 @@ func (h *Hub) putAskgw(f fap.AskgwPrompt, onAnswer func(AppAnswer)) {
 	h.askgw.put(f.PromptID, &askgwPrompt{frame: f, onAnswer: onAnswer})
 	h.broadcastAskgw()
 	if h.pusher != nil {
-		h.pusher.notifyAskgw(f.PromptID, askgwPreview(f.Header, f.Text), h.connectedDeviceIDs(), f.ValueInput != nil)
+		h.pusher.notifyAskgw(f.PromptID, askgwPreview(f.Header, f.Text), h.connectedDeviceIDs(), askgwNeeds(f))
 	}
 }
 
 // presentAppPrompt shows an app-only prompt (#3090: an agent's secret
 // request) in the same app-wide dialog as askgw prompts. Unlike presentAskgw
 // there is no chat fallback: it returns an error naming why no device can
-// show it, and registers nothing. With p.Value set, only devices advertising
-// featureAskgwValueInput count.
+// show it, and registers nothing. Only devices that can show all of it (its
+// value step, its picture) count.
 func (h *Hub) presentAppPrompt(p AppPrompt) error {
-	needValue := p.Value != nil
-	if !h.appPromptReachable(needValue) {
-		feature := featureAskgwPrompts
-		if needValue {
-			feature = featureAskgwValueInput
-		}
-		return fmt.Errorf("no foci app device can show it: none is connected or push-wakeable with an app build that advertises %s (update the app, or open it if it has not connected since the gateway started)", feature)
+	f := fap.AskgwPrompt{PromptID: p.ID, Header: p.Header, Text: p.Text, Warning: p.Warning, NoWait: p.NoWait,
+		Choices: askgwChoices(p.Buttons), ValueInput: p.Value, Checkbox: p.Checkbox}
+	if p.Picture != nil {
+		f.Picture = &fap.AskgwPicture{Width: p.Picture.Width, Height: p.Picture.Height}
 	}
-	h.putAskgw(fap.AskgwPrompt{PromptID: p.ID, Header: p.Header, Text: p.Text, Warning: p.Warning, NoWait: p.NoWait,
-		Choices: askgwChoices(p.Buttons), ValueInput: p.Value, Checkbox: p.Checkbox}, p.OnAnswer)
+	if needs := askgwNeeds(f); !h.askgwReachable(needs) {
+		return fmt.Errorf("no foci app device can show it: none is connected or push-wakeable with an app build that advertises %s (update the app, or open it if it has not connected since the gateway started)", needs[len(needs)-1])
+	}
+	if p.Picture != nil {
+		blob, err := h.blobs.putBytes(p.Picture.JPEG, "image", "picture.jpg", "image/jpeg")
+		if err != nil {
+			return fmt.Errorf("store the picture: %w", err)
+		}
+		f.Picture.BlobID = blob.id
+	}
+	h.putAskgw(f, p.OnAnswer)
 	return nil
 }
 
-// appPromptReachable is askgwReachable for a prompt that may need the value
-// step: with needValue, a device must also advertise featureAskgwValueInput.
-func (h *Hub) appPromptReachable(needValue bool) bool {
-	if !needValue {
-		return h.askgwReachable()
-	}
+// askgwReachable reports whether at least one device can show a prompt with
+// these needs (askgwNeeds) now or when woken: a live socket whose hello
+// advertised them, or (push configured) an offline device with a push token
+// whose latest hello did. Only old-build devices, or none at all, means false.
+func (h *Hub) askgwReachable(needs []string) bool {
 	for _, c := range h.snapshotClients() {
-		if askgwCapable(c) && askgwValueCapable(c) {
+		if c.advertised(needs) {
 			return true
 		}
 	}
-	return h.pusher != nil && len(h.tokens.askgwValueTargetsExcluding(h.connectedDeviceIDs())) > 0
-}
-
-// askgwReachable reports whether at least one device can show an askgw prompt
-// now or when woken: a live socket whose hello advertised featureAskgwPrompts,
-// or (push configured) an offline device with a push token whose latest hello
-// advertised it. Only old-build devices, or none at all, means false.
-func (h *Hub) askgwReachable() bool {
-	for _, c := range h.snapshotClients() {
-		if askgwCapable(c) {
-			return true
-		}
-	}
-	return h.pusher != nil && len(h.tokens.askgwTargetsExcluding(h.connectedDeviceIDs())) > 0
+	return h.pusher != nil && len(h.tokens.askgwTargetsExcluding(needs, h.connectedDeviceIDs())) > 0
 }
 
 // closeAskgw withdraws id (cancelled, timed out). Reports whether it was
 // pending; only then does every device hear the new set.
 func (h *Hub) closeAskgw(id string) bool {
-	if h.askgw.take(id) == nil {
+	p := h.askgw.take(id)
+	if p == nil {
 		return false
 	}
+	h.dropPicture(p)
 	h.broadcastAskgw()
 	return true
+}
+
+// dropPicture deletes the picture of a prompt that is over.
+func (h *Hub) dropPicture(p *askgwPrompt) {
+	if p.frame.Picture != nil {
+		h.blobs.remove(p.frame.Picture.BlobID)
+	}
 }
 
 // handleAskgwResponse resolves the prompt a device answered. An answer for a
@@ -265,6 +282,7 @@ func (h *Hub) handleAskgwResponse(client *wsClient, f fap.AskgwResponse) {
 		h.pushAskgw(client)
 		return
 	}
+	h.dropPicture(p)
 	logAskgwAnswer(device, client.ip, f, p.frame.NoWait)
 	// The callback may present the ask's next question (a new prompt id)
 	// synchronously; the broadcast after it carries both changes at once.
@@ -278,15 +296,9 @@ func (h *Hub) handleAskgwResponse(client *wsClient, f fap.AskgwResponse) {
 func (h *Hub) broadcastAskgw() {
 	h.askgw.sendMu.Lock()
 	defer h.askgw.sendMu.Unlock()
-	full, plain := h.askgw.snapshot(true), h.askgw.snapshot(false)
 	for _, c := range h.snapshotClients() {
-		if !askgwCapable(c) {
-			continue
-		}
-		if askgwValueCapable(c) {
-			c.sendRaw(full)
-		} else {
-			c.sendRaw(plain)
+		if askgwCapable(c) {
+			c.sendRaw(h.askgw.snapshot(c.advertised))
 		}
 	}
 }
@@ -300,23 +312,22 @@ func (h *Hub) pushAskgw(client *wsClient) {
 	}
 	h.askgw.sendMu.Lock()
 	defer h.askgw.sendMu.Unlock()
-	client.sendRaw(h.askgw.snapshot(askgwValueCapable(client)))
+	client.sendRaw(h.askgw.snapshot(client.advertised))
 }
 
 // askgwCapable reports whether c's hello advertised featureAskgwPrompts.
-func askgwCapable(c *wsClient) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	_, ok := c.features[featureAskgwPrompts]
-	return ok
-}
+func askgwCapable(c *wsClient) bool { return c.advertised([]string{featureAskgwPrompts}) }
 
-// askgwValueCapable reports whether c's hello advertised featureAskgwValueInput.
-func askgwValueCapable(c *wsClient) bool {
+// advertised reports whether c's hello advertised every one of features.
+func (c *wsClient) advertised(features []string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	_, ok := c.features[featureAskgwValueInput]
-	return ok
+	for _, f := range features {
+		if _, ok := c.features[f]; !ok {
+			return false
+		}
+	}
+	return true
 }
 
 // askgwPreviewMax bounds the wake push's preview, in runes.

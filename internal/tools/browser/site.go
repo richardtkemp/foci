@@ -130,7 +130,7 @@ func newTarget(mgr *BrowserManager, refs map[part]string) (*target, error) {
 		if err != nil {
 			return nil, err
 		}
-		ok, err := el.Timeout(mgr.Timeout()).Eval(isFieldJS)
+		ok, err := el.Timeout(mgr.Timeout()).Eval(isFieldJS, p == partMonth || p == partYear)
 		if err != nil {
 			return nil, fmt.Errorf("read the %s field: %w", p, err)
 		}
@@ -158,8 +158,10 @@ func newTarget(mgr *BrowserManager, refs map[part]string) (*target, error) {
 	return t, nil
 }
 
-// isFieldJS accepts what a person can type a line into.
-const isFieldJS = `function() {
+// isFieldJS accepts what a person can type a line into, and a drop-down list
+// where one is possible.
+const isFieldJS = `function(list) {
+	if (this instanceof this.ownerDocument.defaultView.HTMLSelectElement) return list && !this.multiple;
 	return this instanceof this.ownerDocument.defaultView.HTMLInputElement &&
 		!['button', 'submit', 'reset', 'image', 'checkbox', 'radio', 'file', 'color', 'range', 'hidden'].includes(this.type)
 }`

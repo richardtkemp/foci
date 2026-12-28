@@ -82,6 +82,8 @@ type pushTokens struct {
 	askgw    map[string]bool   // deviceId → its latest hello advertised featureAskgwPrompts (#2707)
 	// askgwValue: deviceId → its latest hello advertised featureAskgwValueInput (#3090).
 	askgwValue map[string]bool
+	// askgwPicture: the same for featureAskgwPicture (#3572).
+	askgwPicture map[string]bool
 	// askgwSeen is whether any device has advertised featureAskgwPrompts since
 	// this process started: in a hello, or in the saved registry loaded at start.
 	// It never clears, so a downgrade does not read as a restart.
@@ -96,7 +98,7 @@ type pushTokens struct {
 func newPushTokens() *pushTokens {
 	return &pushTokens{
 		tokens: make(map[string]string), readWake: make(map[string]bool), askgw: make(map[string]bool),
-		askgwValue: make(map[string]bool), alarmPush: make(map[string]time.Time),
+		askgwValue: make(map[string]bool), askgwPicture: make(map[string]bool), alarmPush: make(map[string]time.Time),
 		klwpPush: make(map[string]time.Time),
 	}
 }
@@ -179,25 +181,20 @@ func (p *pushTokens) setAskgwLocked(deviceID string, ok bool) {
 // setAskgwValueLocked records whether deviceID's latest hello advertised
 // featureAskgwValueInput, like setAskgwLocked.
 func (p *pushTokens) setAskgwValueLocked(deviceID string, ok bool) {
-	if ok {
-		p.askgwValue[deviceID] = true
-	} else {
-		delete(p.askgwValue, deviceID)
-	}
+	setFlagLocked(p.askgwValue, deviceID, ok)
 }
 
-// askgwValueTargetsExcluding is askgwTargetsExcluding further limited to
-// devices that render a prompt's value step (featureAskgwValueInput).
-func (p *pushTokens) askgwValueTargetsExcluding(exclude map[string]bool) map[string]string {
-	out := p.askgwTargetsExcluding(exclude)
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	for id := range out {
-		if !p.askgwValue[id] {
-			delete(out, id)
-		}
+// setAskgwPictureLocked is setAskgwValueLocked for featureAskgwPicture.
+func (p *pushTokens) setAskgwPictureLocked(deviceID string, ok bool) {
+	setFlagLocked(p.askgwPicture, deviceID, ok)
+}
+
+func setFlagLocked(m map[string]bool, deviceID string, ok bool) {
+	if ok {
+		m[deviceID] = true
+	} else {
+		delete(m, deviceID)
 	}
-	return out
 }
 
 // askgwSeenSinceStart reports whether any hello has advertised
@@ -210,14 +207,19 @@ func (p *pushTokens) askgwSeenSinceStart() bool {
 }
 
 // askgwTargetsExcluding is targetsExcluding limited to devices that can show
-// askgw prompts (featureAskgwPrompts).
-func (p *pushTokens) askgwTargetsExcluding(exclude map[string]bool) map[string]string {
+// an askgw prompt with these needs (askgwNeeds).
+func (p *pushTokens) askgwTargetsExcluding(needs []string, exclude map[string]bool) map[string]string {
 	out := p.targetsExcluding(exclude)
 	p.mu.RLock()
 	defer p.mu.RUnlock()
+	have := map[string]map[string]bool{
+		featureAskgwPrompts: p.askgw, featureAskgwValueInput: p.askgwValue, featureAskgwPicture: p.askgwPicture,
+	}
 	for id := range out {
-		if !p.askgw[id] {
-			delete(out, id)
+		for _, feature := range needs {
+			if !have[feature][id] {
+				delete(out, id)
+			}
 		}
 	}
 	return out
@@ -609,16 +611,12 @@ func (p *fcmPusher) flushRead(convID string, connected func() map[string]bool) {
 
 // notifyAskgw wakes every askgw-capable device without a live socket for a new
 // askgw prompt (#2707). Not coalesced: each prompt is a distinct decision. An
-// older build could not show the prompt, so it is not woken.
-func (p *fcmPusher) notifyAskgw(promptID, preview string, exclude map[string]bool, needValue bool) {
+// older build could not show the prompt (needs, askgwNeeds), so it is not woken.
+func (p *fcmPusher) notifyAskgw(promptID, preview string, exclude map[string]bool, needs []string) {
 	if p == nil {
 		return
 	}
-	targets := p.tokens.askgwTargetsExcluding
-	if needValue {
-		targets = p.tokens.askgwValueTargetsExcluding
-	}
-	for _, tok := range targets(exclude) {
+	for _, tok := range p.tokens.askgwTargetsExcluding(needs, exclude) {
 		safeGo("fcm-askgw", func() { p.sendData(tok, askgwWakeData(promptID, preview), map[string]any{"priority": "high"}) })
 	}
 }

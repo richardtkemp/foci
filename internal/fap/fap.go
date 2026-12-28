@@ -1051,6 +1051,18 @@ type AskgwPrompt struct {
 	// (#3571: "do not ask again" on a login). AskgwResponse.Checked says
 	// whether it was ticked. An older client shows no box and never ticks it.
 	Checkbox string `json:"checkbox,omitempty"`
+	// Picture, when set, is shown under Text (#3572: the shop's page with the
+	// total). Only clients whose hello advertised "askgwPicture" are sent such
+	// a prompt: without the picture the user would approve something unseen.
+	Picture *AskgwPicture `json:"picture,omitempty"`
+}
+
+// AskgwPicture is a prompt's picture: a blob (GET /app/blob/<id>), which is
+// gone once the prompt is answered or closed. Width and Height are its pixels.
+type AskgwPicture struct {
+	BlobID string `json:"blobId"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
 }
 
 // ValueInput is an AskgwPrompt's typed-value step (#3090). Tapping the choice

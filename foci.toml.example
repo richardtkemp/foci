@@ -778,7 +778,7 @@ bind = "127.0.0.1"
 # executable_path = ""                   # Chrome binary (empty = auto-detect)
 # dom_stable_sec = 1.0                   # DOM stability check interval
 # dom_stable_diff = 0.2                  # DOM stability diff threshold
-# logins = false                         # log in and sign up with your Bitwarden vault (docs/BITWARDEN.md)
+# logins = false                         # log in, sign up and pay with your Bitwarden vault (docs/BITWARDEN.md)
 # login_approval_timeout = "30m"         # how long a login approval waits for your answer
 
 # ─── Depth mode (experimental, #2588) ─────────────────────────────────

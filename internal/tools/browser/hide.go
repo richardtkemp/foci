@@ -36,8 +36,9 @@ const hiddenMark = "[hidden]"
 
 // secretSet is values that must not leave the browser tool.
 type secretSet struct {
-	mu     sync.Mutex
-	values []string
+	mu       sync.Mutex
+	values   []string
+	patterns []pattern
 }
 
 func (s *secretSet) add(v string) {
@@ -48,16 +49,26 @@ func (s *secretSet) add(v string) {
 	}
 }
 
-func (s *secretSet) all() []string {
+func (s *secretSet) addPatterns(ps ...pattern) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return slices.Clone(s.values)
+	for _, p := range ps {
+		if !slices.ContainsFunc(s.patterns, func(have pattern) bool { return have.re.String() == p.re.String() }) {
+			s.patterns = append(s.patterns, p)
+		}
+	}
+}
+
+func (s *secretSet) all() ([]string, []pattern) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.values), slices.Clone(s.patterns)
 }
 
 func (s *secretSet) clear() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.values = nil
+	s.values, s.patterns = nil, nil
 }
 
 // spellings is v in the forms a page address, JSON, YAML or HTML gives it.
@@ -80,14 +91,22 @@ func spellings(v string) []string {
 	}
 }
 
-// secrets is every value typed in this browser, and every password typed in
-// any browser of the agent.
-func (m *BrowserManager) secrets() []string { return append(m.passwords.all(), m.codes.all()...) }
+// secrets is every value typed in this browser, and every password and card
+// number typed in any browser of the agent.
+func (m *BrowserManager) secrets() ([]string, []pattern) {
+	values, patterns := m.passwords.all()
+	v, p := m.codes.all()
+	return append(values, v...), append(patterns, p...)
+}
 
 // redact takes the hidden values out of text.
 func (m *BrowserManager) redact(text string) string {
+	values, patterns := m.secrets()
+	for _, p := range patterns {
+		text = p.hide(text)
+	}
 	var olds []string
-	for _, v := range m.secrets() {
+	for _, v := range values {
 		olds = append(olds, spellings(v)...)
 	}
 	if len(olds) == 0 {
@@ -118,12 +137,30 @@ type docMarks struct {
 	mu       sync.Mutex
 	filled   map[proto.NetworkLoaderID]bool
 	scripted map[proto.NetworkLoaderID]bool
+	// hidden is the fields to leave out of pictures, whatever they hold.
+	hidden map[proto.NetworkLoaderID][]proto.DOMBackendNodeID
+}
+
+// hideNode leaves a field of doc out of every picture.
+func (d *docMarks) hideNode(doc proto.NetworkLoaderID, id proto.DOMBackendNodeID) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.hidden == nil {
+		d.hidden = make(map[proto.NetworkLoaderID][]proto.DOMBackendNodeID)
+	}
+	d.hidden[doc] = append(d.hidden[doc], id)
+}
+
+func (d *docMarks) hiddenNodes(doc proto.NetworkLoaderID) []proto.DOMBackendNodeID {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return slices.Clone(d.hidden[doc])
 }
 
 func (d *docMarks) clear() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.filled, d.scripted = nil, nil
+	d.filled, d.scripted, d.hidden = nil, nil, nil
 }
 
 // script notes that a script of the agent runs in doc.
@@ -195,9 +232,13 @@ const pictureTries = 3
 // takePicture runs take with every element that shows a hidden value blanked,
 // in every frame, and puts the elements back.
 func (m *BrowserManager) takePicture(page *rod.Page, take func() error) error {
-	secrets := m.secrets()
-	if len(secrets) == 0 {
+	values, patterns := m.secrets()
+	if len(values)+len(patterns) == 0 {
 		return take()
+	}
+	_, top, err := frameTree(page)
+	if err != nil {
+		return err
 	}
 	blanked := make(map[proto.DOMBackendNodeID]bool)
 	var undo []func()
@@ -214,7 +255,7 @@ func (m *BrowserManager) takePicture(page *rod.Page, take func() error) error {
 			return false, fmt.Errorf("look for hidden values: %w", err)
 		}
 		found := false
-		for _, id := range nodesShowing(snap, secrets) {
+		for _, id := range nodesShowing(snap, values, patterns) {
 			if blanked[id] {
 				continue
 			}
@@ -225,6 +266,12 @@ func (m *BrowserManager) takePicture(page *rod.Page, take func() error) error {
 			}
 		}
 		return found, nil
+	}
+	for _, id := range m.docs.hiddenNodes(top.LoaderID) {
+		if restore, ok := blankNode(page, id); ok { // else the page removed the field
+			blanked[id] = true
+			undo = append(undo, restore)
+		}
 	}
 	if _, err := blank(); err != nil {
 		return err
@@ -280,11 +327,39 @@ func blankNode(page *rod.Page, id proto.DOMBackendNodeID) (restore func(), ok bo
 	return func() { _, _ = call(unblankJS, &proto.RuntimeCallArgument{Value: old.Value}) }, true
 }
 
+// nodeText is the text of a document in one string, and where the part of each
+// node ends in it.
+type nodeText struct {
+	strings.Builder
+	ends []int
+	ids  []proto.DOMBackendNodeID
+}
+
+func (t *nodeText) add(id proto.DOMBackendNodeID, s string) {
+	if s != "" {
+		t.Builder.WriteString(s)
+		t.ends, t.ids = append(t.ends, t.Len()), append(t.ids, id)
+	}
+}
+
+// edge reports whether a node's part starts or ends at pos.
+func (t *nodeText) edge(pos int) bool {
+	_, ok := slices.BinarySearch(t.ends, pos)
+	return ok || pos == 0
+}
+
+// nodes returns the nodes that hold a part of the text from start to end.
+func (t *nodeText) nodes(start, end int) []proto.DOMBackendNodeID {
+	first, _ := slices.BinarySearch(t.ends, start+1)
+	last, _ := slices.BinarySearch(t.ends, end)
+	return t.ids[first : last+1]
+}
+
 // nodesShowing returns the nodes of every document in snap whose text, or
-// field value, shows one of secrets. A value spread over nodes that follow
+// field value, shows one of secrets or patterns. A value spread over nodes that follow
 // each other (one box per digit, one element per letter) counts, and spaces
 // do not. A password field shows dots, so it does not count.
-func nodesShowing(snap *proto.DOMSnapshotCaptureSnapshotResult, secrets []string) []proto.DOMBackendNodeID {
+func nodesShowing(snap *proto.DOMSnapshotCaptureSnapshotResult, secrets []string, patterns []pattern) []proto.DOMBackendNodeID {
 	str := func(i proto.DOMSnapshotStringIndex) string {
 		if int(i) < 0 || int(i) >= len(snap.Strings) {
 			return ""
@@ -315,13 +390,7 @@ func nodesShowing(snap *proto.DOMSnapshotCaptureSnapshotResult, secrets []string
 				values[i] = str(rare.Value[k])
 			}
 		}
-		// All text of the document in one string, with the end of each node's part.
-		var text strings.Builder
-		type piece struct {
-			end int
-			id  proto.DOMBackendNodeID
-		}
-		var pieces []piece
+		var text, squeezed nodeText
 		for i, id := range n.BackendNodeID {
 			attrs := make(map[string]string)
 			if i < len(n.Attributes) {
@@ -339,32 +408,37 @@ func nodesShowing(snap *proto.DOMSnapshotCaptureSnapshotResult, secrets []string
 						hit(id)
 					}
 				}
+				for _, p := range patterns {
+					if len(p.find(attrs[name], nil)) > 0 {
+						hit(id)
+					}
+				}
 			}
 			s := values[i]
 			if s == "" && i < len(n.NodeValue) {
 				s = str(n.NodeValue[i])
 			}
-			if s = squeeze(s); s != "" {
-				text.WriteString(s)
-				pieces = append(pieces, piece{text.Len(), id})
+			text.add(id, s)
+			squeezed.add(id, squeeze(s))
+		}
+		for _, p := range patterns {
+			for _, f := range p.find(text.String(), text.edge) {
+				for _, id := range text.nodes(f[0], f[1]) {
+					hit(id)
+				}
 			}
 		}
-		all := text.String()
+		all := squeezed.String()
 		for _, w := range wanted {
 			for from := 0; ; {
 				at := strings.Index(all[from:], w)
 				if at < 0 {
 					break
 				}
-				start, end := from+at, from+at+len(w)
-				first, _ := slices.BinarySearchFunc(pieces, start+1, func(p piece, pos int) int { return cmp.Compare(p.end, pos) })
-				for k := first; k < len(pieces); k++ {
-					hit(pieces[k].id)
-					if pieces[k].end >= end {
-						break
-					}
+				for _, id := range squeezed.nodes(from+at, from+at+len(w)) {
+					hit(id)
 				}
-				from = start + 1
+				from += at + 1
 			}
 		}
 	}

@@ -82,7 +82,11 @@ func browserLogins(live *config.LiveValue[*config.ResolvedAgentConfig], notifier
 
 // loginPrompt is a as an app-wide dialog.
 func loginPrompt(a browser.Approval) app.AppPrompt {
-	return app.AppPrompt{ID: a.ID, Header: a.Title, Text: a.Text, NoWait: true, Checkbox: a.Checkbox,
+	p := app.AppPrompt{ID: a.ID, Header: a.Title, Text: a.Text, NoWait: true, Checkbox: a.Checkbox,
 		Buttons:  []platform.ButtonChoice{{Label: "Approve", Data: bitwardenConfirm}, {Label: "Deny", Data: question.CancelData}},
 		OnAnswer: func(ans app.AppAnswer) { a.OnAnswer(ans.Data == bitwardenConfirm, ans.Checked) }}
+	if a.Picture != nil {
+		p.Picture = &app.Picture{JPEG: a.Picture.JPEG, Width: a.Picture.Width, Height: a.Picture.Height}
+	}
+	return p
 }

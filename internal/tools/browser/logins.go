@@ -28,6 +28,7 @@ import (
 //   - Change: only after the user's approval, except for the item made in the
 //     sign-up that is going on in this browser.
 //   - Trash: only that item.
+//   - a card: card.go.
 
 var loginLog = log.NewComponentLogger("browser")
 
@@ -49,6 +50,9 @@ type Approval struct {
 	Text  string // markdown
 	// Checkbox, when set, is the label of a box the user can tick with Approve.
 	Checkbox string
+	// Picture, when set, is shown with the text. The user must see it: when no
+	// device can show it, Present fails.
+	Picture  *Picture
 	OnAnswer func(approved, ticked bool)
 }
 
@@ -78,7 +82,8 @@ const (
 )
 
 // partOrder is the order the fields are typed in.
-var partOrder = []part{partUsername, partPassword, partConfirm, partCode}
+var partOrder = []part{partUsername, partPassword, partConfirm, partCode,
+	partNumber, partExpiry, partMonth, partYear, partSecurity, partHolder}
 
 // loginState is what one browser holds for logins. BrowserManager.mu guards it.
 type loginState struct {
@@ -114,6 +119,8 @@ var loginActions = map[string]func(*loginCall) (tools.ToolResult, error){
 	"change_password": (*loginCall).changePassword,
 	"undo_password":   (*loginCall).undoPassword,
 	"address":         (*loginCall).address,
+	"find_card":       (*loginCall).findCard,
+	"fill_card":       (*loginCall).fillCard,
 }
 
 // loginCall is one call of a login action.

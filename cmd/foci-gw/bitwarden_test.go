@@ -41,4 +41,11 @@ func TestLoginPrompt(t *testing.T) {
 	if len(got) != 2 || got[0] != (answer{true, true}) || got[1] != (answer{}) {
 		t.Errorf("answers = %+v", got)
 	}
+	if p.Picture != nil {
+		t.Errorf("a login has a picture: %+v", p.Picture)
+	}
+	card := loginPrompt(browser.Approval{ID: "y", Picture: &browser.Picture{JPEG: []byte("j"), Width: 3, Height: 4}})
+	if card.Picture == nil || string(card.Picture.JPEG) != "j" || card.Picture.Width != 3 || card.Picture.Height != 4 {
+		t.Errorf("picture = %+v", card.Picture)
+	}
 }

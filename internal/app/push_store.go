@@ -16,13 +16,14 @@ const defaultPushTokensFile = "app-push-tokens.json"
 // savedPushDevice is one device's entry in the saved push registry: its FCM
 // token and the push features of its latest hello.
 type savedPushDevice struct {
-	DeviceID   string    `json:"deviceId"`
-	Token      string    `json:"token,omitempty"`
-	ReadWake   bool      `json:"readWake,omitempty"`
-	Askgw      bool      `json:"askgw,omitempty"`
-	AskgwValue bool      `json:"askgwValue,omitempty"`
-	AlarmPush  time.Time `json:"alarmPush,omitzero"`
-	KlwpPush   time.Time `json:"klwpPush,omitzero"`
+	DeviceID     string    `json:"deviceId"`
+	Token        string    `json:"token,omitempty"`
+	ReadWake     bool      `json:"readWake,omitempty"`
+	Askgw        bool      `json:"askgw,omitempty"`
+	AskgwValue   bool      `json:"askgwValue,omitempty"`
+	AskgwPicture bool      `json:"askgwPicture,omitempty"`
+	AlarmPush    time.Time `json:"alarmPush,omitzero"`
+	KlwpPush     time.Time `json:"klwpPush,omitzero"`
 }
 
 // loadPushTokens returns a registry saved to path, loaded with what the file
@@ -72,6 +73,9 @@ func loadPushTokens(path string, keep func(deviceID string) bool) *pushTokens {
 		if d.AskgwValue {
 			p.askgwValue[d.DeviceID] = true
 		}
+		if d.AskgwPicture {
+			p.askgwPicture[d.DeviceID] = true
+		}
 		if !d.AlarmPush.IsZero() {
 			p.alarmPush[d.DeviceID] = d.AlarmPush
 		}
@@ -102,6 +106,7 @@ func (p *pushTokens) hello(deviceID, token string, features []string, at time.Ti
 	p.setReadWakeLocked(deviceID, slices.Contains(features, featureReadWake))
 	p.setAskgwLocked(deviceID, slices.Contains(features, featureAskgwPrompts))
 	p.setAskgwValueLocked(deviceID, slices.Contains(features, featureAskgwValueInput))
+	p.setAskgwPictureLocked(deviceID, slices.Contains(features, featureAskgwPicture))
 	p.setAlarmPushLocked(deviceID, slices.Contains(features, featureAlarmPush), at)
 	p.setKlwpPushLocked(deviceID, slices.Contains(features, featureKlwpImagePush), at)
 	p.saveLocked()
@@ -117,6 +122,7 @@ func (p *pushTokens) forget(deviceID string) {
 	delete(p.readWake, deviceID)
 	delete(p.askgw, deviceID)
 	delete(p.askgwValue, deviceID)
+	delete(p.askgwPicture, deviceID)
 	delete(p.alarmPush, deviceID)
 	delete(p.klwpPush, deviceID)
 	p.saveLocked()
@@ -134,7 +140,7 @@ func (p *pushTokens) saveLocked() {
 	for id := range p.tokens {
 		ids[id] = struct{}{}
 	}
-	for _, m := range []map[string]bool{p.readWake, p.askgw, p.askgwValue} {
+	for _, m := range []map[string]bool{p.readWake, p.askgw, p.askgwValue, p.askgwPicture} {
 		for id := range m {
 			ids[id] = struct{}{}
 		}
@@ -148,7 +154,7 @@ func (p *pushTokens) saveLocked() {
 	for id := range ids {
 		list = append(list, savedPushDevice{
 			DeviceID: id, Token: p.tokens[id], ReadWake: p.readWake[id], Askgw: p.askgw[id],
-			AskgwValue: p.askgwValue[id], AlarmPush: p.alarmPush[id], KlwpPush: p.klwpPush[id],
+			AskgwValue: p.askgwValue[id], AskgwPicture: p.askgwPicture[id], AlarmPush: p.alarmPush[id], KlwpPush: p.klwpPush[id],
 		})
 	}
 	slices.SortFunc(list, func(a, b savedPushDevice) int { return cmp.Compare(a.DeviceID, b.DeviceID) })

@@ -424,7 +424,7 @@ func (m *BrowserManager) ResetSnapshot() {
 // newBrowserTool builds the tool definition using the snapshot/ref paradigm;
 // run executes one parsed call against whichever manager the caller picks.
 func newBrowserTool(run func(context.Context, browserParams) (tools.ToolResult, error)) *tools.Tool {
-	description := `Control a headless browser via accessibility snapshots and element refs. Navigate to URLs, read the snapshot YAML to find [ref=...] locators, then use click/fill/select/press with refs to interact. Each action auto-returns a fresh snapshot. login and sign_up use the user's saved logins without showing you a password. Read the browser skill (SKILL.md) for the full action and parameter reference.`
+	description := `Control a headless browser via accessibility snapshots and element refs. Navigate to URLs, read the snapshot YAML to find [ref=...] locators, then use click/fill/select/press with refs to interact. Each action auto-returns a fresh snapshot. login and sign_up use the user's saved logins without showing you a password; fill_card fills in the user's saved card without showing it to you. Read the browser skill (SKILL.md) for the full action and parameter reference.`
 
 	return &tools.Tool{
 		Name:        "browser",
@@ -437,7 +437,7 @@ func newBrowserTool(run func(context.Context, browserParams) (tools.ToolResult, 
 				"action": {
 					"type": "string",
 					"description": "Action to perform",
-					"enum": ["start", "snapshot", "navigate", "click", "fill", "select", "press", "go_back", "go_forward", "reload", "screenshot", "pdf", "evaluate", "wait", "close", "find_login", "login", "sign_up", "change_password", "undo_password", "address"]
+					"enum": ["start", "snapshot", "navigate", "click", "fill", "select", "press", "go_back", "go_forward", "reload", "screenshot", "pdf", "evaluate", "wait", "close", "find_login", "login", "sign_up", "change_password", "undo_password", "address", "find_card", "fill_card"]
 				},
 				"url": {"type": "string", "description": "URL to navigate to"},
 				"ref": {"type": "string", "description": "Element ref from snapshot (e.g., s1e5)"},
@@ -453,8 +453,8 @@ func newBrowserTool(run func(context.Context, browserParams) (tools.ToolResult, 
 				"returnPath": {"type": "boolean", "description": "Return file path instead of base64"},
 				"incognito": {"type": "boolean", "description": "Use incognito mode (default true). Only applies to start action."},
 				"site": {"type": "string", "description": "find_login: web address to find saved logins for (default: the open page)"},
-				"name": {"type": "string", "description": "find_login: part of the login's name, username or site"},
-				"item": {"type": "string", "description": "login, change_password, address: the saved item, from find_login. Needed only when several match"},
+				"name": {"type": "string", "description": "find_login: part of the login's name, username or site. find_card: part of the card's name"},
+				"item": {"type": "string", "description": "login, change_password, address, fill_card: the saved item, from find_login or find_card. Needed only when several match"},
 				"usernameRef": {"type": "string", "description": "login, sign_up: ref of the username or email field"},
 				"passwordRef": {"type": "string", "description": "login, sign_up, change_password: ref of the password field (the new password's, for change_password)"},
 				"confirmRef": {"type": "string", "description": "sign_up, change_password: ref of the field that repeats the password"},
@@ -462,7 +462,14 @@ func newBrowserTool(run func(context.Context, browserParams) (tools.ToolResult, 
 				"username": {"type": "string", "description": "sign_up: the email address or username of the new account"},
 				"newAccount": {"type": "boolean", "description": "sign_up: the user asked for another account on a site that has a saved login"},
 				"length": {"type": "integer", "description": "sign_up, change_password: password length (default 20)"},
-				"symbols": {"type": "string", "description": "sign_up, change_password: symbols the site allows, or none"}
+				"symbols": {"type": "string", "description": "sign_up, change_password: symbols the site allows, or none"},
+				"numberRef": {"type": "string", "description": "fill_card: ref of the card number field"},
+				"expiryRef": {"type": "string", "description": "fill_card: ref of the expiry date field, when the date is one field"},
+				"monthRef": {"type": "string", "description": "fill_card: ref of the expiry month field or list"},
+				"yearRef": {"type": "string", "description": "fill_card: ref of the expiry year field or list"},
+				"cvcRef": {"type": "string", "description": "fill_card: ref of the security code (CVC, CVV) field"},
+				"holderRef": {"type": "string", "description": "fill_card: ref of the name-on-card field"},
+				"deliverTo": {"type": "string", "description": "fill_card: the delivery address of this order, shown to the user, or that nothing is delivered"}
 			},
 			"required": ["action"]
 		}`),
@@ -510,6 +517,15 @@ type browserParams struct {
 	NewAccount  bool   `json:"newAccount"`
 	Length      int    `json:"length"`
 	Symbols     string `json:"symbols"`
+
+	// fill_card (card.go).
+	NumberRef string `json:"numberRef"`
+	ExpiryRef string `json:"expiryRef"`
+	MonthRef  string `json:"monthRef"`
+	YearRef   string `json:"yearRef"`
+	CVCRef    string `json:"cvcRef"`
+	HolderRef string `json:"holderRef"`
+	DeliverTo string `json:"deliverTo"`
 }
 
 // dispatchBrowserAction runs an action. What it returns holds no value that

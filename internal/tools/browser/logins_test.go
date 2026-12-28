@@ -37,6 +37,7 @@ type fakeVault struct {
 	logins     map[string]*bitwarden.Login
 	items      []bitwarden.Item
 	identities []bitwarden.Secrets
+	cards      []bitwarden.Secrets
 	remembered []bitwarden.Remembered
 	calls      []string
 	down       error
@@ -84,6 +85,14 @@ func (v *fakeVault) Find(_ context.Context, q bitwarden.Query) ([]bitwarden.Item
 		}
 		return out, nil
 	}
+	if q.Type == bitwarden.TypeCard {
+		for _, c := range v.cards {
+			if strings.Contains(c.Item.Name, q.Name) {
+				out = append(out, c.Item)
+			}
+		}
+		return out, nil
+	}
 	host := ""
 	if q.Site != "" {
 		u, err := url.Parse(q.Site)
@@ -106,7 +115,7 @@ func (v *fakeVault) Fetch(_ context.Context, u bitwarden.Use, id string) (bitwar
 	if err := v.note("fetch %s %s", id, u.Agent); err != nil {
 		return bitwarden.Secrets{}, err
 	}
-	for _, i := range v.identities {
+	for _, i := range slices.Concat(v.identities, v.cards) {
 		if i.Item.ID == id {
 			return i, nil
 		}

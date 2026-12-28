@@ -106,8 +106,15 @@ type AppPrompt struct {
 	Buttons          []platform.ButtonChoice
 	Value            *fap.ValueInput // adds the typed-value step
 	Checkbox         string          // the label of a box the user can tick (#3571)
+	Picture          *Picture        // shown under Text (#3572)
 	// OnAnswer gets the answer, once, on the device's socket goroutine.
 	OnAnswer func(AppAnswer)
+}
+
+// Picture is a JPEG and its size in pixels.
+type Picture struct {
+	JPEG          []byte
+	Width, Height int
 }
 
 // AppAnswer is the user's answer to an AppPrompt. Value is the text typed in

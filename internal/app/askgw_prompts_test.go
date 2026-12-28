@@ -293,7 +293,7 @@ func TestAskgwPresent_RefusesWhenNoCapableDevice(t *testing.T) {
 	if s := askgwSnapshots(t, old); len(s) != 0 {
 		t.Errorf("old-build device got %v", s)
 	}
-	if got := h.askgw.snapshot(true).Prompts; len(got) != 0 {
+	if got := h.askgw.snapshot(anyClient).Prompts; len(got) != 0 {
 		t.Errorf("refused prompt was registered: %v", got)
 	}
 
@@ -425,11 +425,11 @@ func TestAskgwHello_RecordsDeviceCapability(t *testing.T) {
 	h := newTestHub()
 	c := deviceClient(h, "phone")
 	h.dispatchInbound(c, []byte(`{"t":"hello","id":"i1","d":{"client":{"deviceId":"phone"},"pushToken":"tok","features":["askgwPrompts"]}}`))
-	if got := h.tokens.askgwTargetsExcluding(nil); got["phone"] != "tok" {
+	if got := h.tokens.askgwTargetsExcluding([]string{featureAskgwPrompts}, nil); got["phone"] != "tok" {
 		t.Fatalf("after capable hello targets = %v, want phone", got)
 	}
 	h.dispatchInbound(c, []byte(`{"t":"hello","id":"i2","d":{"client":{"deviceId":"phone"},"pushToken":"tok"}}`))
-	if got := h.tokens.askgwTargetsExcluding(nil); len(got) != 0 {
+	if got := h.tokens.askgwTargetsExcluding([]string{featureAskgwPrompts}, nil); len(got) != 0 {
 		t.Errorf("after old-build hello targets = %v, want none", got)
 	}
 }

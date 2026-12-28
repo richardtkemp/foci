@@ -68,7 +68,7 @@ func TestPresentAppPrompt_NoCapableDeviceRefuses(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), featureAskgwValueInput) {
 		t.Fatalf("err = %v, want a refusal naming %s", err, featureAskgwValueInput)
 	}
-	if got := h.askgw.snapshot(true).Prompts; len(got) != 0 {
+	if got := h.askgw.snapshot(anyClient).Prompts; len(got) != 0 {
 		t.Errorf("refused prompt registered: %v", got)
 	}
 
@@ -112,7 +112,7 @@ func TestAskgwResponse_ValueRules(t *testing.T) {
 				if calls != 1 || gotData != tc.data || gotValue != tc.value {
 					t.Fatalf("callback calls=%d data=%q value given=%t, want 1 %q %t", calls, gotData, gotValue != "", tc.data, tc.value != "")
 				}
-				if n := len(h.askgw.snapshot(true).Prompts); n != 0 {
+				if n := len(h.askgw.snapshot(anyClient).Prompts); n != 0 {
 					t.Errorf("prompt still pending after a valid answer")
 				}
 				return
@@ -120,7 +120,7 @@ func TestAskgwResponse_ValueRules(t *testing.T) {
 			if calls != 0 {
 				t.Fatalf("invalid answer fired the callback")
 			}
-			if n := len(h.askgw.snapshot(true).Prompts); n != 1 {
+			if n := len(h.askgw.snapshot(anyClient).Prompts); n != 1 {
 				t.Errorf("invalid answer consumed the prompt")
 			}
 		})
@@ -150,7 +150,7 @@ func TestPushTokens_AskgwValueTargets(t *testing.T) {
 	p.setAskgw("old", true)
 	p.setAskgwValue("new", true)
 	p.setAskgwValue("old", false)
-	got := p.askgwValueTargetsExcluding(nil)
+	got := p.askgwTargetsExcluding([]string{featureAskgwPrompts, featureAskgwValueInput}, nil)
 	if !reflect.DeepEqual(got, map[string]string{"new": "tok-new"}) {
 		t.Fatalf("value targets = %v, want only new", got)
 	}

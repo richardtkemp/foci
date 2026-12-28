@@ -23,17 +23,8 @@ func (m *BrowserManager) typeValues(t *target, values map[part]string, done func
 			return fmt.Errorf("the saved login has no %s", f.part)
 		}
 	}
-	if err := m.docs.fill(t.doc); err != nil {
+	if err := m.beginFill(t); err != nil {
 		return err
-	}
-	// A headless browser on macOS says that no document has the focus. This
-	// makes hasFocus tell which frame has it, on every platform.
-	page, err := m.getPage()
-	if err != nil {
-		return err
-	}
-	if err := (proto.EmulationSetFocusEmulationEnabled{Enabled: true}).Call(page); err != nil {
-		return fmt.Errorf("focus the page: %w", err)
 	}
 	for _, f := range t.fields {
 		v := values[f.part]
@@ -55,6 +46,23 @@ func (m *BrowserManager) typeValues(t *target, values map[part]string, done func
 		if done != nil {
 			done(f.part)
 		}
+	}
+	return nil
+}
+
+// beginFill readies the page of t for the user's values.
+func (m *BrowserManager) beginFill(t *target) error {
+	if err := m.docs.fill(t.doc); err != nil {
+		return err
+	}
+	// A headless browser on macOS says that no document has the focus. This
+	// makes hasFocus tell which frame has it, on every platform.
+	page, err := m.getPage()
+	if err != nil {
+		return err
+	}
+	if err := (proto.EmulationSetFocusEmulationEnabled{Enabled: true}).Call(page); err != nil {
+		return fmt.Errorf("focus the page: %w", err)
 	}
 	return nil
 }
