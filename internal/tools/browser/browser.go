@@ -17,6 +17,7 @@ import (
 	"foci/internal/tools"
 
 	"github.com/go-rod/rod"
+	"github.com/go-rod/rod/lib/devices"
 	"github.com/go-rod/rod/lib/launcher"
 	"github.com/go-rod/rod/lib/proto"
 )
@@ -83,6 +84,10 @@ func (m *BrowserManager) baseLauncher() *launcher.Launcher {
 	// already be forced with no other change for this same launch to work
 	// identically whether or not the calling process happens to be sealed.
 	l = l.NoSandbox(true)
+	// Do not announce automation (navigator.webdriver): an agent acts for the
+	// user, on the user's own errands, and shops refuse a browser that sets it
+	// (foci_todo #98). go-rod turns enable-automation on by default.
+	l = l.Delete("enable-automation").Set("disable-blink-features", "AutomationControlled")
 	// Append, not Set: go-rod's own disabled features share this one flag.
 	return l.Append("disable-features", noScreenCaptureFeatures...)
 }
@@ -204,9 +209,24 @@ func (m *BrowserManager) Start() error {
 		m.abortStart(false)
 		return fmt.Errorf("connect to browser: %w", err)
 	}
-	m.browser = browser
+	version, err := browser.Version()
+	if err != nil {
+		m.abortStart(false)
+		return fmt.Errorf("read browser version: %w", err)
+	}
+	m.browser = browser.DefaultDevice(pageDevice(version.UserAgent))
 	m.logger.Infof("Browser started (headless=%v, incognito=%v)", m.config.Headless, m.incognito)
 	return nil
+}
+
+// pageDevice is what every new page emulates: go-rod's default laptop screen,
+// with the running browser's own user agent. go-rod's device would claim to be
+// Chrome 114 on a Mac whatever browser is running, and sites refuse a browser
+// that old. A headless browser names itself HeadlessChrome; that word goes too.
+func pageDevice(userAgent string) devices.Device {
+	d := devices.LaptopWithMDPIScreen.Landscape()
+	d.UserAgent = strings.Replace(userAgent, "HeadlessChrome/", "Chrome/", 1)
+	return d
 }
 
 // trackExit records the launcher and opens a watch on its chromium process.

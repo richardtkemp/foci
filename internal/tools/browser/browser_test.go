@@ -1131,3 +1131,43 @@ func TestValidateChromiumDisablesMacScreenCaptureWarmup(t *testing.T) {
 		t.Error("validateChromium(missing binary) = nil, want an error")
 	}
 }
+
+// TestBrowserReportsItsOwnVersion checks that a page sees the running
+// browser's real version, not go-rod's default device (Chrome 114 on a Mac),
+// and no automation or headless marker. Sites refuse old or automated
+// browsers (foci_todo #98).
+func TestBrowserReportsItsOwnVersion(t *testing.T) {
+	t.Parallel()
+	skipIfNoBrowser(t)
+	mgr := testBrowserManager(t)
+	page, err := mgr.getPage()
+	if err != nil {
+		t.Fatal(err)
+	}
+	version, err := mgr.browser.Version()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Product is "HeadlessChrome/128.0.6568.0" or "Chrome/128.0.6568.0"; the
+	// user agent carries the major version only.
+	_, number, _ := strings.Cut(version.Product, "/")
+	major, _, _ := strings.Cut(number, ".")
+
+	res, err := page.Eval(`() => ({ua: navigator.userAgent, webdriver: navigator.webdriver, width: innerWidth})`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ua := res.Value.Get("ua").Str()
+	if major == "" || !strings.Contains(ua, " Chrome/"+major+".") {
+		t.Errorf("page user agent %q does not carry the browser's own version %q", ua, version.Product)
+	}
+	if strings.Contains(ua, "Headless") {
+		t.Errorf("page user agent %q says headless", ua)
+	}
+	if res.Value.Get("webdriver").Bool() {
+		t.Error("navigator.webdriver is true")
+	}
+	if w := res.Value.Get("width").Int(); w != 1280 {
+		t.Errorf("page width = %d, want the 1280 of the default laptop screen", w)
+	}
+}
