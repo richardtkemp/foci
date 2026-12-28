@@ -220,11 +220,21 @@ g_told() {
   else fail "unlocked host: each worktree its own tag" "repoA=$tagA repoB=$tagB"; fi
   out=$(mk -n local-test-one PKG=./internal/zz/ HEAVY_LOCK_PATH=../repoA.lock FGW_RUN_TAG=0badcafe)
   expect "the Mac-side make flocks HEAVY_LOCK_PATH" ") 9<../repoA.lock" "$out"
-  expect "the Mac-side make keys its test dir on FGW_RUN_TAG" "run-0badcafe/home" "$out"
+  expect "the Mac-side make keys its test dir on FGW_RUN_TAG" "run-0badcafe" "$out"
   expect "the Mac-side make keys its source link on FGW_RUN_TAG" "/src-0badcafe" "$out"
   out=$(mk -n local-test-one PKG=./internal/zz/)
   expect "unchanged here: /tmp/heavy" ") 9</tmp/heavy" "$out"
-  expect "unchanged here: the shared per-user test dir" "run-$user/home" "$out"
+  expect "unchanged here: the shared per-user test dir" "run-$user" "$out"
+  # Every test's TMPDIR. A unix socket path may be 4 bytes longer on Linux (107)
+  # than on macOS (103), so Linux's dir must be 4 bytes longer than the Mac's
+  # longest, or a socket path too long for the Mac passes here (#2533).
+  dirlen=$(mk -n local-test-one PKG=./internal/zz/ FGW_RUN_TAG=0badcafe |
+    grep -o 'mkdir -p [^ ]*run-0badcafe[^ ]*/home' | head -1 | sed 's/^mkdir -p //; s,/home$,,' | tr -d '\n' | wc -c | tr -d ' ')
+  if [ "$(uname -s)" = Darwin ]; then
+    if [ "$dirlen" -gt 0 ] && [ "$dirlen" -le 32 ]; then ok "the Mac's test dir is at most 32 bytes ($dirlen)"
+    else fail "the Mac's test dir is at most 32 bytes" "got: $dirlen"; fi
+  elif [ "$dirlen" = 36 ]; then ok "the Linux test dir is padded to 36 bytes"
+  else fail "the Linux test dir is padded to 36 bytes" "got: $dirlen"; fi
 }
 
 # --- two simultaneous runs, end to end ------------------------------------
@@ -308,6 +318,9 @@ g_rest() {
 # --- GOFLAGS=-race runs the detector or fails, never a silent plain run (#2881) ---
 g_race() {
   new_group race; remote_mk "locked"
+  # Not the real host lock: on the Mac a foci-client build holds it for many
+  # minutes, and this suite, so the whole `make test`, waited for it (#2533).
+  export REMOTE_HEAVY_LOCK=$G/heavy.lock
   # End to end through the fake ssh: what the Mac-side `go` actually received.
   MK_GOFLAGS=-race mk vet > "$G/vet.out"
   got=$(cat "$FAKE_GO_ENV_LOG" 2>/dev/null)

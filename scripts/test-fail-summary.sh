@@ -31,6 +31,12 @@ LOG=${1:-}
 [ -n "$LOG" ] && [ -r "$LOG" ] || exit 0
 
 bash "$(dirname "$0")/log-first-pass.sh" "$LOG" | awk -v max="${MAX_REASON_LINES:-40}" -v width="${MAX_REASON_WIDTH:-300}" '
+  # A unix socket path over the macOS limit (foci_todo #2533): the kernel only says
+  # "invalid argument". Gated on the length: a short path has some other cause.
+  match($0, /(listen|dial) unix \/.*: (bind|connect): invalid argument/) {
+    p = substr($0, RSTART, RLENGTH); sub(/^(listen|dial) unix /, "", p); sub(/: (bind|connect): invalid argument$/, "", p)
+    if (length(p) > 103 && length(p) > length(sock)) sock = p
+  }
   # -v header: subsequent log lines belong to this test.
   match($0, /^=== (RUN|CONT|NAME) +/) {
     cur = substr($0, RLENGTH + 1); sub(/[[:space:]].*$/, "", cur); next
@@ -61,6 +67,11 @@ bash "$(dirname "$0")/log-first-pass.sh" "$LOG" | awk -v max="${MAX_REASON_LINES
         if (length(line) > width) line = substr(line, 1, width) " ..."
         print line; shown++
       }
+    }
+    if (sock != "") {
+      printf ">>> unix socket path too long: %d bytes (limit: 103 on macOS, 107 on Linux; make test pads the Linux test dir so both fail alike)\n", length(sock)
+      printf ">>>   %s\n", sock
+      print ">>>   t.TempDir() puts the test name in the path. Put the socket in a dir from testtemp.Mkdir with a short prefix."
     }
     if (dropped) printf "    ... %d more message line(s) - see the full log\n", dropped
   }

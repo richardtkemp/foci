@@ -47,6 +47,8 @@ FGW=/tmp/fgw
 # (the Makefile's FGW_RUN_PREFIX, foci_todo #2551).
 RUNDIR=$FGW/run-$user
 [ "$(uname -s)" != Darwin ] && [ -d /dev/shm ] && [ -w /dev/shm ] && RUNDIR=/dev/shm/fgw-run-$user
+# Linux pads the name to 36 bytes (Makefile, fgw_shared_testdir; foci_todo #2533).
+[ "$(uname -s)" != Darwin ] && RUNDIR=$(printf '%-36s' "$RUNDIR" | tr ' ' _)
 FLOCK='flock 9; echo ">>> acquired heavy lock'
 REAP='heavy-lock-reap-gradle.sh'
 EXT=(FGW_HEAVY_LOCK=external FGW_TESTDIR=/tmp/fgw/run-zz2396 FGW_SRCLINK=/tmp/fgw/src-zz2396)

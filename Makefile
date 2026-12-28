@@ -352,7 +352,7 @@ fgw_run_suffix := $(or $(FGW_RUN_TAG),$(shell id -un))
 # with this dir on tmpfs one run took 57.5 s against 64-65 s on disk at -p 4,
 # and 48.9 s against 54 s at -p 8 (2026-10-24, one run each). Nothing a test
 # can observe changes but the time an fsync takes. A top-level
-# name per user (/dev/shm/fgw-run-<user>), so no shared parent dir needs a mode
+# name per user (/dev/shm/fgw-run-<user>, padded below), so no shared parent dir needs a mode
 # both accounts can write; the run removes it before and after, as before.
 # FGW_RUN_PREFIX=<path prefix> moves it (the old place: FGW_RUN_PREFIX=/tmp/fgw/run-).
 # macOS has no /dev/shm, and its fsync does not flush the disk anyway.
@@ -361,7 +361,18 @@ FGW_RUN_PREFIX ?= $(FGW_ROOT)/run-
 else
 FGW_RUN_PREFIX ?= $(shell [ -d /dev/shm ] && [ -w /dev/shm ] && echo /dev/shm/fgw-run- || echo $(FGW_ROOT)/run-)
 endif
+# On Linux the name is padded with "_" to 36 bytes, so that a unix socket path
+# too long for macOS fails HERE too (foci_todo #2533). The test dir is every
+# test's TMPDIR, so a test's socket path is this name plus the same rest on both.
+# Linux allows 107 bytes and macOS 103, and this dir was 11 bytes shorter than
+# the Mac's (/private/tmp/fgw/run-richardkemp, 32): 15 bytes of slack hid the
+# error until a Mac run. 36 = 32 + 4 makes both bind the same paths (a run
+# dispatched to the Mac, 29 bytes, has 3 bytes to spare).
+# scripts/test-fail-summary.sh explains the bind error.
 fgw_shared_testdir := $(FGW_RUN_PREFIX)$(fgw_run_suffix)
+ifneq ($(UNAME_S),Darwin)
+fgw_shared_testdir := $(shell printf '%-36s' '$(fgw_shared_testdir)' | tr ' ' _)
+endif
 # FGW_TESTDIR / FGW_SRCLINK (foci_todo #2396): a caller that runs test calls
 # concurrently with other callers' (it does not hold /tmp/heavy for them, see
 # FGW_HEAVY_LOCK) gives each of its runs its own test dir and source symlink.

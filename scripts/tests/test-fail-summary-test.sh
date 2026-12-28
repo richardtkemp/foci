@@ -118,4 +118,13 @@ expect "re-run: the run's failure is listed" "--- FAIL: TestRealFailure" "$out"
 check "re-run: a re-run's failure is not listed" "0" "$(count "TestOnlyInRerun" "$out")"
 expect "re-run: a script suite after it is still listed" "FAIL script test: scripts/tests/zz.sh" "$out"
 
+# #2533: a socket path over the macOS limit gets an explanation; a short one,
+# whose "invalid argument" has another cause, does not.
+sock_log() { printf -- '--- FAIL: TestSock (0.00s)\n    s_test.go:9: listen unix %s: bind: invalid argument\nFAIL\tfoci/x\t0.1s\n' "$1"; }
+long=/private/tmp/fgw/run-0badcafe/$(printf 'x%.0s' $(seq 1 75)) # 105 bytes
+sock_log "$long" > "$TMP/sock.log"
+expect "socket path over the limit explained" "unix socket path too long: 105 bytes" "$(bash "$SUMMARY" "$TMP/sock.log")"
+sock_log "${long%xx}" > "$TMP/sock.log" # 103: fits macOS
+check "socket path within the limit: no explanation" "0" "$(count "too long" "$(bash "$SUMMARY" "$TMP/sock.log")")"
+
 exit $RC

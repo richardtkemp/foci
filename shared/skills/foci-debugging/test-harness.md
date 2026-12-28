@@ -38,7 +38,8 @@ TESTENV=(env -i "PATH=$(go env GOROOT)/bin:/usr/local/sbin:/usr/local/bin:/usr/s
 ```
 
 Other differences from a bare `go test` (#2551), each a place to look when only the suite fails:
-- **Linux: `$TESTDIR` is `/dev/shm/fgw-run-<user>` (tmpfs)**, not `/tmp/fgw/run-<user>`, so an
+- **Linux: `$TESTDIR` is `/dev/shm/fgw-run-<user>___` (tmpfs; padded to 36 bytes, so a unix socket
+  path too long for macOS fails here too)**, not `/tmp/fgw/run-<user>`, so an
   fsync costs nothing. `FGW_RUN_PREFIX=/tmp/fgw/run-` puts it back on disk.
 - **`-p` is 1.5 x the cores on Linux** (`NPROC`, 6 on the NUC), 8 on the Mac, and the slowest
   packages start first (`SLOW_FIRST` in `seal-test.sh`), so tests meet more load.
