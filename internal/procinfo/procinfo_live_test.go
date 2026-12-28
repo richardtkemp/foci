@@ -6,20 +6,27 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"testing"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // FootprintKB must follow what a process really holds: this one's grows by
-// about the size of a buffer it fills.
+// about the size of a buffer it fills. The buffer is mapped straight from the
+// OS, not made on the Go heap: the heap can hand out memory the process already
+// holds (growth 0), and the race detector adds shadow memory for it (growth 3x).
 func TestFootprintKB_Live(t *testing.T) {
+	const mb = 64
+	buf, err := unix.Mmap(-1, 0, mb<<20, unix.PROT_READ|unix.PROT_WRITE, unix.MAP_ANON|unix.MAP_PRIVATE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = unix.Munmap(buf) }()
 	before, err := FootprintKB(os.Getpid())
 	if err != nil || before <= 0 {
 		t.Fatalf("FootprintKB(self) = (%d, %v), want > 0", before, err)
 	}
-	const mb = 64
-	buf := make([]byte, mb<<20)
 	for i := range buf {
 		buf[i] = byte(i * 7)
 	}
@@ -27,10 +34,9 @@ func TestFootprintKB_Live(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if grew := (after - before) / 1024; grew < mb*3/4 || grew > mb*2 {
+	if grew := (after - before) / 1024; grew < mb*3/4 || grew > mb*5/4 {
 		t.Errorf("footprint grew by %d MB after filling %d MB (%d -> %d kB)", grew, mb, before, after)
 	}
-	runtime.KeepAlive(buf)
 	if _, err := FootprintKB(1 << 30); err == nil {
 		t.Error("no such process: want an error")
 	}
