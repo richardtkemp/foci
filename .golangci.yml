@@ -65,6 +65,8 @@ linters:
           msg: "use procx.Spawn (raw exec.Command leaks the foci-secrets group to children)"
         - pattern: ^exec\.CommandContext$
           msg: "use procx.Spawn (raw exec.CommandContext leaks the foci-secrets group to children)"
+        - pattern: \.(Must)?Launch$
+          msg: "start the browser as internal/tools/browser/process.go does (go-rod's launcher leaks the foci-secrets group to it)"
         - pattern: ^os\.MkdirTemp$
           msg: "use tempdir.Mkdir / tempdir.SpawnMkdir / testtemp.Mkdir (raw os.MkdirTemp scatters files in /tmp)"
         - pattern: ^os\.CreateTemp$

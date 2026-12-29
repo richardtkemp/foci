@@ -672,9 +672,8 @@ func jitChoice(s, def string, choices ...string) string {
 
 type ResolvedBrowser struct {
 	Enabled              bool
-	Headless             bool
+	Headless             *bool // nil: as fits the platform
 	TimeoutSec           int
-	UserDataDir          string
 	ExecutablePath       string
 	DOMStableSec         float64 // default 1.0
 	DOMStableDiff        float64 // default 0.2
@@ -685,9 +684,8 @@ type ResolvedBrowser struct {
 func resolveBrowser(m BrowserConfig) ResolvedBrowser {
 	return ResolvedBrowser{
 		Enabled:              DerefBool(m.Enabled),
-		Headless:             DerefBool(m.Headless),
+		Headless:             m.Headless,
 		TimeoutSec:           DerefInt(m.TimeoutSec),
-		UserDataDir:          DerefStr(m.UserDataDir),
 		ExecutablePath:       DerefStr(m.ExecutablePath),
 		DOMStableSec:         DerefFloat(m.DOMStableSec),
 		DOMStableDiff:        DerefFloat(m.DOMStableDiff),

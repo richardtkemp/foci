@@ -96,6 +96,10 @@ func (v *Vault) handle(ctx context.Context, req bitwarden.Request) (resp bitward
 		resp.Remembered, err = v.remember(req.Remember)
 	case bitwarden.OpForget:
 		resp.Remembered, err = v.forget(req.ID)
+	case bitwarden.OpKeep:
+		err = v.keep(req.Keep)
+	case bitwarden.OpKept:
+		resp.Kept, err = v.kept(req.Agent)
 	default:
 		err = invalid("unknown request %q", req.Op)
 	}

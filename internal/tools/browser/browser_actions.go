@@ -226,11 +226,24 @@ func browserFill(mgr *BrowserManager, p browserParams) (tools.ToolResult, error)
 			return tools.ToolResult{}, err
 		}
 
+		set, err := setPicked(el, f.Value)
+		if err != nil {
+			return tools.ToolResult{}, fmt.Errorf("fill failed for %s: %w", f.Ref, err)
+		}
+		if set {
+			filledRefs = append(filledRefs, f.Ref)
+			descriptions = append(descriptions, fmt.Sprintf("%s=%q", f.Ref, f.Value))
+			continue
+		}
+
 		// Clear existing value then type new one
 		if err := el.SelectAllText(); err != nil {
 			return tools.ToolResult{}, fmt.Errorf("select text failed for %s: %w", f.Ref, err)
 		}
-		if err := el.Input(f.Value); err != nil {
+		if err := errors.Join(el.WaitEnabled(), el.WaitWritable()); err != nil {
+			return tools.ToolResult{}, fmt.Errorf("fill failed for %s: %w", f.Ref, err)
+		}
+		if _, err := replaceText(el.Page(), f.Value, nil); err != nil {
 			return tools.ToolResult{}, fmt.Errorf("fill failed for %s: %w", f.Ref, err)
 		}
 
@@ -252,6 +265,32 @@ func browserFill(mgr *BrowserManager, p browserParams) (tools.ToolResult, error)
 	}
 
 	return withScopedSnapshot(mgr, result, filledRefs), nil
+}
+
+// pickedJS sets the value of a field that has a picker and takes no plain
+// text: keys go to its parts, in an order that depends on the language. It
+// returns null for any other field, else the type and the value it then has.
+const pickedJS = `function(value) {
+	if (this.tagName !== 'INPUT' || !['date', 'time', 'datetime-local', 'month', 'week', 'color', 'range'].includes(this.type)) return null;
+	const proto = this.ownerDocument.defaultView.HTMLInputElement.prototype;
+	Object.getOwnPropertyDescriptor(proto, 'value').set.call(this, value);
+	for (const type of ['input', 'change']) this.dispatchEvent(new Event(type, { bubbles: true }));
+	return { type: this.type, value: this.value };
+}`
+
+// setPicked fills el if it is a field with a picker, and reports whether.
+func setPicked(el *rod.Element, value string) (bool, error) {
+	res, err := el.Eval(pickedJS, value)
+	if err != nil {
+		return false, err
+	}
+	if res.Value.Nil() {
+		return false, nil
+	}
+	if value != "" && res.Value.Get("value").Str() == "" {
+		return true, fmt.Errorf("a %s field takes its value in the form of the HTML standard, such as 2027-03-04 or 13:45", res.Value.Get("type").Str())
+	}
+	return true, nil
 }
 
 func browserSelect(mgr *BrowserManager, p browserParams) (tools.ToolResult, error) {
@@ -291,7 +330,7 @@ func browserPress(mgr *BrowserManager, p browserParams) (tools.ToolResult, error
 		return tools.ToolResult{}, err
 	}
 
-	if err := page.Keyboard.Press(key); err != nil {
+	if err := pressKey(page, key, false); err != nil {
 		return tools.ToolResult{}, fmt.Errorf("press failed: %w", err)
 	}
 
@@ -501,12 +540,16 @@ func browserStart(mgr *BrowserManager, p browserParams) (tools.ToolResult, error
 	if err := mgr.Start(); err != nil {
 		return tools.ToolResult{}, err
 	}
-	mode := "on"
-	if !mgr.incognito {
-		mode = "off"
+	mode := "off"
+	if mgr.incognito {
+		mode = "on"
 	}
-	text := fmt.Sprintf("Browser started (incognito: %s)", mode)
-	if page, err := mgr.getPage(); err == nil {
+	page, err := mgr.getPage()
+	text := fmt.Sprintf("Browser started (%s, incognito: %s)", mgr.where(), mode)
+	if sites := mgr.kept.names(); len(sites) > 0 {
+		text += "\nSigned in from before, unless the site has ended it: " + strings.Join(sites, ", ")
+	}
+	if err == nil {
 		if missing, err := missingCodecs(page); err == nil && len(missing) > 0 {
 			text += "\n" + codecGapText(missing)
 		}

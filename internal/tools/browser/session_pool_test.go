@@ -3,13 +3,11 @@ package browser
 import (
 	"context"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"foci/internal/config"
-	"foci/internal/testtemp"
 	"foci/internal/tools"
 )
 
@@ -29,12 +27,14 @@ func poolLen(p *SessionPool) int {
 	return len(p.entries)
 }
 
+// testPoolConfig is the browser most tests run: go-rod's pinned Chromium, or
+// the one FOCI_BROWSER_BIN names.
 func testPoolConfig() *config.ResolvedBrowser {
 	return &config.ResolvedBrowser{
-		Headless:      true,
-		TimeoutSec:    10,
-		DOMStableSec:  0.1,
-		DOMStableDiff: 0.5,
+		ExecutablePath: os.Getenv("FOCI_BROWSER_BIN"),
+		TimeoutSec:     10,
+		DOMStableSec:   0.1,
+		DOMStableDiff:  0.5,
 	}
 }
 
@@ -95,31 +95,6 @@ func TestSessionPoolIdleReap(t *testing.T) {
 	}
 }
 
-// TestProfileLockExclusive verifies only one manager at a time may hold the
-// persistent profile, and that dropping it frees it for another.
-func TestProfileLockExclusive(t *testing.T) {
-	t.Parallel()
-	l := &profileLock{}
-	a, b := &BrowserManager{}, &BrowserManager{}
-	if err := l.take(a); err != nil {
-		t.Fatalf("first take: %v", err)
-	}
-	if err := l.take(a); err != nil {
-		t.Errorf("owner re-take: %v", err)
-	}
-	if err := l.take(b); err == nil {
-		t.Fatal("second manager took a held profile")
-	}
-	l.drop(b) // a non-owner's drop must not release it
-	if err := l.take(b); err == nil {
-		t.Fatal("non-owner drop released the profile")
-	}
-	l.drop(a)
-	if err := l.take(b); err != nil {
-		t.Errorf("take after owner dropped: %v", err)
-	}
-}
-
 // TestSessionBrowserToolIsolatesSessions drives the real tool with a real
 // browser: two sessions navigate to different pages, and each one's snapshot
 // must still show its own page.
@@ -161,38 +136,6 @@ func TestSessionBrowserToolIsolatesSessions(t *testing.T) {
 	}
 	if !strings.Contains(resB.Text, "Page Bravo") {
 		t.Errorf("session B's snapshot does not show its own page:\n%s", resB.Text)
-	}
-}
-
-// TestSessionPoolPersistentProfileExclusive verifies a second session cannot
-// open the persistent profile while the first holds it, and gets told why.
-func TestSessionPoolPersistentProfileExclusive(t *testing.T) {
-	t.Parallel()
-	skipIfNoBrowser(t)
-
-	base, err := os.MkdirTemp(testtemp.Dir(), "foci-pool-profile-test-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cfg := testPoolConfig()
-	cfg.UserDataDir = filepath.Join(base, "browser-profile")
-	pool := NewSessionPool(cfg, 0o640, nil)
-	t.Cleanup(func() {
-		for _, e := range pool.entries {
-			_ = e.mgr.Stop()
-		}
-		removeAfterStop(t, base)
-	})
-	tool := NewSessionBrowserTool(pool)
-	start := marshalParams(t, map[string]any{"action": "start", "incognito": false})
-
-	res, err := tool.Execute(tools.WithSessionKey(context.Background(), "test/c1"), start)
-	if err != nil || !strings.Contains(res.Text, "incognito: off") {
-		t.Fatalf("first persistent start: %v %q", err, res.Text)
-	}
-	_, err = tool.Execute(tools.WithSessionKey(context.Background(), "test/c2"), start)
-	if err == nil || !strings.Contains(err.Error(), "persistent browser profile is already open") {
-		t.Errorf("second session's persistent start: err = %v, want the profile-in-use error", err)
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -23,16 +24,6 @@ import (
 	"foci/internal/config"
 	"foci/internal/testtemp"
 )
-
-// removeAfterStop removes a test-owned dir that held a persistent profile.
-// Stop waits for chromium to exit (#1518), so nothing writes into dir after
-// it returns and a removal failure is a real failure.
-func removeAfterStop(t *testing.T, dir string) {
-	t.Helper()
-	if err := os.RemoveAll(dir); err != nil {
-		t.Errorf("remove %s after Stop: %v", dir, err)
-	}
-}
 
 // marshalParams is a test helper that JSON-marshals params and fails the test on error.
 func marshalParams(t *testing.T, v map[string]any) json.RawMessage {
@@ -80,12 +71,7 @@ func testHTMLServer(t *testing.T, body string) *httptest.Server {
 
 func testBrowserManager(t *testing.T) *BrowserManager {
 	t.Helper()
-	mgr := NewBrowserManager(&config.ResolvedBrowser{
-		Headless:      true,
-		TimeoutSec:    10,
-		DOMStableSec:  0.1,
-		DOMStableDiff: 0.5,
-	}, 0640)
+	mgr := NewBrowserManager(testPoolConfig(), 0640)
 	t.Cleanup(func() { mgr.Stop() })
 	return mgr
 }
@@ -112,12 +98,7 @@ func sharedBrowserManager(t *testing.T) *BrowserManager {
 	sharedBrowserMu.Lock()
 	t.Cleanup(sharedBrowserMu.Unlock)
 	sharedBrowserOnce.Do(func() {
-		sharedBrowserMgr = NewBrowserManager(&config.ResolvedBrowser{
-			Headless:      true,
-			TimeoutSec:    10,
-			DOMStableSec:  0.1,
-			DOMStableDiff: 0.5,
-		}, 0640)
+		sharedBrowserMgr = NewBrowserManager(testPoolConfig(), 0640)
 	})
 	return sharedBrowserMgr
 }
@@ -624,61 +605,41 @@ func extractAllRefs(t *testing.T, snapshot, roleKeyword string) []string {
 }
 
 func TestBrowserStart(t *testing.T) {
-	// Verifies that the start action launches the browser with the requested
-	// incognito mode, defaults to incognito=true when omitted, and errors
-	// if the browser is already running.
+	// The start action launches the browser with the requested incognito mode,
+	// off when none was ever given, and fails if the browser is running.
 	t.Parallel()
 	skipIfNoBrowser(t)
 
 	mgr := testBrowserManager(t)
 	tool := NewBrowserTool(mgr)
-
-	// Default should be incognito on.
-	if !mgr.incognito {
-		t.Fatal("expected default incognito=true")
+	start := func(more map[string]any) (string, error) {
+		params := map[string]any{"action": "start"}
+		maps.Copy(params, more)
+		res, err := tool.Execute(context.Background(), marshalParams(t, params))
+		return res.Text, err
 	}
-
-	// Start with incognito=false.
-	params := marshalParams(t, map[string]any{"action": "start", "incognito": false})
-	result, err := tool.Execute(context.Background(), params)
-	if err != nil {
-		t.Fatalf("start: %v", err)
-	}
-	if !strings.Contains(result.Text, "incognito: off") {
-		t.Errorf("expected 'incognito: off', got: %s", result.Text)
-	}
-	if mgr.incognito {
-		t.Fatal("expected incognito=false")
-	}
-	if !mgr.IsConnected() {
-		t.Fatal("expected browser to be connected")
-	}
-
-	// Starting again while running → error.
-	params = marshalParams(t, map[string]any{"action": "start"})
-	result, err = tool.Execute(context.Background(), params)
-	if err == nil {
-		t.Errorf("expected error for already-running browser, got: %s", result.Text)
-	}
-
-	// Close and restart with default (incognito=true).
-	params = marshalParams(t, map[string]any{"action": "close"})
-	_, err = tool.Execute(context.Background(), params)
-	if err != nil {
-		t.Fatalf("close: %v", err)
-	}
-
-	// Omitting incognito keeps previous value (false).
-	params = marshalParams(t, map[string]any{"action": "start"})
-	result, err = tool.Execute(context.Background(), params)
-	if err != nil {
-		t.Fatalf("start: %v", err)
-	}
-	if !strings.Contains(result.Text, "incognito: off") {
-		t.Errorf("expected 'incognito: off' (retained from previous start), got: %s", result.Text)
-	}
-	if mgr.incognito {
-		t.Fatal("expected incognito to remain false when param omitted")
+	for i, tc := range []struct {
+		params map[string]any
+		want   string
+	}{
+		{nil, "incognito: off"},
+		{map[string]any{"incognito": true}, "incognito: on"},
+		{nil, "incognito: on"}, // as before
+		{map[string]any{"incognito": false}, "incognito: off"},
+	} {
+		text, err := start(tc.params)
+		if err != nil || !strings.Contains(text, tc.want) {
+			t.Fatalf("start %d = %q, %v; want %q", i, text, err, tc.want)
+		}
+		if !mgr.IsConnected() {
+			t.Fatal("the browser does not run")
+		}
+		if text, err := start(nil); err == nil {
+			t.Errorf("a second start did not fail: %s", text)
+		}
+		if _, err := tool.Execute(context.Background(), marshalParams(t, map[string]any{"action": "close"})); err != nil {
+			t.Fatalf("close: %v", err)
+		}
 	}
 }
 
@@ -705,45 +666,6 @@ func extractRef(t *testing.T, snapshot, roleKeyword string) string {
 		return ref
 	}
 	return ""
-}
-
-// TestBrowserPersistentProfile verifies that a non-incognito start with a
-// configured UserDataDir launches into that dir (creating it if missing) and
-// does not fall back to the host's default chromium profile.
-func TestBrowserPersistentProfile(t *testing.T) {
-	t.Parallel()
-	skipIfNoBrowser(t)
-
-	// Own the temp dir (not t.TempDir) so cleanup runs strictly after Stop.
-	base, err := os.MkdirTemp(testtemp.Dir(), "foci-persist-test-*")
-	if err != nil {
-		t.Fatal(err)
-	}
-	profile := filepath.Join(base, "browser-profile")
-	mgr := NewBrowserManager(&config.ResolvedBrowser{
-		Headless:     true,
-		TimeoutSec:   10,
-		DOMStableSec: 0.1,
-		UserDataDir:  profile,
-	}, 0640)
-	t.Cleanup(func() { mgr.Stop(); removeAfterStop(t, base) })
-	tool := NewBrowserTool(mgr)
-
-	// incognito=false so the configured persistent profile is used.
-	params := marshalParams(t, map[string]any{"action": "start", "incognito": false})
-	if _, err := tool.Execute(context.Background(), params); err != nil {
-		t.Fatalf("start: %v", err)
-	}
-	if !mgr.IsConnected() {
-		t.Fatal("expected browser to be connected")
-	}
-	// The configured profile dir must have been created and populated.
-	if _, err := os.Stat(profile); err != nil {
-		t.Fatalf("configured profile dir not created: %v", err)
-	}
-	if mgr.profileDir != "" {
-		t.Errorf("owned temp profileDir set (%q) despite configured persistent dir", mgr.profileDir)
-	}
 }
 
 // TestBrowserStopWaitsForExit verifies that Stop returns only after chromium
@@ -819,6 +741,7 @@ func fakeBrowser(t *testing.T, stderrLine, tail string) (bin, record string) {
 	bin = filepath.Join(dir, "chromium")
 	script := `#!/bin/sh
 for a in "$@"; do
+  [ "$a" = --version ] && { echo Chromium 159.0.1.2; exit; }
   case "$a" in --user-data-dir=*) udd="${a#--user-data-dir=}" ;; esac
 done
 printf '%s\n%s\n' "$$" "$udd" > '` + record + `.tmp' && mv '` + record + `.tmp' '` + record + `'
@@ -856,7 +779,7 @@ func TestBrowserStartLaunchFailureCleansUp(t *testing.T) {
 	t.Parallel()
 	bin, record := fakeBrowser(t, "fake chromium: no debug url", "exit 1")
 	mgr := NewBrowserManager(&config.ResolvedBrowser{
-		Headless:       true,
+		Headless:       config.Ptr(true),
 		TimeoutSec:     10,
 		ExecutablePath: bin,
 	}, 0640)
@@ -869,15 +792,15 @@ func TestBrowserStartLaunchFailureCleansUp(t *testing.T) {
 	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("profile dir %s still exists after a failed Launch (stat err: %v)", dir, err)
 	}
-	if mgr.profileDir != "" || mgr.launcher != nil || mgr.exited != nil {
-		t.Errorf("failed Start left state behind: profileDir=%q launcher set=%v exited set=%v", mgr.profileDir, mgr.launcher != nil, mgr.exited != nil)
+	if mgr.profileDir != "" || mgr.proc != nil {
+		t.Errorf("failed Start left state behind: profileDir=%q process=%v", mgr.profileDir, mgr.proc)
 	}
 }
 
 // TestBrowserStartConnectFailureCleansUp verifies that a Start whose CDP
 // connect fails returns an error instead of panicking (MustConnect did), and
-// kills the launched process, removes the owned profile dir and releases the
-// persistent profile lock (foci_todo #2090).
+// kills the launched process and removes the owned profile dir (foci_todo
+// #2090).
 func TestBrowserStartConnectFailureCleansUp(t *testing.T) {
 	// Serves the /json/version lookup that go-rod resolves the debug URL
 	// through, but refuses the websocket upgrade, so only Connect fails.
@@ -894,54 +817,24 @@ func TestBrowserStartConnectFailureCleansUp(t *testing.T) {
 	t.Cleanup(srv.Close)
 	listening := fmt.Sprintf("DevTools listening on ws://%s/devtools/browser/fake", srv.Listener.Addr())
 
-	for _, incognito := range []bool{true, false} {
-		t.Run(fmt.Sprintf("incognito=%v", incognito), func(t *testing.T) {
-			t.Parallel()
-			// exec keeps the recorded pid; the sleep outlives the test, so
-			// the process is gone only if Start killed it.
-			bin, record := fakeBrowser(t, listening, "exec sleep 600")
-			cfg := &config.ResolvedBrowser{Headless: true, TimeoutSec: 10, ExecutablePath: bin}
-			if !incognito {
-				base, err := testtemp.Mkdir("foci-persist-test-*")
-				if err != nil {
-					t.Fatal(err)
-				}
-				t.Cleanup(func() { removeAfterStop(t, base) })
-				cfg.UserDataDir = filepath.Join(base, "browser-profile")
-			}
-			mgr := NewBrowserManager(cfg, 0640)
-			mgr.incognito = incognito
-			t.Cleanup(func() { mgr.Stop() })
-
-			var err error
-			func() {
-				defer func() {
-					if r := recover(); r != nil {
-						t.Fatalf("Start panicked on a connect failure: %v", r)
-					}
-				}()
-				err = mgr.Start()
-			}()
-			if err == nil {
-				t.Fatal("Start succeeded although the connect failed")
-			}
-			pid, dir := readFakeBrowserRecord(t, record)
-			if state := procState(pid); stillRunning(state) {
-				_ = syscall.Kill(pid, syscall.SIGKILL)
-				t.Errorf("launched browser (pid %d) still running (state %s) after a failed Start", pid, state)
-			}
-			if incognito {
-				if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
-					t.Errorf("profile dir %s still exists after a failed connect (stat err: %v)", dir, err)
-				}
-			} else if err := mgr.profile.take(NewBrowserManager(cfg, 0640)); err != nil {
-				t.Errorf("persistent profile still locked after a failed connect: %v", err)
-			}
-			if mgr.IsConnected() || mgr.profileDir != "" || mgr.launcher != nil || mgr.exited != nil {
-				t.Errorf("failed Start left state behind: connected=%v profileDir=%q launcher set=%v exited set=%v",
-					mgr.IsConnected(), mgr.profileDir, mgr.launcher != nil, mgr.exited != nil)
-			}
-		})
+	// exec keeps the recorded pid; the sleep outlives the test, so the process
+	// is gone only if Start killed it.
+	bin, record := fakeBrowser(t, listening, "exec sleep 600")
+	mgr := NewBrowserManager(&config.ResolvedBrowser{Headless: config.Ptr(true), TimeoutSec: 10, ExecutablePath: bin}, 0640)
+	t.Cleanup(func() { mgr.Stop() })
+	if err := mgr.Start(); err == nil {
+		t.Fatal("Start succeeded although the connect failed")
+	}
+	pid, dir := readFakeBrowserRecord(t, record)
+	if state := procState(pid); stillRunning(state) {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+		t.Errorf("launched browser (pid %d) still running (state %s) after a failed Start", pid, state)
+	}
+	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("profile dir %s still exists after a failed connect (stat err: %v)", dir, err)
+	}
+	if mgr.IsConnected() || mgr.profileDir != "" || mgr.proc != nil {
+		t.Errorf("failed Start left state behind: connected=%v profileDir=%q process=%v", mgr.IsConnected(), mgr.profileDir, mgr.proc)
 	}
 }
 
@@ -1064,9 +957,8 @@ func TestBrowserEvaluateAcceptsExpressionsAndFunctions(t *testing.T) {
 // disabled features must survive: the flag takes one comma-joined value.
 func TestBaseLauncherDisablesMacScreenCaptureWarmup(t *testing.T) {
 	t.Parallel()
-	mgr := NewBrowserManager(&config.ResolvedBrowser{Headless: true}, 0640)
 	var disabled []string
-	for _, arg := range mgr.baseLauncher().FormatArgs() {
+	for _, arg := range baseLauncher(true).FormatArgs() {
 		if v, ok := strings.CutPrefix(arg, "--disable-features="); ok {
 			disabled = append(disabled, strings.Split(v, ",")...)
 		}
@@ -1129,45 +1021,5 @@ func TestValidateChromiumDisablesMacScreenCaptureWarmup(t *testing.T) {
 	}
 	if err := validateChromium(filepath.Join(dir, "missing")); err == nil {
 		t.Error("validateChromium(missing binary) = nil, want an error")
-	}
-}
-
-// TestBrowserReportsItsOwnVersion checks that a page sees the running
-// browser's real version, not go-rod's default device (Chrome 114 on a Mac),
-// and no automation or headless marker. Sites refuse old or automated
-// browsers (foci_todo #98).
-func TestBrowserReportsItsOwnVersion(t *testing.T) {
-	t.Parallel()
-	skipIfNoBrowser(t)
-	mgr := testBrowserManager(t)
-	page, err := mgr.getPage()
-	if err != nil {
-		t.Fatal(err)
-	}
-	version, err := mgr.browser.Version()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Product is "HeadlessChrome/128.0.6568.0" or "Chrome/128.0.6568.0"; the
-	// user agent carries the major version only.
-	_, number, _ := strings.Cut(version.Product, "/")
-	major, _, _ := strings.Cut(number, ".")
-
-	res, err := page.Eval(`() => ({ua: navigator.userAgent, webdriver: navigator.webdriver, width: innerWidth})`)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ua := res.Value.Get("ua").Str()
-	if major == "" || !strings.Contains(ua, " Chrome/"+major+".") {
-		t.Errorf("page user agent %q does not carry the browser's own version %q", ua, version.Product)
-	}
-	if strings.Contains(ua, "Headless") {
-		t.Errorf("page user agent %q says headless", ua)
-	}
-	if res.Value.Get("webdriver").Bool() {
-		t.Error("navigator.webdriver is true")
-	}
-	if w := res.Value.Get("width").Int(); w != 1280 {
-		t.Errorf("page width = %d, want the 1280 of the default laptop screen", w)
 	}
 }

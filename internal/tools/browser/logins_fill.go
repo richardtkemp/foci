@@ -26,19 +26,20 @@ func (m *BrowserManager) typeValues(t *target, values map[part]string, done func
 	if err := m.beginFill(t); err != nil {
 		return err
 	}
+	defer m.typing.begin()()
 	for _, f := range t.fields {
 		v := values[f.part]
 		el := f.el.Timeout(m.Timeout())
 		var err error
 		switch f.part {
 		case partUsername:
-			err = typeText(el, v)
+			_, err = typeText(el, v)
 		case partCode:
 			m.codes.add(v)
-			err = typeCode(el, v)
+			err = m.typeCode(el, v)
 		default:
 			m.passwords.add(v)
-			err = typePassword(el, v)
+			err = m.typePassword(el, v)
 		}
 		if err != nil {
 			return fmt.Errorf("the %s: %w", f.part, err)
@@ -55,13 +56,22 @@ func (m *BrowserManager) beginFill(t *target) error {
 	if err := m.docs.fill(t.doc); err != nil {
 		return err
 	}
-	// A headless browser on macOS says that no document has the focus. This
-	// makes hasFocus tell which frame has it, on every platform.
 	page, err := m.getPage()
 	if err != nil {
 		return err
 	}
-	if err := (proto.EmulationSetFocusEmulationEnabled{Enabled: true}).Call(page); err != nil {
+	return focusPage(page.Timeout(m.Timeout()))
+}
+
+// focusPage makes hasFocus tell which frame of page has the focus. An older
+// headless browser on macOS says that none has it, and a page of another site
+// loses what it was told before, so that it has to be told anew.
+func focusPage(page *rod.Page) error {
+	res, err := page.Eval(`() => document.hasFocus()`)
+	if err == nil && !res.Value.Bool() {
+		err = errors.Join(proto.EmulationSetFocusEmulationEnabled{Enabled: false}.Call(page), proto.EmulationSetFocusEmulationEnabled{Enabled: true}.Call(page))
+	}
+	if err != nil {
 		return fmt.Errorf("focus the page: %w", err)
 	}
 	return nil
@@ -77,17 +87,8 @@ const hideFieldJS = `function() {
 // focusedJS reports whether what is typed now goes into the field.
 const focusedJS = `function() { return this.ownerDocument.hasFocus() && this.getRootNode().activeElement === this }`
 
-const inputEventJS = `function() { this.dispatchEvent(new Event('input', { bubbles: true })); this.dispatchEvent(new Event('change', { bubbles: true })); }`
-
-// typeText replaces the field's text with v. It checks first that the field
-// has the focus, because the browser types into whatever has it.
-func typeText(el *rod.Element, v string) error {
-	if err := el.SelectAllText(); err != nil {
-		return fmt.Errorf("focus the field: %w", err)
-	}
-	if err := errors.Join(el.WaitEnabled(), el.WaitWritable()); err != nil {
-		return fmt.Errorf("the field cannot be written: %w", err)
-	}
+// hasFocus is an error unless what is typed now goes into the field.
+func hasFocus(el *rod.Element) error {
 	ok, err := el.Eval(focusedJS)
 	if err != nil {
 		return fmt.Errorf("focus the field: %w", err)
@@ -95,19 +96,34 @@ func typeText(el *rod.Element, v string) error {
 	if !ok.Value.Bool() {
 		return errors.New("the page moved the focus away from the field")
 	}
-	if err := el.Page().InsertText(v); err != nil {
-		return fmt.Errorf("type into the field: %w", err)
-	}
-	// A page that already moved on needs no event.
-	_, _ = el.Eval(inputEventJS)
 	return nil
 }
 
-func typePassword(el *rod.Element, v string) error {
+// typeText replaces the field's text with v. Before each key it checks that
+// the field has the focus, because the browser types into whatever has it.
+// typed is the part of v that went in.
+func typeText(el *rod.Element, v string) (typed string, err error) {
+	if err := el.SelectAllText(); err != nil {
+		return "", fmt.Errorf("focus the field: %w", err)
+	}
+	if err := errors.Join(el.WaitEnabled(), el.WaitWritable()); err != nil {
+		return "", fmt.Errorf("the field cannot be written: %w", err)
+	}
+	return replaceText(pageOf(el), v, func() error { return hasFocus(el) })
+}
+
+// minHidden is the fewest characters of a value that are hidden by
+// themselves. Fewer would hide half of every page, and give nothing away.
+const minHidden = 4
+
+func (m *BrowserManager) typePassword(el *rod.Element, v string) error {
 	if _, err := el.Eval(hideFieldJS); err != nil {
 		return err
 	}
-	if err := typeText(el, v); err != nil {
+	if typed, err := typeText(el, v); err != nil {
+		if len([]rune(typed)) >= minHidden { // the page can show what went in
+			m.passwords.add(typed)
+		}
 		return err
 	}
 	kept, err := el.Eval(`function(v) { return this.value === v ? -1 : this.value.length }`, v)
@@ -147,13 +163,19 @@ const readCodeJS = `function(n) {
 }`
 
 // typeCode types a two-step code into one field, or into one box per digit.
-func typeCode(el *rod.Element, code string) error {
+func (m *BrowserManager) typeCode(el *rod.Element, code string) error {
 	n, err := el.Eval(codeBoxesJS)
 	if err != nil {
 		return err
 	}
 	if boxes := n.Value.Int(); boxes == 1 {
-		if err := typeText(el, code); err != nil {
+		if typed, err := typeText(el, code); err != nil {
+			if typed == code {
+				return codeSent(err)
+			}
+			if len(typed) >= minHidden {
+				m.codes.add(typed)
+			}
 			return err
 		}
 	} else {
@@ -168,7 +190,7 @@ func typeCode(el *rod.Element, code string) error {
 			if !ok.Value.Bool() {
 				return errors.New("the page moved the focus away from the boxes")
 			}
-			if err := el.Page().InsertText(digit); err != nil {
+			if _, err := typeKeys(pageOf(el), digit, nil); err != nil {
 				return fmt.Errorf("type into the field: %w", err)
 			}
 		}
@@ -198,7 +220,7 @@ func pressEnter(m *BrowserManager) error {
 	if err != nil {
 		return err
 	}
-	if err := page.Keyboard.Press(input.Enter); err != nil {
+	if err := pressKey(page, input.Enter, false); err != nil {
 		return fmt.Errorf("submit (Enter) failed: %w", err)
 	}
 	return nil

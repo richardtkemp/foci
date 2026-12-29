@@ -772,9 +772,8 @@ bind = "127.0.0.1"
 # ─── Browser ──────────────────────────────────────────────────────────
 # [browser]
 # enabled = true                         # enable browser tool
-# headless = true                        # run headless (false for debugging)
+# headless = true                        # unset: a window on a virtual screen on Linux (Xvfb), headless on macOS; false: a window on your screen
 # timeout_sec = 30                       # page operation timeout in seconds
-# user_data_dir = ""                     # Chrome user data dir (empty = temp profile)
 # executable_path = ""                   # Chrome binary (empty = auto-detect)
 # dom_stable_sec = 1.0                   # DOM stability check interval
 # dom_stable_diff = 0.2                  # DOM stability diff threshold

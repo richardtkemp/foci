@@ -20,10 +20,10 @@ Per-tool reference for the Claude Code (shell) backend. How `foci_*` shell funct
 ### `foci_summary` — extract from a file via a cheap model
 - `foci_summary "what does this define?" --file path` (or pipe: `… | foci_summary "categorise these"`). For targeted extraction, **not** dumping a whole file.
 
-### `foci_browser` — drive a real headless browser
+### `foci_browser` — drive a real browser
 - Positional `action`, e.g. `foci_browser navigate --url https://example.com`, then `foci_browser click --ref s1e5`. The `browser` skill has the full action and parameter reference.
 - **Your session has its own browser.** Forks, branches and other chats each get a separate one, so page state never leaks between them. A browser left idle for 30 minutes is stopped; the next call starts a fresh one.
-- Booleans are presence-only flags, so `--incognito` can only turn incognito ON. To start on the persistent profile pass JSON: `foci_browser '{"action":"start","incognito":false}'`.
+- Booleans are presence-only flags, so `--incognito` can only turn incognito (signed out everywhere) ON. To turn it off again pass JSON: `foci_browser '{"action":"start","incognito":false}'`.
 - Use `--returnPath` on `screenshot`, or the base64 image lands in your output.
 
 ### `foci_client` — act on the user's Android phone (alarms, timers, calls, contacts, clipboard, links, location, ring, notifications, health, KLWP wallpaper image, Tasker)

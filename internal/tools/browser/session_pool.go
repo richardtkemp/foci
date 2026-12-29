@@ -2,12 +2,12 @@ package browser
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"sync"
 	"time"
 
 	"foci/internal/config"
+	"foci/internal/session"
 	"foci/internal/tools"
 )
 
@@ -26,7 +26,6 @@ type SessionPool struct {
 	cfg      *config.ResolvedBrowser
 	fileMode os.FileMode
 	idleTTL  time.Duration
-	profile  *profileLock
 	entries  map[string]*poolEntry
 
 	passwords *secretSet
@@ -46,7 +45,6 @@ func NewSessionPool(cfg *config.ResolvedBrowser, fileMode os.FileMode, logins *L
 		cfg:      cfg,
 		fileMode: fileMode,
 		idleTTL:  SessionIdleTTL,
-		profile:  &profileLock{},
 		entries:  make(map[string]*poolEntry),
 
 		passwords: &secretSet{},
@@ -63,10 +61,10 @@ func (p *SessionPool) acquire(key string) *BrowserManager {
 	e := p.entries[key]
 	if e == nil {
 		mgr := NewBrowserManager(p.cfg, p.fileMode)
-		// All of an agent's sessions share one configured persistent profile
-		// directory; chromium cannot open it twice, so they share its lock.
-		mgr.profile = p.profile
 		mgr.passwords = p.passwords
+		if k, err := session.ParseSessionKey(key); err == nil && p.logins != nil {
+			mgr.keeper = &keeper{vault: p.logins.Vault, enabled: p.logins.Enabled, agent: k.AgentID}
+		}
 		e = &poolEntry{mgr: mgr}
 		p.entries[key] = e
 	}
@@ -118,36 +116,10 @@ func NewSessionBrowserTool(pool *SessionPool) *tools.Tool {
 		key := tools.SessionKeyFromContext(ctx)
 		mgr := pool.acquire(key)
 		defer pool.release(key)
+		defer mgr.saveNow()
 		if loginActions[params.Action] != nil {
 			return mgr.clean(pool.runLogin(ctx, key, mgr, params))
 		}
 		return dispatchBrowserAction(mgr, params)
 	})
-}
-
-// profileLock makes the configured persistent profile directory exclusive to
-// one running browser. Chromium refuses a second instance on a user-data-dir
-// that is already open, so without this a second session starting with
-// incognito=false would fail obscurely instead of being told why.
-type profileLock struct {
-	mu    sync.Mutex
-	owner *BrowserManager
-}
-
-func (l *profileLock) take(m *BrowserManager) error {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.owner != nil && l.owner != m {
-		return fmt.Errorf("the persistent browser profile is already open in another session's browser; start with incognito=true, or close that browser first")
-	}
-	l.owner = m
-	return nil
-}
-
-func (l *profileLock) drop(m *BrowserManager) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.owner == m {
-		l.owner = nil
-	}
 }

@@ -83,7 +83,7 @@ func (s store) remove() error {
 			errs = append(errs, err)
 		}
 	}
-	errs = append(errs, s.syncDir(), s.sweep(""))
+	errs = append(errs, s.dropKept(nil), s.syncDir(), s.sweep(""))
 	return errors.Join(errs...)
 }
 

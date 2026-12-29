@@ -125,6 +125,19 @@ func (c *Client) Forget(ctx context.Context, id string) (Remembered, error) {
 	return f, nil
 }
 
+// Keep saves what keeps a remembered login signed in. KindNotFound: the login
+// is not, or no longer, remembered, so nothing may be kept.
+func (c *Client) Keep(ctx context.Context, k Kept) error {
+	_, err := c.call(ctx, Request{Op: OpKeep, Keep: &k})
+	return err
+}
+
+// Kept returns what is kept for agent, the last saved first.
+func (c *Client) Kept(ctx context.Context, agent string) ([]Kept, error) {
+	r, err := c.call(ctx, Request{Op: OpKept, Agent: agent})
+	return r.Kept, err
+}
+
 // write makes a call that changes the vault. label names the item in the log
 // line of a call that failed before the item's name was known.
 func (c *Client) write(ctx context.Context, u Use, label string, req Request) (Item, error) {

@@ -25,6 +25,7 @@ import (
 //   - Fetch and typing: only on a site the item matches (site.go), and only
 //     after the user approved it or remembered it. An agent's own new login is
 //     remembered for that agent.
+//   - Kept and Keep: only the site of a remembered login (kept.go).
 //   - Change: only after the user's approval, except for the item made in the
 //     sign-up that is going on in this browser.
 //   - Trash: only that item.
@@ -41,6 +42,8 @@ type Vault interface {
 	Trash(ctx context.Context, u bitwarden.Use, id string) (bitwarden.Item, error)
 	Remembered(ctx context.Context) ([]bitwarden.Remembered, error)
 	Remember(ctx context.Context, r bitwarden.Remembered) error
+	Keep(ctx context.Context, k bitwarden.Kept) error
+	Kept(ctx context.Context, agent string) ([]bitwarden.Kept, error)
 }
 
 // Approval is one question to the user.
@@ -144,6 +147,7 @@ func (p *SessionPool) runLogin(ctx context.Context, sessionKey string, mgr *Brow
 	if err != nil {
 		return tools.ToolResult{}, fmt.Errorf("a login needs a session: %w", err)
 	}
+	mgr.showPage()
 	c := &loginCall{Logins: l, ctx: ctx, pool: p, mgr: mgr, sessionKey: sessionKey, agent: key.AgentID, p: params}
 	return loginActions[params.Action](c)
 }
@@ -276,6 +280,7 @@ func (c *loginCall) login() (tools.ToolResult, error) {
 	for _, r := range list {
 		if r.Agent == c.agent && r.ItemID == it.ID && r.Site == t.key() {
 			loginLog.Infof("login %q on %s: agent=%s: remembered", it.Name, t.key(), c.agent)
+			c.mgr.keepSite(it, t, true)
 			return c.typeLogin(t, it)
 		}
 	}
@@ -287,14 +292,16 @@ func (c *loginCall) login() (tools.ToolResult, error) {
 		Title: "Log in",
 		Text: fmt.Sprintf("**%s** asks to log in with a saved login.\n\n%s\nfoci types %s, once each. The agent does not see the password.",
 			c.agent, table("Site", t.String(), "Login", it.Name, "Username", it.Username), covers),
-		Checkbox: fmt.Sprintf("Do not ask again: %s, this login, on %s", c.agent, t.key()),
+		Checkbox: fmt.Sprintf("Do not ask again, and stay signed in: %s, this login, on %s", c.agent, t.key()),
 	}, func(ticked bool) (tools.ToolResult, error) {
 		note := ""
 		if ticked {
 			if err := c.remember(it, t.key()); err != nil {
+				ticked = false
 				note = "\n(It could not be remembered, so the next login asks again: " + err.Error() + ")"
 			}
 		}
+		c.mgr.keepSite(it, t, ticked)
 		c.mgr.grantLogin(it, t)
 		res, err := c.typeLogin(t, it)
 		res.Text += note
@@ -390,9 +397,11 @@ func (c *loginCall) signUp() (tools.ToolResult, error) {
 	}
 	c.mgr.setSavedPassword(saved)
 	note := ""
-	if err := c.remember(saved.item, t.key()); err != nil {
+	err = c.remember(saved.item, t.key())
+	if err != nil {
 		note = " (A later login with it asks the user first: " + err.Error() + ")"
 	}
+	c.mgr.keepSite(saved.item, t, err == nil)
 	return c.typeNewPassword(t, username, password, fmt.Sprintf("Saved the new login %q (item=%s) in Bitwarden.%s", saved.item.Name, saved.item.ID, note),
 		"If the site refuses the password's form, call sign_up again (length, symbols): it changes this same login. If the sign-up fails, call undo_password. When the account exists, tell the user about it.")
 }
@@ -581,6 +590,7 @@ func (c *loginCall) ask(a Approval, act func(ticked bool) (tools.ToolResult, err
 			return
 		}
 		res, err := c.mgr.clean(act(got.ticked && a.Checkbox != ""))
+		c.mgr.saveNow()
 		c.mgr.endAsk(waiting)
 		if err != nil {
 			say("the user approved, but it failed: " + err.Error())

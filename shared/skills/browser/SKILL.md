@@ -14,7 +14,8 @@ Control a browser using accessibility tree snapshots and element refs.
 Available on every backend: API-loop agents call the `browser` tool; delegated
 backends (Claude Code, opencode, codex) call the `foci_browser` shell function,
 e.g. `foci_browser navigate --url https://example.com`. Each session (main chat,
-fork, branch, other chat) gets its own browser, stopped after 30 minutes idle.
+fork, branch, other chat) gets its own browser, stopped after 30 minutes idle. Each starts signed out
+everywhere, but for the sites of your remembered logins (see Logins); `start` names those.
 
 ## Concept
 
@@ -32,7 +33,7 @@ Each interactive element gets a ref like [ref=s1e5]. Use these refs to interact.
 
 | Action | Params | Notes |
 |---|---|---|
-| start | incognito | Explicitly start the browser. Pass incognito=false to use persistent profile. |
+| start | incognito | Explicitly start the browser. Its result says how it runs and where it is signed in. |
 | snapshot | — | Capture current page accessibility tree |
 | navigate | url | Go to URL. Auto-snapshot. |
 | click | ref, element | Click element. Auto-snapshot. |
@@ -69,8 +70,16 @@ Each interactive element gets a ref like [ref=s1e5]. Use these refs to interact.
 - **waitType** — Either `load` (page load) or `idle` (network idle).
 - **fullPage** — Boolean. Capture full scrollable page instead of viewport.
 - **returnPath** — Boolean. Return file path instead of base64-encoded image.
-- **incognito** — Boolean. Enable (`true`, default) or disable (`false`) incognito mode. Used with `start` action. From the shell, pass JSON to turn it off (`foci_browser '{"action":"start","incognito":false}'`); the `--incognito` flag can only set it on. Only one session at a time can hold the persistent profile.
+- **incognito** — Boolean, for `start`. `true` opens the browser signed out everywhere, and keeps no site signed in after it. Default `false`; a later `start` in the session keeps the last choice. From the shell, pass JSON to turn it off (`foci_browser '{"action":"start","incognito":false}'`); the `--incognito` flag can only set it on.
 - From the shell, pass `--returnPath` with `screenshot`, or the base64 image is printed into your output.
+
+## Typing
+
+`fill` presses the keys one by one, as a person does (over 2000 characters go in at once, like a paste). A page can hear of the finished text only when the field loses the
+focus: if a button stays disabled after the last field, `press` Tab. A line break is put in as text and submits nothing.
+Give date and time fields their value as `2027-03-04` and `13:45`.
+
+A link that opens a new tab: you stay on the page you were on. To see the other, `navigate` to the link's address.
 
 ## Logins (the user's Bitwarden)
 
@@ -81,6 +90,8 @@ You never see a password: foci types it. Works when the user switched `[browser]
   `foci_browser login --usernameRef s1e5 --passwordRef s1e7 --submit`. The user is asked in the foci app, so the
   call returns at once and the outcome (with a snapshot) arrives as a later message. End your turn, and leave the
   page as it is. A login the user remembered, or that you signed up with, is typed at once.
+- **Staying signed in:** a site whose login the user remembered, or that you signed up for, is still signed in in your next
+  browser. Look at the page before you log in again.
 - **Password or code on a later page:** call `login` again there with `passwordRef` or `codeRef`. The approval covers
   each once. For one box per digit, give the first box.
 - **Several logins match:** ask the user which one, then pass its `item`.

@@ -39,6 +39,7 @@ type fakeVault struct {
 	identities []bitwarden.Secrets
 	cards      []bitwarden.Secrets
 	remembered []bitwarden.Remembered
+	kept       []bitwarden.Kept // the last saved first
 	calls      []string
 	down       error
 }
@@ -174,6 +175,34 @@ func (v *fakeVault) Remember(_ context.Context, r bitwarden.Remembered) error {
 	return v.note("remember %s %s %s", r.Agent, r.ItemID, r.Site)
 }
 
+func (v *fakeVault) Keep(_ context.Context, k bitwarden.Kept) error {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if !slices.ContainsFunc(v.remembered, func(r bitwarden.Remembered) bool {
+		return r.Agent == k.Agent && r.ItemID == k.ItemID && r.Site == k.Site
+	}) {
+		return &bitwarden.Error{Kind: bitwarden.KindNotFound, Message: "not remembered"}
+	}
+	v.kept = slices.DeleteFunc(v.kept, func(h bitwarden.Kept) bool {
+		return h.Agent == k.Agent && h.ItemID == k.ItemID && h.Site == k.Site
+	})
+	v.kept = slices.Insert(v.kept, 0, k)
+	return v.note("keep %s %s", k.Agent, k.Site)
+}
+
+func (v *fakeVault) Kept(_ context.Context, agent string) ([]bitwarden.Kept, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return slices.DeleteFunc(slices.Clone(v.kept), func(k bitwarden.Kept) bool { return k.Agent != agent }), v.down
+}
+
+// forget is /bitwarden forget, for every login.
+func (v *fakeVault) forget() {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	v.remembered, v.kept = nil, nil
+}
+
 // loginRig is the browser tool with a fake vault, a user who answers, and a
 // web server whose pages a test writes. The server answers on every
 // *.localhost name, so one server is several sites.
@@ -188,6 +217,7 @@ type loginRig struct {
 	enabled   bool
 	timeout   time.Duration
 	port      string
+	onRequest func(*http.Request)
 
 	mu    sync.Mutex
 	pages map[string]string // host+path → body
@@ -205,6 +235,9 @@ func newLoginRig(t *testing.T) *loginRig {
 		}
 		r.mu.Lock()
 		defer r.mu.Unlock()
+		if r.onRequest != nil {
+			r.onRequest(req)
+		}
 		if req.Method == http.MethodPost {
 			r.forms = append(r.forms, req.PostForm)
 		}

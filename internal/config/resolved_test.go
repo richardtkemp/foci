@@ -48,7 +48,7 @@ func TestResolve_AgentOverridesGlobal(t *testing.T) {
 	if got := rc.Keepalive.Enabled; got != true {
 		t.Errorf("Keepalive.Enabled = %v, want true (agent override)", got)
 	}
-	if got := rc.Browser.Headless; got != false {
+	if got := rc.Browser.Headless; got == nil || *got {
 		t.Errorf("Browser.Headless = %v, want false (agent override)", got)
 	}
 }

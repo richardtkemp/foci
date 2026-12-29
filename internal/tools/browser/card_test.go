@@ -27,6 +27,7 @@ func (r *loginRig) giveCard() {
 // noCard fails if text holds a part of the test card.
 func (r *loginRig) noCard(what, text string) {
 	r.t.Helper()
+	text = strings.ReplaceAll(text, ":"+r.port, "") // it can hold any three digits
 	for _, s := range []string{"5555555555554444", "5555 5555 5555 4444", "5555-5555", "737", "03/31", "03 / 31", "03/2031", "2031-03", "March 2031"} {
 		if strings.Contains(text, s) {
 			r.t.Errorf("%s shows %q:\n%s", what, s, text)

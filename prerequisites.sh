@@ -89,6 +89,8 @@ OPTIONAL (reported, not installed):
       image sent alongside a .mmd/.mermaid file by send_to_chat. Needs node/npm
       and a system chromium. Install with:
         PUPPETEER_SKIP_DOWNLOAD=1 npm i -g @mermaid-js/mermaid-cli
+    - Xvfb: a virtual screen, so that the browser tool runs a normal browser
+      window and not a headless one, which some sites refuse.
 
 SUPPORTED SYSTEMS:
     - Ubuntu/Debian (apt)
@@ -418,6 +420,13 @@ report_optional() {
         warn "    send_to_chat sends a .mmd file without its rendered image. To enable (needs node/npm"
         warn "    and a system chromium):"
         warn "      PUPPETEER_SKIP_DOWNLOAD=1 npm i -g @mermaid-js/mermaid-cli"
+    fi
+    if command -v Xvfb &>/dev/null; then
+        info "  Xvfb (virtual screen for the browser tool): installed"
+    else
+        warn "  Xvfb (virtual screen for the browser tool): not found. Without it, agents browse with a"
+        warn "    headless browser, which some sites refuse. Package: xvfb (Debian/Ubuntu),"
+        warn "    xorg-x11-server-Xvfb (Fedora/RHEL), xorg-server-xvfb (Arch)"
     fi
 }
 report_optional

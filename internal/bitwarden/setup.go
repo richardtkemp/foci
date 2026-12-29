@@ -225,7 +225,7 @@ func (m *Manager) LoginsText(ctx context.Context) string {
 		return "Agents ask you before every use of a login. Nothing is remembered."
 	}
 	var b strings.Builder
-	b.WriteString("These logins are used without asking you. `/bitwarden forget <id>` ends one.\n\n| Id | Agent | Login | Site | Since |\n|---|---|---|---|---|\n")
+	b.WriteString("These logins are used without asking you, and their sites stay signed in. `/bitwarden forget <id>` ends both for one.\n\n| Id | Agent | Login | Site | Since |\n|---|---|---|---|---|\n")
 	for _, r := range list {
 		fmt.Fprintf(&b, "| `%s` | %s | %s | %s | %s |\n", r.ID, r.Agent, strings.ReplaceAll(r.ItemName, "|", " "), r.Site, r.Since.Local().Format("2 Jan 2006"))
 	}
@@ -241,5 +241,5 @@ func (m *Manager) ForgetText(ctx context.Context, id string) string {
 	if err != nil {
 		return "❌ " + err.Error()
 	}
-	return fmt.Sprintf("✅ %s asks you again before it uses the login %q on %s.", r.Agent, r.ItemName, r.Site)
+	return fmt.Sprintf("✅ %s asks you again before it uses the login %q on %s. A browser it has open now stays signed in there until it closes.", r.Agent, r.ItemName, r.Site)
 }

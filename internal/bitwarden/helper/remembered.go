@@ -32,9 +32,14 @@ func (s store) remembered() ([]bitwarden.Remembered, error) {
 	return list, nil
 }
 
+// saveRemembered makes list what is remembered. What was kept for any other
+// login goes first: it must never outlast the user's permission.
 func (s store) saveRemembered(list []bitwarden.Remembered) error {
 	b, err := json.Marshal(list)
 	if err != nil {
+		return err
+	}
+	if err := s.dropKept(list); err != nil {
 		return err
 	}
 	return s.write(rememberedFile, b)

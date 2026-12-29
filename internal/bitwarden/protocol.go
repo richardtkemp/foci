@@ -13,6 +13,7 @@
 package bitwarden
 
 import (
+	"encoding/json"
 	"errors"
 	"time"
 )
@@ -41,6 +42,9 @@ const (
 	OpRemembered Op = "remembered"
 	OpRemember   Op = "remember"
 	OpForget     Op = "forget"
+	// What keeps a remembered login signed in (#3574).
+	OpKeep Op = "keep"
+	OpKept Op = "kept"
 )
 
 // Request is one call to the helper. Only the fields of its Op are set.
@@ -53,6 +57,8 @@ type Request struct {
 	Change *Change   `json:"change,omitempty"`
 
 	Remember *Remembered `json:"remember,omitempty"`
+	Keep     *Kept       `json:"keep,omitempty"`  // keep
+	Agent    string      `json:"agent,omitempty"` // kept
 }
 
 // Response is the helper's answer: Error, or the fields of the Op.
@@ -64,6 +70,7 @@ type Response struct {
 	Secrets *Secrets `json:"secrets,omitempty"` // fetch
 
 	Remembered []Remembered `json:"remembered,omitempty"` // remembered, remember, forget
+	Kept       []Kept       `json:"kept,omitempty"`       // kept
 }
 
 // Remembered is one login an agent may use on one site without asking. The
@@ -77,6 +84,21 @@ type Remembered struct {
 	Site     string    `json:"site"`
 	Since    time.Time `json:"since"`
 }
+
+// Kept is what a browser holds of one remembered login's site: its cookies and
+// stored data, which are the site's sign-in. The browser tool writes and reads
+// State. The helper keeps it with the remembered login, so that it goes when
+// that goes, and because an agent could read a file of the gateway's user.
+type Kept struct {
+	Agent  string          `json:"agent"`
+	ItemID string          `json:"itemId"`
+	Site   string          `json:"site"`
+	Saved  time.Time       `json:"saved"` // set by the helper
+	State  json.RawMessage `json:"state"`
+}
+
+// MaxKeptState bounds one Kept.State, in bytes.
+const MaxKeptState = 1 << 20
 
 // Account is what the user enters to set the vault up. Code is the current
 // code from an authenticator app, empty until the server asks for one.

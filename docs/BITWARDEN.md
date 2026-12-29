@@ -21,7 +21,8 @@ After that the vault opens by itself, also after a restart. Two-step login works
 authenticator app only, not with email codes, Duo or security keys.
 
 - `/bitwarden status` opens the vault and says whether that worked.
-- `/bitwarden logins` lists the logins agents may use without asking you. `/bitwarden forget <id>` ends one.
+- `/bitwarden logins` lists the logins agents may use without asking you. `/bitwarden forget <id>` ends one,
+  and with it the site's kept sign-in.
 - `/bitwarden remove` asks in the app, then deletes your master password and the vault copy from the
   host. Your Bitwarden server still lists foci as a device until you remove it there.
 
@@ -36,7 +37,7 @@ Off by default. Switch it on with `logins = true` under `[browser]`, for every a
 | The agent wants to | You are asked |
 |---|---|
 | Find a login, by site or by name | No. It sees names, usernames and sites only. |
-| Log in with a saved login | Yes, in the foci app, for each login. Tick the box to stop the question for this login, this site and this agent. |
+| Log in with a saved login | Yes, in the foci app, for each login. Tick the box to stop the question for this login, this site and this agent, and to keep the site signed in. |
 | Sign up on a site | No. It tells you afterwards. |
 | Change the password of a saved login | Yes, every time. |
 | Read your address | No. It is the starred identity in Bitwarden, without passport, licence and insurance numbers. With none or several starred, the agent asks you which. |
@@ -56,6 +57,21 @@ Off by default. Switch it on with `logins = true` under `[browser]`, for every a
   returns, and blanked in screenshots and PDFs, also on later pages. No script of the agent runs in a page
   that foci filled, and foci fills no page a script of the agent ran in, until it is loaded again.
 
+### Staying signed in
+
+Each browser starts empty and ends with nothing left, so an agent is signed out everywhere the next time, but for the
+sites of its remembered logins: those you ticked, and those the agent signed up for itself. foci keeps what makes
+the sign-in (the site's cookies and local storage) and puts it into the agent's next browser. Several browsers can use it
+at the same time.
+
+- It is for one agent and one site, sub-domains included. Another agent is not signed in. A form of two sites counts for
+  both.
+- It ends with `/bitwarden forget`, with the login (moved to the trash by foci), and with `/bitwarden remove`. A browser that
+  is open then stays signed in until it closes. The site itself does not hear of it: to end the sign-in there, sign out.
+- An agent that signs in with another login of the same site, not remembered, does not change what is kept.
+- A site that holds its sign-in in another place (IndexedDB) asks again. So does one that has ended it.
+- A browser started with `incognito` has none of this.
+
 ### Paying with a card
 
 You approve each card in the foci app before foci types it. The dialog shows the shop's site (read from the
@@ -72,7 +88,8 @@ total there. Tap the picture to see it large. You can approve only once the pict
 - The app must be new enough to show the picture. With only older ones, the agent gets an error and nothing is typed.
 
 The browser itself runs as the foci user, like the agent. An agent that attacks the browser process from its
-shell could read what was typed there: the login or card in use, not the rest of the vault.
+shell could read what was typed there, and take over the sites it is signed in to: the login or card in use and the agent's
+kept sites, not the rest of the vault.
 
 ## Who can read what
 
@@ -83,7 +100,7 @@ its own user's processes: so the gateway must not hold the key.
 | What | Who can read it |
 |---|---|
 | Master password, vault copy (`/var/lib/foci-bitwarden`, 0700) | root and the `bitwarden` user |
-| The list of logins agents may use without asking (same directory) | root and the `bitwarden` user |
+| The list of logins agents may use without asking, and the kept sign-ins of their sites (same directory) | root and the `bitwarden` user |
 | Vault key, running `bw` (its environment and memory) | root and the `bitwarden` user |
 | The helper's socket (`/run/foci-bitwarden.sock`, 0660) | root and the `foci-secrets` group |
 

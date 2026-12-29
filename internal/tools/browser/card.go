@@ -191,10 +191,11 @@ func (m *BrowserManager) typeCard(t *target, k card) error {
 	if err := m.beginFill(t); err != nil {
 		return err
 	}
+	defer m.typing.begin()()
 	for _, f := range t.fields {
 		el := f.el.Timeout(m.Timeout())
 		if f.part == partHolder {
-			if err := typeText(el, k.holder); err != nil {
+			if _, err := typeText(el, k.holder); err != nil {
 				return fmt.Errorf("the %s: %w", f.part, err)
 			}
 			continue
@@ -213,7 +214,10 @@ func (m *BrowserManager) typeCard(t *target, k card) error {
 		if err := m.hideFilled(t, el); err != nil {
 			return fmt.Errorf("the %s: %w", f.part, err)
 		}
-		if err := typeCardPart(el, f.part, k); err != nil {
+		if typed, err := typeCardPart(el, f.part, k); err != nil {
+			if f.part == partNumber && len(typed) >= minHidden { // the page can show what went in
+				m.passwords.addPatterns(numberPattern(typed))
+			}
 			return fmt.Errorf("the %s: %w", f.part, err)
 		}
 	}
@@ -282,57 +286,50 @@ func (k card) spell(p part, f fieldForm) (text string, right []string) {
 	return month + "/" + yy, right
 }
 
-// typeCardPart types one part of the card and reads it back.
-func typeCardPart(el *rod.Element, p part, k card) error {
+// typeCardPart types one part of the card and reads it back. typed is the part
+// of its text that went in.
+func typeCardPart(el *rod.Element, p part, k card) (typed string, err error) {
 	res, err := el.Eval(fieldFormJS)
 	if err != nil {
-		return err
+		return "", err
 	}
 	var form fieldForm
 	if err := res.Value.Unmarshal(&form); err != nil {
-		return err
+		return "", err
 	}
 	if form.Select {
-		return chooseCardPart(el, p, k)
+		return "", chooseCardPart(el, p, k)
 	}
 	text, right := k.spell(p, form)
-	if err := typeText(el, text); err != nil {
-		return err
-	}
-	ok, err := holds(el, right)
-	if err != nil || ok {
-		return codeSent(err)
-	}
-	// Some fields take only single keys, and put in the separator themselves.
-	for i, d := range digits(text) {
-		if i == 0 {
-			err = typeText(el, string(d))
-		} else {
-			err = typeAtCaret(el, string(d))
+	// Some fields take no separator: those get the digits alone.
+	for _, t := range slices.Compact([]string{text, digits(text)}) {
+		month, year, twoParts := strings.Cut(t, "/")
+		if typed, err = typeText(el, month); err == nil && twoParts {
+			err = typeYear(el, year)
 		}
 		if err != nil {
-			return err
+			return typed, err
+		}
+		ok, err := holds(el, right)
+		if err != nil || ok {
+			return typed, codeSent(err)
 		}
 	}
-	if ok, err = holds(el, right); err != nil {
-		return codeSent(err)
-	}
-	if !ok {
-		return errors.New("the field holds something else than what was typed")
-	}
-	return nil
+	return typed, errors.New("the field holds something else than what was typed")
 }
 
-// typeAtCaret types into the field that has the focus, if it is el.
-func typeAtCaret(el *rod.Element, s string) error {
-	ok, err := el.Eval(focusedJS)
+// typeYear types a separator and year behind the month in the field. Many
+// fields put in the separator themselves as soon as the month is there.
+func typeYear(el *rod.Element, year string) error {
+	res, err := el.Eval(`function() { return this.value }`)
 	if err != nil {
 		return err
 	}
-	if !ok.Value.Bool() {
-		return errors.New("the page moved the focus away from the field")
+	if r, _ := utf8.DecodeLastRuneInString(res.Value.Str()); unicode.IsDigit(r) {
+		year = "/" + year
 	}
-	return el.Page().InsertText(s)
+	_, err = typeKeys(pageOf(el), year, func() error { return hasFocus(el) })
+	return err
 }
 
 // holds reports whether the field shows one of right, whatever the separators.
@@ -433,13 +430,11 @@ func (m *BrowserManager) pagePicture() (pic *Picture, cut bool, err error) {
 		return nil, false, err
 	}
 	if size.Scroll > 0 {
-		resize := func(height int) error {
-			return page.SetViewport(&proto.EmulationSetDeviceMetricsOverride{Width: size.Width, Height: height, DeviceScaleFactor: size.Ratio})
-		}
-		if err := resize(min(size.Height+size.Scroll, maxPictureHeight)); err != nil {
+		high := proto.EmulationSetDeviceMetricsOverride{Width: size.Width, Height: min(size.Height+size.Scroll, maxPictureHeight), DeviceScaleFactor: size.Ratio}
+		if err := page.SetViewport(&high); err != nil {
 			return nil, false, err
 		}
-		defer func() { err = errors.Join(err, resize(size.Height)) }()
+		defer func() { err = errors.Join(err, page.SetViewport(m.emulated)) }()
 	}
 	err = m.takePicture(page, func() error {
 		// Only here: the page must be restored even when this takes too long.

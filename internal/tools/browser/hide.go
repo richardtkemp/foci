@@ -232,6 +232,18 @@ const pictureTries = 3
 // takePicture runs take with every element that shows a hidden value blanked,
 // in every frame, and puts the elements back.
 func (m *BrowserManager) takePicture(page *rod.Page, take func() error) error {
+	// The first half of a value that foci is typing now cannot be found and
+	// blanked, so such a picture is not used.
+	mark, picture := m.typing.read(), take
+	take = func() error {
+		if err := picture(); err != nil {
+			return err
+		}
+		if m.typing.since(mark) {
+			return errTyping
+		}
+		return nil
+	}
 	values, patterns := m.secrets()
 	if len(values)+len(patterns) == 0 {
 		return take()

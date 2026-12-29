@@ -825,9 +825,8 @@ Browser automation tool configuration. Enabled by default. Agents get a `browser
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
 | `enabled` | bool | `true` | Enable browser tool for all agents. |
-| `headless` | bool | `true` | Run browser in headless mode. Set `false` for debugging. |
+| `headless` | bool | unset | Unset: as fits the platform. On Linux the browser is a normal one with a window, on a virtual screen (1440x900) that nobody sees and that foci starts and stops with it. This needs `Xvfb` (package `xvfb`); without it the browser runs headless, and the log and the `start` result say so. On macOS a window would open on your own screen, so the browser is headless there, and describes itself as the Chrome it is. `true`: always headless; some sites refuse that. `false`: a window on your own screen, to watch it (on Linux with no display, the virtual one). |
 | `timeout_sec` | int | `30` | Default timeout for page operations in seconds. |
-| `user_data_dir` | string | `""` | Chrome user data directory. Empty uses a temp profile. Only used when incognito mode is off (controlled at runtime via the browser tool's `incognito` parameter). Each session has its own browser, and only one of them at a time can open this profile. |
 | `executable_path` | string | `""` | Path to Chrome/Chromium binary. Empty runs go-rod's pinned Chromium build from `$HOME/.cache/rod/browser`, downloading it on first launch if absent. An installed Chrome or Chromium (e.g. `/usr/bin/chromium`) is never auto-detected; set this key to use one. The pinned Chromium cannot play H.264 or AAC, so most site video players fail in it; point this key at Chrome or Chrome for Testing to play them. The pinned build is Chromium 128 (2024), and some sites refuse a browser that old (Sports Direct's sign-in does); an up-to-date system browser gets through. |
 | `dom_stable_sec` | float | `1.0` | DOM stability check interval in seconds before capturing auto-snapshots. |
 | `dom_stable_diff` | float | `0.2` | DOM change threshold (0.0–1.0) for stability detection. Lower = stricter. |
@@ -840,9 +839,10 @@ Example:
 ```toml
 [browser]
 enabled = true
-headless = true
 timeout_sec = 30
 ```
+
+Every browser starts with a new, empty profile, deleted when it ends. The sites of remembered Bitwarden logins stay signed in all the same ([BITWARDEN.md](BITWARDEN.md)). Websites see the language of the environment foci runs in: `LANG` on Linux, the system's language on macOS.
 
 ### `[permissions]`
 

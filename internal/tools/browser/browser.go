@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -17,7 +21,6 @@ import (
 	"foci/internal/tools"
 
 	"github.com/go-rod/rod"
-	"github.com/go-rod/rod/lib/devices"
 	"github.com/go-rod/rod/lib/launcher"
 	"github.com/go-rod/rod/lib/proto"
 )
@@ -32,16 +35,21 @@ type BrowserManager struct {
 	snapshot   *Snapshot
 	generation int
 	FileMode   os.FileMode // permission bits for saved files (screenshots, PDFs)
-	incognito  bool        // runtime-toggleable; default true
+	incognito  bool        // the start action's: no site is signed in from before, and none is kept
 	profileDir string      // owned temp user-data-dir; created on Start, removed on Stop
-	// profile guards the configured persistent UserDataDir. A SessionPool
-	// shares one lock across its managers; a standalone manager owns its own.
-	profile *profileLock
-	// launcher and exited track the chromium process that Start launched, so
-	// Stop can wait for it to exit (and kill it if it does not). exited is nil
-	// when the exit cannot be watched; Stop then does not wait.
-	launcher *launcher.Launcher
-	exited   <-chan struct{}
+	proc       *process    // the browser that Start launched
+	// screen is the virtual screen the browser's window is on; nil when it is
+	// on none.
+	screen *virtualScreen
+	// headless reports that the running browser has no window. userAgent is
+	// what it then says it is, and emulated the screen it was given: see
+	// identity.go.
+	headless  bool
+	userAgent string
+	emulated  *proto.EmulationSetDeviceMetricsOverride
+
+	keeper *keeper // nil: no site is kept signed in
+	kept   keptSites
 
 	// What foci typed from the user's vault, and must not show (hide.go). A
 	// SessionPool shares passwords across its managers: a persistent profile
@@ -50,6 +58,7 @@ type BrowserManager struct {
 	codes     secretSet
 	docs      docMarks
 	logins    loginState
+	typing    typingMark
 }
 
 // NewBrowserManager creates a new browser manager with the given config.
@@ -58,8 +67,6 @@ func NewBrowserManager(cfg *config.ResolvedBrowser, fileMode os.FileMode) *Brows
 		config:    cfg,
 		FileMode:  fileMode,
 		logger:    log.NewComponentLogger("browser"),
-		incognito: true,
-		profile:   &profileLock{},
 		passwords: &secretSet{},
 	}
 }
@@ -71,13 +78,20 @@ func (m *BrowserManager) IsConnected() bool {
 	return m.browser != nil
 }
 
-// baseLauncher builds the go-rod launcher with every flag that does not
-// depend on the profile directory. Start adds the user-data-dir.
-func (m *BrowserManager) baseLauncher() *launcher.Launcher {
-	l := launcher.New().Headless(m.config.Headless)
-	if m.config.ExecutablePath != "" {
-		l = l.Bin(m.config.ExecutablePath)
+// baseLauncher builds every flag of the browser that does not depend on the
+// host or the profile directory. Start adds those. go-rod's launcher only
+// makes the argument list: process.go starts the browser.
+func baseLauncher(headless bool) *launcher.Launcher {
+	// The new headless mode is the browser itself without its window. The old
+	// one, which older versions run by default, is another program.
+	l := launcher.New().HeadlessNew(headless)
+	size := fmt.Sprintf("%d,%d", screenWidth, screenHeight)
+	l = l.Set("window-position", "0,0").Set("window-size", size)
+	if headless {
+		l = l.Set("screen-info", fmt.Sprintf("{%dx%d}", screenWidth, screenHeight))
 	}
+	// Never the desktop's password store, which can wait for a person.
+	l = l.Set("password-store", "basic")
 	// Always force NoSandbox: go-rod's own default (lib/launcher/launcher.go)
 	// only sets it `if inContainer`, a heuristic (checks for /.dockerenv /
 	// a container cgroup) that's false on a bare-metal host, so Chrome's
@@ -97,6 +111,9 @@ func (m *BrowserManager) baseLauncher() *launcher.Launcher {
 	// user, on the user's own errands, and shops refuse a browser that sets it
 	// (foci_todo #98). go-rod turns enable-automation on by default.
 	l = l.Delete("enable-automation").Set("disable-blink-features", "AutomationControlled")
+	// Take input at once: a page drops what comes before it was first painted,
+	// and with a window that can be a second after it was loaded.
+	l = l.Set("allow-pre-commit-input")
 	// No back/forward cache: it would bring a page back with the values foci
 	// typed into it still in its fields and scripts (#3571).
 	l = l.Append("disable-features", "BackForwardCache")
@@ -161,119 +178,160 @@ func validateArgs() []string {
 		"--dump-dom", "about:blank"}
 }
 
+// wantsWindow reports whether the browser is to have a window, and whether
+// that is to be on a virtual screen.
+//
+// By default it has one on Linux, where foci can give it a screen of its own.
+// macOS has no such screen: a window there always opens on the user's, with a
+// second Chrome icon in the Dock (#3574). headless = false asks for a window
+// on the user's own screen, where there is one.
+func (m *BrowserManager) wantsWindow() (window, virtual bool) {
+	linux := runtime.GOOS == "linux"
+	switch h := m.config.Headless; {
+	case h == nil:
+		return linux, linux
+	case *h:
+		return false, false
+	}
+	return true, linux && os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == ""
+}
+
+// noScreen logs once that the host has no virtual screen: every browser that
+// starts there finds the same.
+var noScreen sync.Once
+
 // Start launches the browser process.
-func (m *BrowserManager) Start() error {
+func (m *BrowserManager) Start() (err error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
 	if m.browser != nil {
 		return nil
 	}
-
-	l := m.baseLauncher()
-	if m.config.ExecutablePath == "" {
-		bin, err := pinnedChromium()
+	defer func() {
+		// Stop cannot undo a failed start: it returns early when m.browser is
+		// nil (#2090).
 		if err != nil {
+			m.release(false)
+		}
+	}()
+
+	bin := m.config.ExecutablePath
+	if bin == "" {
+		if bin, err = pinnedChromium(); err != nil {
 			return fmt.Errorf("launch browser: %w", err)
 		}
-		l = l.Bin(bin)
 	}
 	// Always launch with an explicit, isolated user-data-dir. Relying on
 	// go-rod's implicit default is unreliable on some hosts (notably the Linux
 	// Mint chromium wrapper): the implicit flag fails to take and chromium falls
 	// back to the host's real profile (~/.config/chromium). That both risks
 	// corrupting the user's actual browser data and causes SingletonLock
-	// collisions when two instances run concurrently. A configured persistent
-	// dir is honored only for non-incognito sessions that must retain state.
-	if m.config.UserDataDir != "" && !m.incognito {
-		if err := m.profile.take(m); err != nil {
-			return err
-		}
-		if err := os.MkdirAll(m.config.UserDataDir, 0o700); err != nil {
-			m.profile.drop(m)
-			return fmt.Errorf("create browser profile dir: %w", err)
-		}
-		l = l.UserDataDir(m.config.UserDataDir)
-	} else {
-		dir, err := tempdir.Mkdir("foci-browser-*")
-		if err != nil {
-			return fmt.Errorf("create browser profile dir: %w", err)
-		}
-		m.profileDir = dir
-		l = l.UserDataDir(dir)
+	// collisions when two instances run concurrently. It is always a new one:
+	// what is to last from browser to browser goes through kept.go.
+	if m.profileDir, err = tempdir.Mkdir("foci-browser-*"); err != nil {
+		return fmt.Errorf("create browser profile dir: %w", err)
 	}
 
-	url, err := l.Launch()
-	if err != nil {
-		// Launch has already killed a chromium that started but gave no
-		// debug URL. Wait for that exit (it is unwatchable if chromium is
-		// already gone) so nothing writes into the dir after it is removed.
-		_ = m.trackExit(l)
-		m.abortStart(true)
+	if err := os.MkdirAll(filepath.Join(m.profileDir, "Default"), 0o700); err != nil {
+		return fmt.Errorf("create browser profile: %w", err)
+	}
+	if err := os.WriteFile(filepath.Join(m.profileDir, "Default", "Preferences"), []byte(preferences), 0o600); err != nil {
+		return fmt.Errorf("create browser profile: %w", err)
+	}
+
+	window, virtual := m.wantsWindow()
+	var env []string
+	if virtual {
+		if m.screen, err = startScreen(m.profileDir); err != nil {
+			window = false
+			noScreen.Do(func() {
+				m.logger.Warnf("no virtual screen for the browser, so it runs headless, which some sites refuse (install Xvfb): %v", err)
+			})
+		} else {
+			env = m.screen.env
+		}
+	}
+	m.headless = !window
+	l := baseLauncher(m.headless).UserDataDir(m.profileDir)
+	if m.screen != nil {
+		l = l.Set("ozone-platform", "x11")
+	}
+	m.userAgent = ""
+	if m.headless {
+		if m.userAgent, err = headlessUserAgent(bin); err != nil {
+			m.logger.Warnf("sites can see that the browser is headless: %v", err)
+		} else {
+			l = l.Set("user-agent", m.userAgent)
+		}
+	}
+
+	out := newOutput(func(s string) string {
+		if at := debugAddress.FindStringSubmatch(s); at != nil {
+			return at[1]
+		}
+		return ""
+	})
+	if m.proc, err = startProcess(bin, l.FormatArgs(), env, out, out); err != nil {
 		return fmt.Errorf("launch browser: %w", err)
 	}
-	if err := m.trackExit(l); err != nil {
-		m.logger.Warnf("Cannot watch browser pid %d for exit; Stop will not wait for it: %v", l.PID(), err)
+	address, err := out.ready(m.proc, startTimeout)
+	if err != nil {
+		return fmt.Errorf("launch browser: %w", err)
+	}
+	url, err := launcher.ResolveURL(address)
+	if err != nil {
+		return fmt.Errorf("launch browser: %w", err)
 	}
 
 	browser := rod.New().ControlURL(url)
 	if err := browser.Connect(); err != nil {
-		m.abortStart(false)
 		return fmt.Errorf("connect to browser: %w", err)
 	}
-	version, err := browser.Version()
-	if err != nil {
-		m.abortStart(false)
-		return fmt.Errorf("read browser version: %w", err)
+	// go-rod's default device would claim to be Chrome 114 on a Mac, with no
+	// brand list and only English, whatever browser is running (#3574).
+	m.browser = browser.NoDefaultDevice()
+	if m.proc.exited != nil {
+		go m.afterCrash(m.proc)
 	}
-	m.browser = browser.DefaultDevice(pageDevice(version.UserAgent))
-	m.logger.Infof("Browser started (headless=%v, incognito=%v)", m.config.Headless, m.incognito)
+	m.logger.Infof("Browser started (%s, incognito=%v)", m.where(), m.incognito)
 	return nil
 }
 
-// pageDevice is what every new page emulates: go-rod's default laptop screen,
-// with the running browser's own user agent. go-rod's device would claim to be
-// Chrome 114 on a Mac whatever browser is running, and sites refuse a browser
-// that old. A headless browser names itself HeadlessChrome; that word goes too.
-func pageDevice(userAgent string) devices.Device {
-	d := devices.LaptopWithMDPIScreen.Landscape()
-	d.UserAgent = strings.Replace(userAgent, "HeadlessChrome/", "Chrome/", 1)
-	return d
-}
+// preferences are the settings of a new profile: the browser does not offer to
+// save a password, card or address. With a window, such an offer takes the
+// focus from the page, and what foci types is then lost.
+const preferences = `{
+	"credentials_enable_service": false,
+	"profile": {"password_manager_enabled": false},
+	"autofill": {"profile_enabled": false, "credit_card_enabled": false}
+}`
 
-// trackExit records the launcher and opens a watch on its chromium process.
-// The watch is opened right after Launch, while the pid is certainly
-// chromium's; opened at Stop time (up to an idle TTL later) the pid could
-// belong to another process if chromium had crashed in between.
-func (m *BrowserManager) trackExit(l *launcher.Launcher) error {
-	m.launcher = l
-	if l.PID() == 0 {
-		return nil // no process was started
+// where says how the browser runs.
+func (m *BrowserManager) where() string {
+	switch {
+	case m.headless:
+		return "headless"
+	case m.screen != nil:
+		return "a window on a virtual screen"
 	}
-	exited, err := watchExit(l.PID())
-	m.exited = exited
-	return err
+	return "a window"
 }
 
-// abortStart undoes a Start that failed after the launch attempt: it waits
-// for chromium to exit (killing it unless shutdown was already requested),
-// then removes the owned profile dir and releases the persistent profile.
-// Stop cannot do this, because it returns early when m.browser is nil (#2090).
-func (m *BrowserManager) abortStart(shutdownRequested bool) {
-	m.awaitExit(shutdownRequested)
-	m.releaseProfile()
-}
+// debugAddress finds where the browser takes commands in what it prints.
+var debugAddress = regexp.MustCompile(`ws://([^/\s]+)/`)
 
-// releaseProfile removes the owned temp profile dir, if any, and releases the
-// persistent profile lock. Chromium must have exited first (see awaitExit).
-func (m *BrowserManager) releaseProfile() {
-	if m.profileDir != "" {
-		if err := os.RemoveAll(m.profileDir); err != nil {
-			m.logger.Warnf("Error removing browser profile dir %s: %v", m.profileDir, err)
-		}
-		m.profileDir = ""
+// afterCrash cleans up when the browser ends by itself. The next call then
+// starts a new one.
+func (m *BrowserManager) afterCrash(p *process) {
+	<-p.exited
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.proc != p { // Stop ended it
+		return
 	}
-	m.profile.drop(m)
+	m.logger.Warnf("The browser ended unexpectedly")
+	m.reset(true)
 }
 
 // Stop shuts down the browser.
@@ -284,48 +342,64 @@ func (m *BrowserManager) Stop() error {
 	if m.browser == nil {
 		return nil
 	}
-
+	m.saveKept(m.browser, m.page)
 	closeErr := m.browser.Close()
 	if closeErr != nil {
 		m.logger.Warnf("Error closing browser: %v", closeErr)
 	}
-	m.awaitExit(closeErr == nil)
-	m.browser = nil
-	m.page = nil
-	m.snapshot = nil
-	m.forgetLogins()
-	m.releaseProfile()
+	m.reset(closeErr == nil)
 	m.logger.Infof("Browser stopped")
 	return nil
 }
 
+// reset forgets the browser and everything that holds for one run of it.
+// closing means it was already asked to end. m.mu must be held.
+func (m *BrowserManager) reset(closing bool) {
+	m.browser, m.page, m.snapshot, m.emulated = nil, nil, nil, nil
+	m.forgetLogins()
+	m.kept.clear()
+	m.release(closing)
+}
+
+// release ends the browser process and its screen, and removes its profile.
+func (m *BrowserManager) release(closing bool) {
+	m.awaitExit(closing)
+	if m.screen != nil {
+		m.screen.stop()
+		m.screen = nil
+	}
+	if m.profileDir != "" {
+		if err := os.RemoveAll(m.profileDir); err != nil {
+			m.logger.Warnf("Error removing browser profile dir %s: %v", m.profileDir, err)
+		}
+		m.profileDir = ""
+	}
+}
+
 // awaitExit blocks until the chromium process has exited. CDP Browser.close
 // only starts chromium's shutdown, and chromium keeps writing its profile dir
-// until it exits, so removing an owned dir earlier fails with "directory not
-// empty", and releasing the persistent profile earlier lets another session
-// launch into a dir that is still locked (#1518). If the close was not
-// acknowledged, or chromium outlives the configured browser operation timeout
-// (the bound this manager already puts on one CDP operation), it is killed;
-// SIGKILL makes the second wait finite. closed means chromium was already
-// asked to shut down (a CDP close, or Launch's own kill on failure).
-func (m *BrowserManager) awaitExit(closed bool) {
-	exited := m.exited
-	l := m.launcher
-	m.exited, m.launcher = nil, nil
-	if exited == nil {
+// until it exits, so removing the dir earlier fails with "directory not empty"
+// (#1518). If the close was not acknowledged, or chromium outlives the
+// configured browser operation timeout (the bound this manager already puts on
+// one CDP operation), it is killed; SIGKILL makes the second wait finite.
+// closing means chromium was already asked to shut down.
+func (m *BrowserManager) awaitExit(closing bool) {
+	p := m.proc
+	m.proc = nil
+	if p == nil {
 		return
 	}
-	if closed {
-		timeout := m.Timeout()
-		select {
-		case <-exited:
+	if closing {
+		if p.exited == nil {
 			return
-		case <-time.After(timeout):
-			m.logger.Warnf("Browser did not exit within %s of close; killing it", timeout)
 		}
+		if p.waitExit(m.Timeout()) {
+			p.sweep()
+			return
+		}
+		m.logger.Warnf("Browser did not exit within %s of close; killing it", m.Timeout())
 	}
-	l.Kill()
-	<-exited
+	p.kill()
 }
 
 func (m *BrowserManager) ensureStarted() error {
@@ -343,14 +417,44 @@ func (m *BrowserManager) ensurePage() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
+	if m.browser == nil {
+		return errors.New("the browser ended unexpectedly: try again")
+	}
 	if m.page == nil {
-		page, err := m.browser.Page(proto.TargetCreateTarget{URL: "about:blank"})
+		page, err := m.newPage()
 		if err != nil {
 			return fmt.Errorf("create page: %w", err)
 		}
 		m.page = page
+		m.restoreKept(m.browser)
 	}
 	return nil
+}
+
+func (m *BrowserManager) newPage() (*rod.Page, error) {
+	page, err := m.browser.Page(proto.TargetCreateTarget{})
+	if err != nil || !m.headless {
+		return page, err
+	}
+	if err := focusPage(page); err != nil {
+		return nil, err
+	}
+	if m.userAgent != "" {
+		about, err := describeHeadless(m.browser, m.userAgent, m.Timeout())
+		if err == nil {
+			err = about.Call(page)
+		}
+		if err != nil {
+			m.logger.Warnf("sites can see that the browser is headless: %v", err)
+		}
+	}
+	if m.emulated, err = screenOverride(page); err != nil {
+		return nil, err
+	}
+	if m.emulated != nil {
+		err = page.SetViewport(m.emulated)
+	}
+	return page, err
 }
 
 func (m *BrowserManager) getPage() (*rod.Page, error) {
@@ -360,6 +464,26 @@ func (m *BrowserManager) getPage() (*rod.Page, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.page, nil
+}
+
+// showPage brings the page back in front of a tab it opened. A tab behind
+// another one is not painted, and a click or a picture waits for that without
+// end.
+func (m *BrowserManager) showPage() {
+	m.mu.Lock()
+	page := m.page
+	m.mu.Unlock()
+	if page == nil {
+		return
+	}
+	page = page.Timeout(5 * time.Second)
+	defer page.CancelTimeout()
+	// Only then: on the user's own screen it would take the focus every time.
+	if res, err := page.Eval(`() => document.hidden`); err == nil && res.Value.Bool() {
+		if err := (proto.PageBringToFront{}).Call(page); err != nil {
+			m.logger.Debugf("bring the page to the front: %v", err)
+		}
+	}
 }
 
 // Timeout returns the configured browser timeout.
@@ -424,7 +548,7 @@ func (m *BrowserManager) ResetSnapshot() {
 // newBrowserTool builds the tool definition using the snapshot/ref paradigm;
 // run executes one parsed call against whichever manager the caller picks.
 func newBrowserTool(run func(context.Context, browserParams) (tools.ToolResult, error)) *tools.Tool {
-	description := `Control a headless browser via accessibility snapshots and element refs. Navigate to URLs, read the snapshot YAML to find [ref=...] locators, then use click/fill/select/press with refs to interact. Each action auto-returns a fresh snapshot. login and sign_up use the user's saved logins without showing you a password; fill_card fills in the user's saved card without showing it to you. Read the browser skill (SKILL.md) for the full action and parameter reference.`
+	description := `Control a browser via accessibility snapshots and element refs. Navigate to URLs, read the snapshot YAML to find [ref=...] locators, then use click/fill/select/press with refs to interact. Each action auto-returns a fresh snapshot. login and sign_up use the user's saved logins without showing you a password; fill_card fills in the user's saved card without showing it to you. Read the browser skill (SKILL.md) for the full action and parameter reference.`
 
 	return &tools.Tool{
 		Name:        "browser",
@@ -451,7 +575,7 @@ func newBrowserTool(run func(context.Context, browserParams) (tools.ToolResult, 
 				"waitType": {"type": "string", "description": "Wait type: load or idle"},
 				"fullPage": {"type": "boolean", "description": "Capture full page screenshot"},
 				"returnPath": {"type": "boolean", "description": "Return file path instead of base64"},
-				"incognito": {"type": "boolean", "description": "Use incognito mode (default true). Only applies to start action."},
+				"incognito": {"type": "boolean", "description": "start: true opens the browser signed out everywhere and keeps no site signed in after it (default false)"},
 				"site": {"type": "string", "description": "find_login: web address to find saved logins for (default: the open page)"},
 				"name": {"type": "string", "description": "find_login: part of the login's name, username or site. find_card: part of the card's name"},
 				"item": {"type": "string", "description": "login, change_password, address, fill_card: the saved item, from find_login or find_card. Needed only when several match"},
@@ -531,7 +655,12 @@ type browserParams struct {
 // dispatchBrowserAction runs an action. What it returns holds no value that
 // foci typed; a screenshot is an image, blanked where it was taken.
 func dispatchBrowserAction(mgr *BrowserManager, p browserParams) (tools.ToolResult, error) {
+	mgr.showPage()
+	mark := mgr.typing.read()
 	res, err := runBrowserAction(mgr, p)
+	if p.Action != "start" && p.Action != "close" && mgr.typing.since(mark) {
+		return tools.ToolResult{}, errTyping
+	}
 	if p.Action == "screenshot" && err == nil {
 		return res, nil
 	}
