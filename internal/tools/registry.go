@@ -24,6 +24,12 @@ type ToolResult struct {
 	// JSONL) for a --json caller (#1215). When a --json call returns a result
 	// without it, the exec bridge wraps Text as {"result": ...} instead.
 	JSON bool
+	// Image marks Text as an encoded picture and the path it is saved at. It
+	// is not redacted: a short secret can be in encoded data by chance.
+	Image bool
+	// FileRedacted says that the tool has redacted ResultFile itself; else
+	// Tool.Call does it.
+	FileRedacted bool
 }
 
 // TextResult creates a ToolResult with only text (no extra blocks).
@@ -104,7 +110,16 @@ type Tool struct {
 // tool panic on a goroutine with no recover kills foci-gw and every session
 // it hosts, where the right outcome is one failed tool call. Panics in
 // goroutines a tool starts itself are not covered and need their own recover.
-func (t *Tool) Call(ctx context.Context, params json.RawMessage) (res ToolResult, err error) {
+//
+// It is also where the secret values are taken out of every tool's result,
+// error and result file (SetRedactor).
+func (t *Tool) Call(ctx context.Context, params json.RawMessage) (ToolResult, error) {
+	res, err := t.execute(ctx, params)
+	return redactOutcome(t.Name, res, err)
+}
+
+// execute is Execute without its panics.
+func (t *Tool) execute(ctx context.Context, params json.RawMessage) (res ToolResult, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			toolLog.Errorf("tool %s panicked: %v\n%s", t.Name, r, debug.Stack())

@@ -66,9 +66,11 @@ api_key = "agentover01"
 		t.Error("view RedactionValues() is missing the unrestricted global custom.api_key")
 	}
 
-	// Store.Redact is untouched by this change: it keeps scrubbing exactly
-	// valuesFor's set — for the root the globals, NOT the agent tables.
-	if out := s.Redact("x agentover01 globalval01 y"); out != "x agentover01 [REDACTED] y" {
-		t.Error("root Redact() deviated from its valuesFor-derived behaviour — custom.api_key's value must be replaced and agents.worker.custom.api_key's value must survive")
+	// Redact has one list for the whole gateway (#3584): another agent's
+	// override is hidden too, whatever Store is asked.
+	for name, store := range map[string]*Store{"root": s, "view": s.ForAgent("other")} {
+		if out := store.Redact("x agentover01 globalval01 y"); out != "x [REDACTED] [REDACTED] y" {
+			t.Errorf("%s Redact() = %q", name, out)
+		}
 	}
 }

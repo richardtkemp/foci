@@ -389,7 +389,7 @@ func TestKillEndsWhatACrashedProgramLeft(t *testing.T) {
 		}
 		return ""
 	})
-	p, err := startProcess("/bin/sh", []string{"-c", "sleep 600 >/dev/null 2>&1 & echo $!; wait"}, nil, number, nil)
+	p, err := startProcess("/bin/sh", []string{"-c", "sleep 600 >/dev/null 2>&1 & echo $!; wait"}, nil, nil, number, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -12,6 +12,9 @@ import (
 // Tools call Notify() with the originating session key and a formatted
 // message; routing is handled centrally instead of per-tool.
 //
+// What it delivers did not come back through Tool.Call, so it is redacted here
+// (SetRedactor).
+//
 // It also tracks pending async results per session so that compaction
 // can be deferred until all outstanding results have been delivered.
 type AsyncNotifier struct {
@@ -114,7 +117,7 @@ func (n *AsyncNotifier) InjectToAgentTakenThen(targetSession, message, trigger s
 		taken = func() {}
 	}
 	if n.thenFn != nil {
-		n.thenFn(targetSession, message, trigger, taken, done)
+		n.thenFn(targetSession, redactText(message), trigger, taken, done)
 		return
 	}
 	taken()
@@ -264,5 +267,5 @@ func (n *AsyncNotifier) inject(targetSession, message, replyToSession, trigger s
 	if n == nil || n.fn == nil {
 		return
 	}
-	n.fn(targetSession, message, replyToSession, trigger, origin)
+	n.fn(targetSession, redactText(message), replyToSession, trigger, origin)
 }

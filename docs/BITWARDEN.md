@@ -54,7 +54,9 @@ Off by default. Switch it on with `logins = true` under `[browser]`, for every a
   to the trash. A site you already have a login for is refused, unless the agent says that you asked for a
   second account.
 - **What the agent sees.** Values that foci typed are replaced by `[hidden]` in everything the browser tool
-  returns, and blanked in screenshots and PDFs, also on later pages. No script of the agent runs in a page
+  returns, and blanked in screenshots and PDFs, also on later pages. Every other foci tool, of every agent, hides
+  the passwords, codes and cards that foci used since it started, as `[REDACTED]`: see
+  [Where output is redacted](SECRETS.md#where-output-is-redacted). No script of the agent runs in a page
   that foci filled, and foci fills no page a script of the agent ran in, until it is loaded again.
 
 ### Staying signed in
@@ -87,9 +89,17 @@ total there. Tap the picture to see it large. You can approve only once the pict
   cardholder's name is not hidden.
 - The app must be new enough to show the picture. With only older ones, the agent gets an error and nothing is typed.
 
-The browser itself runs as the foci user, like the agent. An agent that attacks the browser process from its
-shell could read what was typed there, and take over the sites it is signed in to: the login or card in use and the agent's
-kept sites, not the rest of the vault.
+The browser takes commands only from foci, through a private connection: no port is open that another program could
+use. But it runs as the foci user, like the agent, and a program of the same user can still:
+
+- read the files of the browser's temporary profile, which hold the cookies of the sites it is signed in to;
+- on Linux, read the key of the browser's virtual screen, and with it see the screen and type;
+- ask the browser to open an address, or end it.
+
+So an agent that attacks the browser from its shell could see what is on the screen, such as a card number while it is
+filled in, and take over the sites it is signed in to: the login or card in use and the agent's kept sites, not the rest
+of the vault. The memory of the browser is closed to it on Linux while `kernel.yama.ptrace_scope` is 1 or more, and on
+macOS with Google Chrome, which is signed with the hardened runtime. The Chromium that foci downloads by itself is not.
 
 ## Who can read what
 

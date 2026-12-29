@@ -2,17 +2,14 @@ package browser
 
 import (
 	"cmp"
-	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
-	"net/url"
 	"slices"
 	"strings"
 	"sync"
 	"unicode"
 
+	"foci/internal/secrets"
 	"foci/internal/tools"
 
 	"github.com/go-rod/rod"
@@ -20,13 +17,16 @@ import (
 )
 
 // hide.go keeps the values foci typed out of everything the tool returns
-// (#3571). Three layers:
+// (#3571). The gateway's redaction list (secrets/redact.go) takes the same
+// values, and those of secrets.toml, out of the output of every tool. In the
+// browser's own there are three layers more:
 //
 //   - the snapshot engine prints no value of a password field, nor of a field
 //     foci filled (hiddenMark), whatever the page made of it;
 //   - every text and error leaves through BrowserManager.redact, which replaces
 //     the values wherever they turn up later (shown by the page, in an address);
-//   - a screenshot or PDF is taken with the elements that show one blanked.
+//   - a screenshot or PDF is taken with the elements that show one, or a value
+//     of the gateway's list, blanked.
 //
 // A script could return a value in another form, so evaluate is refused in a
 // document foci filled, and foci does not fill a document a script ran in.
@@ -71,25 +71,8 @@ func (s *secretSet) clear() {
 	s.values, s.patterns = nil, nil
 }
 
-// spellings is v in the forms a page address, JSON, YAML or HTML gives it.
-func spellings(v string) []string {
-	quote := func(escapeHTML bool) string {
-		var b strings.Builder
-		e := json.NewEncoder(&b)
-		e.SetEscapeHTML(escapeHTML)
-		_ = e.Encode(v) // a string always encodes
-		return strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(b.String()), `"`), `"`)
-	}
-	query := url.QueryEscape(v)
-	// encodeURIComponent leaves these as they are.
-	component := strings.NewReplacer("+", "%20", "%21", "!", "%27", "'", "%28", "(", "%29", ")", "%2A", "*").Replace(query)
-	return []string{
-		v, quote(false), quote(true), strings.ReplaceAll(v, "'", "''"), html.EscapeString(v),
-		query, component, url.PathEscape(v), url.UserPassword("", v).String()[1:],
-		base64.StdEncoding.EncodeToString([]byte(v)), base64.RawStdEncoding.EncodeToString([]byte(v)),
-		base64.URLEncoding.EncodeToString([]byte(v)), base64.RawURLEncoding.EncodeToString([]byte(v)),
-	}
-}
+// spellings is v in the forms a page can give it.
+func spellings(v string) []string { return secrets.Spellings(v) }
 
 // secrets is every value typed in this browser, and every password and card
 // number typed in any browser of the agent.
@@ -245,6 +228,9 @@ func (m *BrowserManager) takePicture(page *rod.Page, take func() error) error {
 		return nil
 	}
 	values, patterns := m.secrets()
+	if m.pictureSecrets != nil {
+		values = append(values, m.pictureSecrets()...)
+	}
 	if len(values)+len(patterns) == 0 {
 		return take()
 	}
@@ -415,8 +401,12 @@ func nodesShowing(snap *proto.DOMSnapshotCaptureSnapshotResult, secrets []string
 				continue
 			}
 			for _, name := range []string{"placeholder", "alt", "value", "label"} {
+				if attrs[name] == "" {
+					continue
+				}
+				shown := squeeze(attrs[name])
 				for _, w := range wanted {
-					if strings.Contains(squeeze(attrs[name]), w) {
+					if strings.Contains(shown, w) {
 						hit(id)
 					}
 				}

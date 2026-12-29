@@ -9,7 +9,7 @@ Tools are Go functions registered at compile time. No dynamic loading, no plugin
 | `read` | Read file contents with line numbers (truncates at 2000 lines). PDFs are returned as native document content blocks (base64-encoded, ≤32MB). |
 | `write` | Create or overwrite files. |
 | `edit` | Find-and-replace in files. `old_string` must be unique. Syntax validation for `.json`, `.toml`, `.go`, `.yaml`/`.yml`, `.xml`, `.py`, `.sh`/`.bash` — rejects edits that would break a valid file. |
-| `shell` | Run shell commands via `sh -c` with process group kill on timeout. Output redacted for secrets. Supports `background: true` for daemons and auto-background for long-running commands. `{{secret:}}` templates are blocked (use `http_request`). |
+| `shell` | Run shell commands via `sh -c` with process group kill on timeout. Output redacted for secrets, also in the file a long one overflows to. Supports `background: true` for daemons and auto-background for long-running commands. `{{secret:}}` templates are blocked (use `http_request`). |
 | `web_search` | Search the web. Default: Anthropic server-side tool (`search_provider = "anthropic"`). Fallback: Brave Search API (`search_provider = "brave"`). |
 | `web_fetch` | Fetch web page content. Two providers: `"builtin"` (default) — client-side HTTP GET with readability extraction, goes through tool result guard and auto-summarise; reads at most `web_fetch_max_bytes` of the response and notes in the result when it cut one. `"anthropic"` — server-side fetch, bypasses guard/summarise. Set via `fetch_provider` in config. |
 | `memory_search` | FTS5 full-text search over memory files + conversation history (porter stemming, memory weighted 2x, sort by relevance or recency). |

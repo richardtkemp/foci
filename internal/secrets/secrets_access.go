@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
-	"sort"
 	"strconv"
 	"strings"
 	"syscall"
@@ -273,43 +272,18 @@ func (s *Store) RemoveAllowedInBody(section, key string) (bool, error) {
 	return removed, nil
 }
 
-// Redact replaces any occurrence of a secret value in text with [REDACTED].
-// Longer values are checked first to avoid partial matches. The values are
-// the current ones (a value added or changed since startup is redacted too).
-func (s *Store) Redact(text string) string {
-	vals := s.src.current().valuesFor(s.agentID)
-	if len(vals) == 0 {
-		return text
-	}
-
-	// Sort values by length descending so longer secrets are redacted first
-	redactable := make([]string, 0, len(vals))
-	for _, v := range vals {
-		// Very short values and placeholders ("none", "n/a", #3461) would
-		// rewrite ordinary text, so they are not redacted.
-		if len(v) >= 4 && !IsPlaceholderValue(v) {
-			redactable = append(redactable, v)
-		}
-	}
-	sort.Slice(redactable, func(i, j int) bool {
-		return len(redactable[i]) > len(redactable[j])
-	})
-
-	for _, v := range redactable {
-		text = strings.ReplaceAll(text, v, "[REDACTED]")
-	}
-	return text
-}
-
 // RedactionValues returns the current secret values to scrub from anything
 // exported out of the process, from one snapshot of the live file (one
 // current() per call, like every other read). The root store gets every
 // value in the file — the globals plus every [agents.<id>.*] table; a
 // per-agent view gets only the values that view can already see (its Redact
 // set), never another agent's overrides. Returns a fresh slice the caller
-// may keep. Placeholder values ("none", "n/a", ...) are left out (#3461).
+// may keep. The passwords and card numbers used from Bitwarden are in every
+// Store's (redact.go). Placeholder values ("none", "n/a", ...) are left out
+// (#3461).
 func (s *Store) RedactionValues() []string {
 	vals := s.src.current().redactionValuesFor(s.agentID)
+	vals = append(vals, s.src.used.exported()...)
 	out := vals[:0]
 	for _, v := range vals {
 		if !IsPlaceholderValue(v) {

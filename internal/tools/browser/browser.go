@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -56,9 +55,11 @@ type BrowserManager struct {
 	// can show one again in a later browser.
 	passwords *secretSet
 	codes     secretSet
-	docs      docMarks
-	logins    loginState
-	typing    typingMark
+	// pictureSecrets is the values of the gateway's redaction list; nil: none.
+	pictureSecrets func() []string
+	docs           docMarks
+	logins         loginState
+	typing         typingMark
 }
 
 // NewBrowserManager creates a new browser manager with the given config.
@@ -85,6 +86,9 @@ func baseLauncher(headless bool) *launcher.Launcher {
 	// The new headless mode is the browser itself without its window. The old
 	// one, which older versions run by default, is another program.
 	l := launcher.New().HeadlessNew(headless)
+	// Commands come through a private connection (pipe.go), not a port that
+	// every program on the host can use.
+	l = l.Delete("remote-debugging-port").Set("remote-debugging-pipe")
 	size := fmt.Sprintf("%d,%d", screenWidth, screenHeight)
 	l = l.Set("window-position", "0,0").Set("window-size", size)
 	if headless {
@@ -266,25 +270,13 @@ func (m *BrowserManager) Start() (err error) {
 		}
 	}
 
-	out := newOutput(func(s string) string {
-		if at := debugAddress.FindStringSubmatch(s); at != nil {
-			return at[1]
-		}
-		return ""
-	})
-	if m.proc, err = startProcess(bin, l.FormatArgs(), env, out, out); err != nil {
-		return fmt.Errorf("launch browser: %w", err)
-	}
-	address, err := out.ready(m.proc, startTimeout)
-	if err != nil {
-		return fmt.Errorf("launch browser: %w", err)
-	}
-	url, err := launcher.ResolveURL(address)
+	proc, client, err := startBrowser(bin, l.FormatArgs(), env)
+	m.proc = proc
 	if err != nil {
 		return fmt.Errorf("launch browser: %w", err)
 	}
 
-	browser := rod.New().ControlURL(url)
+	browser := rod.New().Client(client)
 	if err := browser.Connect(); err != nil {
 		return fmt.Errorf("connect to browser: %w", err)
 	}
@@ -317,9 +309,6 @@ func (m *BrowserManager) where() string {
 	}
 	return "a window"
 }
-
-// debugAddress finds where the browser takes commands in what it prints.
-var debugAddress = regexp.MustCompile(`ws://([^/\s]+)/`)
 
 // afterCrash cleans up when the browser ends by itself. The next call then
 // starts a new one.

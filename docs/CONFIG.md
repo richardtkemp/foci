@@ -2449,7 +2449,7 @@ allowed_hosts = ["api.fotini.com"]
 
 In this example, agent `fotini` sees `custom.github_token = "ghp_fotini_account"` (override) and inherits `custom.allowed_hosts` from the global section. It also gets the additional `myapi.token` secret. Other agents see the global `ghp_default` value and do not see `myapi.token`.
 
-Per-agent scoping applies to: exec `{{secret:NAME}}` templates, `http_request` secret resolution, output redaction, and system prompt secret names. Built-in credential resolution (anthropic.api_key, telegram bot tokens, brave API key) remains global — these are process-wide settings.
+Per-agent scoping applies to: exec `{{secret:NAME}}` templates, `http_request` secret resolution, and system prompt secret names. Built-in credential resolution (anthropic.api_key, telegram bot tokens, brave API key) remains global — these are process-wide settings. Output redaction is not scoped: it has one list for all agents (see [SECRETS.md](SECRETS.md#where-output-is-redacted)).
 
 ---
 

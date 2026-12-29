@@ -313,32 +313,47 @@ Several additional layers provide redundancy:
 
 ### Where output is redacted
 
-Redaction runs on specific paths, not on all output.
+The gateway has **one redaction list** for all agents. A value on it is replaced by `[REDACTED]` in the output of every foci tool, on every backend. The list holds:
+
+- every value in `secrets.toml`, as the file is now: the global values and every `[agents.<id>.*]` table, also those of another agent;
+- every password, two-step code and card that foci took from [your Bitwarden](BITWARDEN.md), or saved there, since the gateway started.
+
+| Value | Where it is hidden |
+|---|---|
+| `secrets.toml`, 8 characters or more | Everywhere, also as JSON, HTML, an address or base64 gives it. |
+| `secrets.toml`, 4 to 7 characters | Everywhere, as it is written. A shorter value is not hidden, nor a placeholder such as `none` or `unset`. |
+| Bitwarden password, 8 characters or more | Everywhere, in the same forms. |
+| Bitwarden password of 4 to 7 characters, or of digits only | Where it stands alone, not inside a longer word or number. |
+| Bitwarden password of fewer than 4 characters or 6 digits, a placeholder, or a word such as `password` | Only by the browser tool. |
+| Two-step code | Where it stands alone, for 10 minutes. After that no site takes it, and it is a number like any other. |
+| Card number | Everywhere, with any separators. |
+| Card code and expiry date | Only after their name (`cvc: 123`, `expires 03/29`). The browser tool hides more in its own pages. |
 
 **Redacted:**
 
 | Path | What is scrubbed |
 |---|---|
-| API-backend agents | Each tool result and tool error, before it goes to the model (`agent.Redact`, in `internal/agent/turn_api_tools.go`). |
-| `shell` tool | The inline output. The tool scrubs it itself. |
-| `http_request`, on any backend | The inline body, the header block, the spill file and a text body saved with `save_to`. A binary body that holds a secret value is not saved: the request fails instead. Binary bytes are saved exactly as received otherwise. A body over the inline limit spills. Over the exec bridge, `foci-call` streams this file to stdout. A secret that the `http_max_spill_bytes` or `max_response_bytes` cap cuts in two leaves its first part in the result, inline or in the file: the scrub matches whole values only. |
+| Every foci tool, on any backend | The result and the error of each call (`Tool.Call`): the tool calls of API-backend agents and spawns, the `foci_*` shell functions of a delegated backend, `foci run` scripts, live calls. An encoded picture is not text and stays as it is. |
+| A result that comes later | The message, for example a background `shell` command, `http_request` or spawn (`AsyncNotifier`). |
+| Files that foci writes for a large result | The `shell` and `http_request` spill files, the tool-result guard file (`tool-result-*`), a spawn's `spawn-result-*` and the exec bridge's oversize file. A spill file that cannot be scrubbed is removed, and the call fails. |
+| `http_request` `save_to` | A text body is scrubbed. Binary bytes are saved exactly as received, but the request fails if they hold a value that is hidden everywhere. |
+| Screenshots and PDFs of the browser tool | The elements that show a value of 8 characters or more are blanked. |
 | `!command` typed in chat | The command text, the output, and the file that holds the full output. |
 | App tool-call display | Arguments and results in the `tool.call` frames, on any backend. This also removes generic credential shapes. It changes what the user sees, not what the model sees. |
-| Exported traces | Each exported field, with the current secret values and generic credential shapes. |
+| Exported traces | Each exported field, with the values of 8 characters or more and generic credential shapes. |
 
-Each of these scrubs secret values. Only the last two also match generic shapes such as a `ghp_` token.
+Only the last two also match generic shapes such as a `ghp_` token.
 
 **Not redacted:**
 
 | Path | What the agent gets |
 |---|---|
 | A delegated backend's own tools (Claude Code `Bash` and `Read`, for example) | The raw output. No foci code in `internal/delegator` rewrites it, and no foci `PostToolUse` hook changes it. |
-| `foci_*` shell functions on a delegated backend | The tool's raw result. The exec bridge has no redaction step, so only `http_request` scrubs anything, and only its own output. Tool errors pass through the bridge unscrubbed. |
-| `shell` spill file | The raw output, in the file. |
-| Tool-result guard file (`tool-result-*`) | The result as the tool returned it. The guard writes the file before `agent.Redact` runs. |
-| Exec bridge oversize file | The tool's raw text. The bridge writes this file when a result is too large for the socket. |
+| A value in another form | The scrub looks for whole values in the forms above. A value that a script reversed or cut up passes, and so does the first part of one that the `http_max_spill_bytes` or `max_response_bytes` cap cuts in two. |
 
-An agent can read each of these files. Do not rely on redaction to keep a value from an agent on these paths. The boundaries are the OS group-drop and `IsBlockedPath`, which stop the agent reading `secrets.toml`, and domain locking, which limits where a secret can go.
+An agent can read each of these. Do not rely on redaction to keep a value from an agent. The boundaries are the OS group-drop and `IsBlockedPath`, which stop the agent reading `secrets.toml`, and domain locking, which limits where a secret can go.
+
+A value in `secrets.toml` that is not secret, such as a user name or an email address, is hidden too. Agents then see `[REDACTED]` in its place in all foci tools.
 
 ### Why encoding attacks don't work
 

@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -366,13 +367,19 @@ func processHTTPResponse(sessionKey string, resp *http.Response, reqURL, method,
 	// printed raw. extraRedact carries request-derived secret forms the store
 	// cannot know, such as an encoded basic_auth credential (#2141).
 	redactSecrets := func(s string) string {
-		if store != nil {
-			s = store.Redact(s)
-		}
+		// First, because the encoded form of a secret can be a part of one.
 		for _, v := range extraRedact {
 			s = strings.ReplaceAll(s, v, "[REDACTED]")
 		}
+		if store != nil {
+			s = store.Redact(s)
+		}
 		return s
+	}
+
+	holdsSecret := func(data string) bool {
+		return store != nil && store.HoldsSecret(data) ||
+			slices.ContainsFunc(extraRedact, func(v string) bool { return strings.Contains(data, v) })
 	}
 
 	// Format the response header block: every header the server sent, sorted by
@@ -456,11 +463,10 @@ func processHTTPResponse(sessionKey string, resp *http.Response, reqURL, method,
 		// agent can read it. Text is scrubbed. Binary data cannot be scrubbed
 		// without corrupting it, so a binary body that holds a secret value is
 		// refused and nothing is written. The error names no value.
-		if scrubbed := redactSecrets(string(saveData)); scrubbed != string(saveData) {
-			if binary {
-				return ToolResult{}, fmt.Errorf("response not saved: the binary body contains a configured secret value, and binary data cannot be redacted without corrupting it")
-			}
-			saveData = []byte(scrubbed)
+		if !binary {
+			saveData = []byte(redactSecrets(string(saveData)))
+		} else if holdsSecret(string(saveData)) {
+			return ToolResult{}, fmt.Errorf("response not saved: the binary body contains a configured secret value, and binary data cannot be redacted without corrupting it")
 		}
 
 		if autoSave {
@@ -573,6 +579,7 @@ func processHTTPResponse(sessionKey string, resp *http.Response, reqURL, method,
 	if sw.Spilled() {
 		result.ResultFile = sw.FilePath() // scrubbed body on disk; full content for the agent / pipe
 		result.ResultSize = sw.Total()
+		result.FileRedacted = true
 	}
 	return result, nil
 }

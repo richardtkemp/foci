@@ -777,7 +777,7 @@ func readFakeBrowserRecord(t *testing.T, record string) (pid int, userDataDir st
 // cannot clean it up, since it returns early when no browser connected.
 func TestBrowserStartLaunchFailureCleansUp(t *testing.T) {
 	t.Parallel()
-	bin, record := fakeBrowser(t, "fake chromium: no debug url", "exit 1")
+	bin, record := fakeBrowser(t, "fake chromium: no luck", "exit 1")
 	mgr := NewBrowserManager(&config.ResolvedBrowser{
 		Headless:       config.Ptr(true),
 		TimeoutSec:     10,
@@ -785,8 +785,8 @@ func TestBrowserStartLaunchFailureCleansUp(t *testing.T) {
 	}, 0640)
 	t.Cleanup(func() { mgr.Stop() })
 
-	if err := mgr.Start(); err == nil {
-		t.Fatal("Start succeeded with a browser that exits without a debug URL")
+	if err := mgr.Start(); err == nil || !strings.Contains(err.Error(), "it ended at once: fake chromium: no luck") {
+		t.Fatalf("Start = %v, want that the browser ended, and what it said", err)
 	}
 	_, dir := readFakeBrowserRecord(t, record)
 	if _, err := os.Stat(dir); !errors.Is(err, fs.ErrNotExist) {
@@ -802,28 +802,14 @@ func TestBrowserStartLaunchFailureCleansUp(t *testing.T) {
 // kills the launched process and removes the owned profile dir (foci_todo
 // #2090).
 func TestBrowserStartConnectFailureCleansUp(t *testing.T) {
-	// Serves the /json/version lookup that go-rod resolves the debug URL
-	// through, but refuses the websocket upgrade, so only Connect fails.
 	t.Parallel()
-	var srv *httptest.Server
-	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/json/version" {
-			http.NotFound(w, r)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		fmt.Fprintf(w, `{"webSocketDebuggerUrl":"ws://%s/devtools/browser/fake"}`, srv.Listener.Addr())
-	}))
-	t.Cleanup(srv.Close)
-	listening := fmt.Sprintf("DevTools listening on ws://%s/devtools/browser/fake", srv.Listener.Addr())
-
-	// exec keeps the recorded pid; the sleep outlives the test, so the process
-	// is gone only if Start killed it.
-	bin, record := fakeBrowser(t, listening, "exec sleep 600")
+	// It refuses the first command. exec keeps the recorded pid; the sleep
+	// outlives the test, so the process is gone only if Start killed it.
+	bin, record := fakeBrowser(t, "fake chromium", `printf '{"id":1,"error":{"code":1,"message":"not today"}}\0' >&4; exec sleep 600`)
 	mgr := NewBrowserManager(&config.ResolvedBrowser{Headless: config.Ptr(true), TimeoutSec: 10, ExecutablePath: bin}, 0640)
 	t.Cleanup(func() { mgr.Stop() })
-	if err := mgr.Start(); err == nil {
-		t.Fatal("Start succeeded although the connect failed")
+	if err := mgr.Start(); err == nil || !strings.Contains(err.Error(), "not today") {
+		t.Fatalf("Start = %v, want the browser's refusal", err)
 	}
 	pid, dir := readFakeBrowserRecord(t, record)
 	if state := procState(pid); stillRunning(state) {

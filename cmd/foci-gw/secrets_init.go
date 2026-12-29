@@ -25,6 +25,8 @@ func initSecrets(configPath string, cfg *config.Config) secretsResult {
 		mainLog.Infof("loaded %d secrets: %v", len(names), names)
 	}
 
+	tools.SetRedactor(store.Redact)
+
 	// Startup security checks for secrets.toml
 	if !cfg.SkipSecurityChecks {
 		if warnings := store.CheckSecurity(); len(warnings) > 0 {

@@ -227,7 +227,11 @@ var toolTable = []toolEntry{
 		build: func(d *toolDeps) *tools.Tool {
 			bc := d.p.resolved.Browser // static-cfg:ignore: see comment above
 			fileMode, _ := config.ParseFileMode(d.p.cfg.FileMode)
-			return browser.NewSessionBrowserTool(browser.NewSessionPool(&bc, fileMode, browserLogins(d.p.resolvedLive, d.notifier)))
+			pool := browser.NewSessionPool(&bc, fileMode, browserLogins(d.p.resolvedLive, d.notifier, d.p.store))
+			if d.p.store != nil {
+				pool.PictureSecrets = d.p.store.PictureSecrets
+			}
+			return browser.NewSessionBrowserTool(pool)
 		}},
 
 	{name: "read", paths: pathAPI, build: func(d *toolDeps) *tools.Tool {

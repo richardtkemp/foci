@@ -30,6 +30,10 @@ type SessionPool struct {
 
 	passwords *secretSet
 	logins    *Logins // nil: no vault on this gateway
+
+	// PictureSecrets is the gateway's redaction list, for pictures: text is
+	// redacted where every tool's is (tools.SetRedactor). nil: none.
+	PictureSecrets func() []string
 }
 
 type poolEntry struct {
@@ -61,7 +65,7 @@ func (p *SessionPool) acquire(key string) *BrowserManager {
 	e := p.entries[key]
 	if e == nil {
 		mgr := NewBrowserManager(p.cfg, p.fileMode)
-		mgr.passwords = p.passwords
+		mgr.passwords, mgr.pictureSecrets = p.passwords, p.PictureSecrets
 		if k, err := session.ParseSessionKey(key); err == nil && p.logins != nil {
 			mgr.keeper = &keeper{vault: p.logins.Vault, enabled: p.logins.Enabled, agent: k.AgentID}
 		}

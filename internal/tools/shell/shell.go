@@ -3,6 +3,7 @@ package shell
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -187,13 +188,15 @@ func execDirect(ctx context.Context, cmd, displayCmd string, timeout time.Durati
 	}
 
 	if outputMode == "separated" {
+		lost := scrubSpills(store, out.stdout, out.stderr)
 		result := tools.TextResult(formatSeparatedResult(out.stdout.String(), out.stderr.String(), out.err, store))
-		applySpillResult(&result, out.stdout, out.stderr, nil)
-		return result, nil
+		applySpillResult(&result, store, out.stdout, out.stderr, nil)
+		return result, lost
 	}
+	lost := scrubSpills(store, out.combined)
 	result := tools.TextResult(formatResult(out.combined.String(), out.err, ctx, timeout, displayCmd, store))
-	applySpillResult(&result, nil, nil, out.combined)
-	return result, nil
+	applySpillResult(&result, store, nil, nil, out.combined)
+	return result, lost
 }
 
 // runOutput is what runForeground captured: the spill writers for the output
@@ -344,15 +347,16 @@ func execWithAutoBackground(ctx context.Context, cmd, displayCmd string, timeout
 		close(signal)
 	}()
 
-	formatExecResult := func() tools.ToolResult {
+	formatExecResult := func() (tools.ToolResult, error) {
+		lost := scrubSpills(store, stdoutSpill, stderrSpill, combinedSpill)
 		if outputMode == "separated" {
 			result := tools.TextResult(formatSeparatedResult(stdoutSpill.String(), stderrSpill.String(), cmdErr, store))
-			applySpillResult(&result, stdoutSpill, stderrSpill, nil)
-			return result
+			applySpillResult(&result, store, stdoutSpill, stderrSpill, nil)
+			return result, lost
 		}
 		result := tools.TextResult(formatResult(combinedSpill.String(), cmdErr, cmdCtx, timeout, displayCmd, store))
-		applySpillResult(&result, nil, nil, combinedSpill)
-		return result
+		applySpillResult(&result, store, nil, nil, combinedSpill)
+		return result, lost
 	}
 
 	return tools.RunInBackground(ctx, tools.BackgroundParams{
@@ -365,10 +369,13 @@ func execWithAutoBackground(ctx context.Context, cmd, displayCmd string, timeout
 			if bridge != nil {
 				bridge.Close()
 			}
-			return formatExecResult(), nil
+			return formatExecResult()
 		},
 		NotifyMessage: func() string {
-			result := formatExecResult()
+			result, lost := formatExecResult()
+			if lost != nil {
+				return fmt.Sprintf("[EXEC RESULT] Command completed:\n$ %s\n\nError: %v", displayCmd, lost)
+			}
 			return fmt.Sprintf("[EXEC RESULT] Command completed:\n$ %s\n\n%s", displayCmd, result.Text)
 		},
 		Cleanup: func() {
@@ -487,10 +494,32 @@ func startPipeReaders(stdout, stderr io.ReadCloser, outputMode string, spillThre
 	return
 }
 
+// scrubSpills takes the secret values out of the files the output overflowed
+// to: an agent reads them. A file that cannot be scrubbed is removed.
+func scrubSpills(store *secrets.Store, spills ...*spill.Writer) error {
+	if store == nil {
+		return nil
+	}
+	var failed error
+	for _, w := range spills {
+		if !w.Spilled() {
+			continue
+		}
+		_ = w.Close()
+		if err := spill.ScrubFile(w.FilePath(), store.Redact); err != nil {
+			execLog.Errorf("scrub saved output %s: %v", w.FilePath(), err)
+			w.Cleanup()
+			failed = errors.New("the command ran, but its output could not be redacted, so it was removed")
+		}
+	}
+	return failed
+}
+
 // applySpillResult sets ResultFile and ResultSize on the tools.ToolResult if any
 // spill.Writer overflowed to disk. For separated mode, pass stdoutSpill and
 // stderrSpill (the combined one is ignored); for combined mode, pass combinedSpill.
-func applySpillResult(result *tools.ToolResult, stdoutSpill, stderrSpill, combinedSpill *spill.Writer) {
+func applySpillResult(result *tools.ToolResult, store *secrets.Store, stdoutSpill, stderrSpill, combinedSpill *spill.Writer) {
+	result.FileRedacted = store != nil // scrubSpills
 	if combinedSpill != nil && combinedSpill.Spilled() {
 		result.ResultFile = combinedSpill.FilePath()
 		result.ResultSize = combinedSpill.Total()

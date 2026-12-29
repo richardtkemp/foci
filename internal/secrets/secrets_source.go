@@ -219,9 +219,8 @@ func (st *fileState) namesFor(agentID string) []string {
 	return names
 }
 
-// valuesFor returns every secret value visible to agentID — the inputs to
-// Redact. The root sees all global values; a view sees its permitted globals
-// plus its own overrides.
+// valuesFor returns every secret value visible to agentID. The root sees all
+// global values; a view sees its permitted globals plus its own overrides.
 func (st *fileState) valuesFor(agentID string) []string {
 	var out []string
 	if agentID == "" {
@@ -282,6 +281,9 @@ type source struct {
 	warned    fileStamp  // last failed observation (valid when warnedSet)
 	warnedSet bool
 	blocked   []string
+
+	used  usedSecrets // redact.go
+	ready *redaction  // the list as last used; guarded by used.mu
 }
 
 // current returns the fileState a read should be answered from, re-reading

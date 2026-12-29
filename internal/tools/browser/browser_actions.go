@@ -404,7 +404,7 @@ func browserScreenshot(mgr *BrowserManager, p browserParams) (tools.ToolResult, 
 	}
 
 	b64 := base64.StdEncoding.EncodeToString(buf)
-	return tools.ToolResult{Text: fmt.Sprintf("Screenshot saved to: %s\n\nBase64:\n%s", path, b64)}, nil
+	return tools.ToolResult{Text: fmt.Sprintf("Screenshot saved to: %s\n\nBase64:\n%s", path, b64), Image: true}, nil
 }
 
 func browserPDF(mgr *BrowserManager) (tools.ToolResult, error) {

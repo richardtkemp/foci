@@ -11,6 +11,7 @@ import (
 	"foci/internal/fap"
 	"foci/internal/platform"
 	"foci/internal/question"
+	"foci/internal/secrets"
 	"foci/internal/tools"
 	"foci/internal/tools/browser"
 )
@@ -69,9 +70,9 @@ func bitwardenChoices(d bitwarden.Dialog) ([]platform.ButtonChoice, *fap.ValueIn
 // browserLogins connects one agent's browser tool to the vault (#3571).
 // Approvals go to the foci app only, like a secrets request: the app is the
 // user's own.
-func browserLogins(live *config.LiveValue[*config.ResolvedAgentConfig], notifier *tools.AsyncNotifier) *browser.Logins {
+func browserLogins(live *config.LiveValue[*config.ResolvedAgentConfig], notifier *tools.AsyncNotifier, store *secrets.Store) *browser.Logins {
 	return &browser.Logins{
-		Vault:   gwVault,
+		Vault:   hidingVault(gwVault, store),
 		Enabled: func() bool { return live.Load().Browser.Logins },
 		Timeout: func() time.Duration { return live.Load().Browser.LoginApprovalTimeout },
 		Present: func(a browser.Approval) error { return app.PresentAppPrompt(loginPrompt(a)) },

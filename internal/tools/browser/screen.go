@@ -98,7 +98,7 @@ func tryScreen(dir string, more []string) (*virtualScreen, error) {
 	})
 	messages := newOutput(nil)
 	proc, err := startProcess(bin, append([]string{"-displayfd", "1", "-auth", keyFile, "-nolisten", "tcp",
-		"-screen", "0", fmt.Sprintf("%dx%dx24", screenWidth, screenHeight)}, more...), nil, number, messages)
+		"-screen", "0", fmt.Sprintf("%dx%dx24", screenWidth, screenHeight)}, more...), nil, nil, number, messages)
 	if err != nil {
 		return nil, fmt.Errorf("start Xvfb: %w", err)
 	}

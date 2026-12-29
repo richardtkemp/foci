@@ -6,6 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"syscall"
@@ -31,12 +33,19 @@ type process struct {
 	exited <-chan struct{}
 }
 
-// startProcess runs bin with env added to foci's own environment.
-func startProcess(bin string, args, env []string, stdout, stderr io.Writer) (*process, error) {
+// startProcess runs bin with env added to foci's own environment. A nil stdin
+// is empty.
+func startProcess(bin string, args, env []string, stdin *os.File, stdout, stderr io.Writer) (*process, error) {
 	ctx := context.Background()
+	setUp := func(cmd *exec.Cmd) {
+		cmd.Env, cmd.Stdout, cmd.Stderr = append(cmd.Env, env...), stdout, stderr
+		if stdin != nil { // a nil *os.File is not a nil Reader
+			cmd.Stdin = stdin
+		}
+	}
 	if !leakless.Support() {
 		cmd := procx.Spawn(ctx, procx.Trusted, bin, args...)
-		cmd.Env, cmd.Stdout, cmd.Stderr = append(cmd.Env, env...), stdout, stderr
+		setUp(cmd)
 		if err := cmd.Start(); err != nil {
 			return nil, err
 		}
@@ -46,7 +55,7 @@ func startProcess(bin string, args, env []string, stdout, stderr io.Writer) (*pr
 	guard := leakless.New()
 	guarded := guard.Command(bin, args...)
 	cmd := procx.Spawn(ctx, procx.Trusted, guarded.Path, guarded.Args[1:]...)
-	cmd.Env, cmd.Stdout, cmd.Stderr = append(cmd.Env, env...), stdout, stderr
+	setUp(cmd)
 	if err := cmd.Start(); err != nil {
 		return nil, err
 	}

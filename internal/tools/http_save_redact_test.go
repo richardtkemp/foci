@@ -148,6 +148,33 @@ func TestHTTPRequestBinarySaveKeptExact(t *testing.T) {
 	})
 }
 
+// Binary data can hold the digits of a two-step code by chance (a PDF is full
+// of numbers), so it is kept, byte for byte, where text is redacted (#3584).
+func TestHTTPRequestSaveWithVaultValues(t *testing.T) {
+	t.Parallel()
+	store := writeTestSecrets(t, "")
+	store.HideCode("135790")
+	store.HidePassword("vault-password")
+	tool := NewHTTPRequestTool(store, t.TempDir(), func() int { return 0 }, func() int64 { return 50 << 20 }, func() int64 { return 4 << 20 }, func() int64 { return 0 }, nil, 0640)
+	save := func(contentType string, body []byte) (string, error) {
+		dest := filepath.Join(t.TempDir(), "out")
+		params, _ := json.Marshal(map[string]any{"url": saveEchoServer(t, contentType, body).URL, "save_to": dest})
+		_, err := tool.Execute(context.Background(), params)
+		got, _ := os.ReadFile(dest)
+		return string(got), err
+	}
+	body := binaryWith(" 135790 ")
+	if got, err := save("application/pdf", body); err != nil || got != string(body) {
+		t.Errorf("binary with a code's digits: saved %x, %v", got, err)
+	}
+	if got, err := save("application/pdf", binaryWith("vault-password")); err == nil || got != "" {
+		t.Errorf("binary with a password: saved %x, %v", got, err)
+	}
+	if got, err := save("text/plain", []byte("vault-password 135790 1357900")); err != nil || got != "[REDACTED] [REDACTED] 1357900" {
+		t.Errorf("text: saved %q, %v", got, err)
+	}
+}
+
 func TestHTTPRequestBinarySaveWithSecretRefused(t *testing.T) {
 	t.Parallel()
 	body := binaryWith(saveRedactSecret)

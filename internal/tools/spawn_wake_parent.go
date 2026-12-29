@@ -111,6 +111,7 @@ func messageReport(info RunningSpawn, direct bool, from, text string) childRepor
 // else to the session as before. It returns the session r went to (a
 // stopped spawn's report goes on to that spawn's spawner).
 func (s *Spawner) deliverChild(owner string, r childReport) string {
+	r.Text = redactText(r.Text) // a spawn gets it without the notifier
 	for range maxPassUp {
 		up, note, ok := s.passUpStopped(owner, r)
 		if !ok {
