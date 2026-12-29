@@ -671,7 +671,8 @@ func extractRef(t *testing.T, snapshot, roleKeyword string) string {
 // TestBrowserStopWaitsForExit verifies that Stop returns only after chromium
 // has exited and its owned profile dir is gone (foci_todo #1518). Stop used to
 // send the CDP close and remove the dir while chromium was still shutting
-// down, so a late write could land in the dir after the removal.
+// down, so a late write could land in the dir after the removal. It asks the
+// browser itself to end, not only the context its pages are in (#3588).
 func TestBrowserStopWaitsForExit(t *testing.T) {
 	t.Parallel()
 	skipIfNoBrowser(t)
@@ -679,17 +680,28 @@ func TestBrowserStopWaitsForExit(t *testing.T) {
 		t.Skip("finds the chromium process through /proc")
 	}
 
-	mgr := testBrowserManager(t)
+	// So long that a browser that was not asked to end is not killed instead.
+	cfg := testPoolConfig()
+	cfg.TimeoutSec = 600
+	mgr := NewBrowserManager(cfg, 0o640)
+	t.Cleanup(func() { mgr.Stop() })
 	if err := mgr.Start(); err != nil {
 		t.Fatalf("start: %v", err)
 	}
 	dir := mgr.profileDir
 	if dir == "" {
-		t.Fatal("premise: incognito start did not create an owned profile dir")
+		t.Fatal("premise: the start did not create an owned profile dir")
 	}
 	pid := chromiumMainPID(t, dir)
 
-	if err := mgr.Stop(); err != nil {
+	t.Cleanup(func() {
+		if t.Failed() {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+		}
+	})
+	stopped := make(chan error, 1)
+	go func() { stopped <- mgr.Stop() }()
+	if err := wait(t, stopped, "end of the browser after Stop"); err != nil {
 		t.Fatalf("stop: %v", err)
 	}
 	if state := procState(pid); stillRunning(state) {

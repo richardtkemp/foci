@@ -842,7 +842,7 @@ enabled = true
 timeout_sec = 30
 ```
 
-Every browser starts with a new, empty profile, deleted when it ends. The sites of remembered Bitwarden logins stay signed in all the same ([BITWARDEN.md](BITWARDEN.md)). Websites see the language of the environment foci runs in: `LANG` on Linux, the system's language on macOS.
+Every browser starts with a new, empty profile, deleted when it ends. What sites store (cookies, site data, the page cache) stays in the browser's memory and is never written to it. Files that a site gives to download go to `~/Downloads` of the user foci runs as. The sites of remembered Bitwarden logins stay signed in all the same ([BITWARDEN.md](BITWARDEN.md)). Websites see the language of the environment foci runs in: `LANG` on Linux, the system's language on macOS.
 
 ### `[permissions]`
 

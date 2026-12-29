@@ -232,7 +232,8 @@ func (m *BrowserManager) Start() (err error) {
 	// back to the host's real profile (~/.config/chromium). That both risks
 	// corrupting the user's actual browser data and causes SingletonLock
 	// collisions when two instances run concurrently. It is always a new one:
-	// what is to last from browser to browser goes through kept.go.
+	// what is to last from browser to browser goes through kept.go. It holds
+	// nothing of the sites (see the context below).
 	if m.profileDir, err = tempdir.Mkdir("foci-browser-*"); err != nil {
 		return fmt.Errorf("create browser profile dir: %w", err)
 	}
@@ -279,6 +280,17 @@ func (m *BrowserManager) Start() (err error) {
 	browser := rod.New().Client(client)
 	if err := browser.Connect(); err != nil {
 		return fmt.Errorf("connect to browser: %w", err)
+	}
+	// Every page opens in a context of its own that the browser keeps in memory
+	// only (what it calls incognito): cookies, stored data and the page cache
+	// of a normal one are files in the profile, which every program of the foci
+	// user can read (#3588). The --incognito flag does not do this: it holds
+	// for the windows the browser opens by itself, and not for foci's pages.
+	if browser, err = browser.Incognito(); err != nil {
+		return fmt.Errorf("open a memory-only browser context: %w", err)
+	}
+	if err := m.saveDownloads(browser); err != nil {
+		m.logger.Warnf("the browser cannot save downloads: %v", err)
 	}
 	// go-rod's default device would claim to be Chrome 114 on a Mac, with no
 	// brand list and only English, whatever browser is running (#3574).
@@ -332,7 +344,8 @@ func (m *BrowserManager) Stop() error {
 		return nil
 	}
 	m.saveKept(m.browser, m.page)
-	closeErr := m.browser.Close()
+	// Not m.browser.Close, which ends only its context.
+	closeErr := proto.BrowserClose{}.Call(m.browser)
 	if closeErr != nil {
 		m.logger.Warnf("Error closing browser: %v", closeErr)
 	}

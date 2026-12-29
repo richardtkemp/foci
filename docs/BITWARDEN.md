@@ -118,13 +118,12 @@ total there. Tap the picture to see it large. You can approve only once the pict
 The browser takes commands only from foci, through a private connection: no port is open that another program could
 use. But it runs as the foci user, like the agent, and a program of the same user can still:
 
-- read the files of the browser's temporary profile, which hold the cookies of the sites it is signed in to;
 - on Linux, read the key of the browser's virtual screen, and with it see the screen and type;
 - ask the browser to open an address, or end it.
 
-So an agent that attacks the browser from its shell could see what is on the screen, such as a card number while it is
-filled in, and take over the sites it is signed in to: the login or card in use and the agent's kept sites, not the rest
-of the vault. The memory of the browser is closed to it on Linux while `kernel.yama.ptrace_scope` is 1 or more, and on
+So on Linux an agent that attacks the browser from its shell could see what is on the screen, such as a card number while
+it is filled in, and use the sites it is signed in to: the login or card in use and the agent's kept sites, not the rest
+of the vault. What the sites store, their cookies included, is in no file: the browser keeps it in its memory. The memory of the browser is closed to it on Linux while `kernel.yama.ptrace_scope` is 1 or more, and on
 macOS with Google Chrome, which is signed with the hardened runtime. The Chromium that foci downloads by itself is not.
 
 ## Who can read what
