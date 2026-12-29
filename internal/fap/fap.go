@@ -17,6 +17,8 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+
+	"foci/internal/signed"
 )
 
 // ProtocolVersion is the FAP major version this server speaks.
@@ -1047,14 +1049,26 @@ type AskgwPrompt struct {
 	// (#3090: an agent-requested secret). Only clients whose hello advertised
 	// "askgwValueInput" are sent such a prompt. Absent on every other prompt.
 	ValueInput *ValueInput `json:"valueInput,omitempty"`
-	// Checkbox, when set, is the label of an unticked box shown under Text
-	// (#3571: "do not ask again" on a login). AskgwResponse.Checked says
-	// whether it was ticked. An older client shows no box and never ticks it.
-	Checkbox string `json:"checkbox,omitempty"`
 	// Picture, when set, is shown under Text (#3572: the shop's page with the
 	// total). Only clients whose hello advertised "askgwPicture" are sent such
 	// a prompt: without the picture the user would approve something unseen.
 	Picture *AskgwPicture `json:"picture,omitempty"`
+	// Statement, when set, is what the user decides on (#3583): a JSON text by
+	// the process that guards something, for the device to show and to sign. The
+	// dialog is built from it alone, not from Header, Text and Choices, because
+	// an agent could have changed those. Only clients whose hello advertised
+	// "signedApproval" are sent such a prompt. AskgwResponse.Signed answers it.
+	Statement string `json:"statement,omitempty"`
+	// Registered goes with the dialog that ends a device's registration (#3583).
+	Registered *AskgwRegistered `json:"registered,omitempty"`
+}
+
+// AskgwRegistered proves to the device that answered the statement StatementID
+// that the other end knows the password too. The device says "registered" only
+// if Confirm (base64) is right.
+type AskgwRegistered struct {
+	StatementID string `json:"statementId"`
+	Confirm     string `json:"confirm"`
 }
 
 // AskgwPicture is a prompt's picture: a blob (GET /app/blob/<id>), which is
@@ -1075,12 +1089,6 @@ type ValueInput struct {
 	Choice     string `json:"choice"`
 	Label      string `json:"label"`
 	CancelData string `json:"cancelData"`
-	// Note says above the field where the value goes (#3571). Absent, the app
-	// shows its own text, which is about foci's secret store.
-	Note string `json:"note,omitempty"`
-	// Plain shows the typed text: the value is no secret (an email address).
-	// An older client masks it.
-	Plain bool `json:"plain,omitempty"`
 }
 
 // AskgwPrompts carries the WHOLE list of pending askgw prompts, oldest first
@@ -2250,12 +2258,13 @@ type AskgwResponse struct {
 	// Value is the text typed in a ValueInput step (#3090), sent only with
 	// Data = ValueInput.Choice. It is a secret: never log or store it.
 	Value string `json:"value,omitempty"`
-	// Checked is whether AskgwPrompt.Checkbox was ticked (#3571).
-	Checked bool `json:"checked,omitempty"`
 	// FocusedMs is how long the app's dialog window had held focus, without
 	// a break, when the choice was tapped (#3156). The app takes no choice
 	// before it has held focus for 3s; nil from builds older than that.
 	FocusedMs *int64 `json:"focusedMs,omitempty"`
+	// Signed is the answer to AskgwPrompt.Statement (#3583), set with the choice
+	// that grants. foci passes it on and cannot make one.
+	Signed *signed.Answer `json:"signed,omitempty"`
 }
 
 // Kinds of LockScreenEvent (#3365).

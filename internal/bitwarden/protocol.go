@@ -8,14 +8,17 @@
 // every process it starts (internal/procx), so an agent's shell cannot connect.
 //
 // This file is the protocol both sides speak: one JSON request and one JSON
-// response per connection. client.go is the gateway's API over it, setup.go
-// the set-up and removal dialogs.
+// response per connection. approval.go is the part of it that the user's device
+// signs, client.go the gateway's API, setup.go the dialogs that are not an
+// agent's.
 package bitwarden
 
 import (
 	"encoding/json"
 	"errors"
 	"time"
+
+	"foci/internal/signed"
 )
 
 // SocketPath is where systemd listens for the helper
@@ -28,54 +31,60 @@ const MaxMessage = 8 << 20
 // Op names a request.
 type Op string
 
-// Ops.
+// Ops. The comment says what each demands (#3583).
 const (
-	OpStatus Op = "status"
-	OpSetup  Op = "setup"
-	OpRemove Op = "remove"
-	OpFind   Op = "find"
-	OpFetch  Op = "fetch"
-	OpCreate Op = "create"
-	OpChange Op = "change"
-	OpTrash  Op = "trash"
-	// What the user allowed without asking again (#3571).
-	OpRemembered Op = "remembered"
-	OpRemember   Op = "remember"
-	OpForget     Op = "forget"
+	OpStatus  Op = "status"  // nothing: gives no secret
+	OpFind    Op = "find"    // nothing: gives no secret
+	OpAddress Op = "address" // nothing: the user's name and address, no numbers of documents
+	OpAsk     Op = "ask"     // nothing: makes the statement for the user to sign
+	OpApprove Op = "approve" // the signature for one statement, once
+	OpFetch   Op = "fetch"   // an approval, or for a login a standing permission
+	OpCreate  Op = "create"  // nothing: the secret is the caller's own
+	OpChange  Op = "change"  // an approval, or that the agent just made the login
+	OpUndo    Op = "undo"    // the approval of the change it takes back
+	OpTrash   Op = "trash"   // that the agent just made the login
+	// The logins agents may use without asking (#3571). There is no call that
+	// adds one: that takes a signature, or a create.
+	OpRemembered Op = "remembered" // nothing: gives no secret
+	OpForget     Op = "forget"     // nothing: it only takes a permission away
 	// What keeps a remembered login signed in (#3574).
-	OpKeep Op = "keep"
-	OpKept Op = "kept"
+	OpKeep Op = "keep" // a standing permission
+	OpKept Op = "kept" // a standing permission, for each site
 )
 
 // Request is one call to the helper. Only the fields of its Op are set.
 type Request struct {
-	Op     Op        `json:"op"`
-	Setup  *Account  `json:"setup,omitempty"`
-	Query  *Query    `json:"query,omitempty"`
-	ID     string    `json:"id,omitempty"` // fetch, change, trash, forget
-	Login  *NewLogin `json:"login,omitempty"`
-	Change *Change   `json:"change,omitempty"`
-
-	Remember *Remembered `json:"remember,omitempty"`
-	Keep     *Kept       `json:"keep,omitempty"`  // keep
-	Agent    string      `json:"agent,omitempty"` // kept
+	Op     Op             `json:"op"`
+	Ask    *Ask           `json:"ask,omitempty"`
+	ID     string         `json:"id,omitempty"` // approve: the statement; address, change, trash: the item; forget: the entry
+	Answer *signed.Answer `json:"answer,omitempty"`
+	Query  *Query         `json:"query,omitempty"`
+	Fetch  *Fetch         `json:"fetch,omitempty"`
+	Login  *NewLogin      `json:"login,omitempty"`
+	Change *Change        `json:"change,omitempty"`
+	Grant  string         `json:"grant,omitempty"` // change, undo
+	Keep   *Kept          `json:"keep,omitempty"`
+	Agent  string         `json:"agent,omitempty"` // change, trash, kept
 }
 
 // Response is the helper's answer: Error, or the fields of the Op.
 type Response struct {
-	Error   *Error   `json:"error,omitempty"`
-	Status  *Status  `json:"status,omitempty"`
-	Items   []Item   `json:"items,omitempty"`   // find
-	Item    *Item    `json:"item,omitempty"`    // create, change, trash
-	Secrets *Secrets `json:"secrets,omitempty"` // fetch
+	Error     *Error    `json:"error,omitempty"`
+	Status    *Status   `json:"status,omitempty"`
+	Items     []Item    `json:"items,omitempty"`     // find
+	Identity  *Identity `json:"identity,omitempty"`  // address
+	Statement string    `json:"statement,omitempty"` // ask
+	Approved  *Approved `json:"approved,omitempty"`  // approve
+	Item      *Item     `json:"item,omitempty"`      // create, change, undo, trash
+	Secrets   *Secrets  `json:"secrets,omitempty"`   // fetch
 
-	Remembered []Remembered `json:"remembered,omitempty"` // remembered, remember, forget
+	Remembered []Remembered `json:"remembered,omitempty"` // remembered, forget
 	Kept       []Kept       `json:"kept,omitempty"`       // kept
 }
 
 // Remembered is one login an agent may use on one site without asking. The
-// helper keeps the list, because agents can write every file of the gateway's
-// user: a list there would let an agent allow itself a login.
+// helper keeps the list with the user's signature for each entry, and checks it
+// at each use.
 type Remembered struct {
 	ID       string    `json:"id"` // given by the helper; names the entry for OpForget
 	Agent    string    `json:"agent"`
@@ -83,6 +92,9 @@ type Remembered struct {
 	ItemName string    `json:"itemName"` // as it was when remembered
 	Site     string    `json:"site"`
 	Since    time.Time `json:"since"`
+	// Asleep: no registered device has signed it, so it is not used. It is from
+	// before devices signed, or its device was removed. ActionConfirm wakes it.
+	Asleep bool `json:"asleep,omitempty"`
 }
 
 // Kept is what a browser holds of one remembered login's site: its cookies and
@@ -100,21 +112,13 @@ type Kept struct {
 // MaxKeptState bounds one Kept.State, in bytes.
 const MaxKeptState = 1 << 20
 
-// Account is what the user enters to set the vault up. Code is the current
-// code from an authenticator app, empty until the server asks for one.
-type Account struct {
-	Server   string `json:"server"`
-	Email    string `json:"email"`
-	Password string `json:"password"`
-	Code     string `json:"code,omitempty"`
-}
-
 // Status is the helper's state. Problem is set when the vault is set up but
 // cannot be used now.
 type Status struct {
-	SetUp   bool   `json:"setUp"`
-	Server  string `json:"server,omitempty"`
-	Problem *Error `json:"problem,omitempty"`
+	SetUp   bool     `json:"setUp"`
+	Server  string   `json:"server,omitempty"`
+	Problem *Error   `json:"problem,omitempty"`
+	Devices []Device `json:"devices,omitempty"` // those that can approve
 }
 
 // ItemType is a Bitwarden item type.
@@ -148,20 +152,39 @@ type Item struct {
 	Favorite bool     `json:"favorite,omitempty"` // starred in Bitwarden
 }
 
-// Secrets is one fetched item. The one of Login, Card and Identity that fits
-// its type is set.
-type Secrets struct {
-	Item     Item      `json:"item"`
-	Login    *Login    `json:"login,omitempty"`
-	Card     *Card     `json:"card,omitempty"`
-	Identity *Identity `json:"identity,omitempty"`
+// Part is a secret of an item. One approval gives each out once.
+type Part string
+
+// The parts of a login, and the card as a whole.
+const (
+	PartPassword Part = "password"
+	PartCode     Part = "code"
+	PartCard     Part = "card"
+)
+
+// Fetch asks for secrets of one item. The agent, the item and the site must be
+// those of the approval named by Grant, or with no Grant those of a standing
+// permission. Site is Ask.SiteKey.
+type Fetch struct {
+	Agent  string `json:"agent"`
+	ItemID string `json:"itemId"`
+	Site   string `json:"site"`
+	Grant  string `json:"grant,omitempty"`
+	Parts  []Part `json:"parts,omitempty"`
 }
 
-// Login holds a login's secret fields. TOTP is the current code, made at the
-// fetch; empty when the item has none.
+// Secrets is one fetched item: Login or Card, by its type.
+type Secrets struct {
+	Item  Item   `json:"item"`
+	Login *Login `json:"login,omitempty"`
+	Card  *Card  `json:"card,omitempty"`
+}
+
+// Login holds a login's username and the parts that were asked for. TOTP is the
+// current code, made at the fetch.
 type Login struct {
 	Username string `json:"username"`
-	Password string `json:"password"`
+	Password string `json:"password,omitempty"`
 	TOTP     string `json:"totp,omitempty"`
 }
 
@@ -175,7 +198,9 @@ type Card struct {
 	Code     string `json:"code"`
 }
 
-// Identity holds a person's details. The JSON names are Bitwarden's.
+// Identity holds a person's name and address. The JSON names are Bitwarden's.
+// The passport, licence and insurance numbers are left out: the helper gives an
+// identity without asking the user, so it must not read them.
 type Identity struct {
 	Title      string `json:"title"`
 	FirstName  string `json:"firstName"`
@@ -191,27 +216,22 @@ type Identity struct {
 	Country    string `json:"country"`
 	Email      string `json:"email"`
 	Phone      string `json:"phone"`
-	Username   string `json:"username"`
-	SSN        string `json:"ssn"`
-	Passport   string `json:"passportNumber"`
-	Licence    string `json:"licenseNumber"`
 }
 
-// NewLogin is a login to save. Site is the address it is for.
+// NewLogin is a login to save. Site is the address it is for. The agent that
+// made it may use it on SiteKey (Ask.SiteKey) without asking.
 type NewLogin struct {
 	Name     string `json:"name"`
 	Site     string `json:"site"`
 	Username string `json:"username"`
 	Password string `json:"password"`
 	Notes    string `json:"notes,omitempty"`
+	Agent    string `json:"agent"`
+	SiteKey  string `json:"siteKey"`
 }
 
-// Change edits an item; a nil field stays as it is. Username and Password
-// apply to logins only. Bitwarden keeps a replaced password in the item's
-// history.
+// Change edits a login; a nil field stays as it is.
 type Change struct {
-	Name     *string `json:"name,omitempty"`
-	Notes    *string `json:"notes,omitempty"`
 	Username *string `json:"username,omitempty"`
 	Password *string `json:"password,omitempty"`
 }
@@ -239,6 +259,11 @@ const (
 	KindServer Kind = "server"
 	// KindNotFound: the vault was read, and the item is not in it.
 	KindNotFound Kind = "not_found"
+	// KindNoDevice: the user has to approve, and no device can.
+	KindNoDevice Kind = "no_device"
+	// KindNotApproved: the user's approval is missing, over, or for something
+	// else.
+	KindNotApproved Kind = "not_approved"
 	// KindInvalid: the request itself is wrong.
 	KindInvalid Kind = "invalid"
 	// KindFailed: any other failure of the helper or of bw.

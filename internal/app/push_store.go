@@ -22,6 +22,7 @@ type savedPushDevice struct {
 	Askgw        bool      `json:"askgw,omitempty"`
 	AskgwValue   bool      `json:"askgwValue,omitempty"`
 	AskgwPicture bool      `json:"askgwPicture,omitempty"`
+	AskgwSigned  bool      `json:"askgwSigned,omitempty"`
 	AlarmPush    time.Time `json:"alarmPush,omitzero"`
 	KlwpPush     time.Time `json:"klwpPush,omitzero"`
 }
@@ -76,6 +77,9 @@ func loadPushTokens(path string, keep func(deviceID string) bool) *pushTokens {
 		if d.AskgwPicture {
 			p.askgwPicture[d.DeviceID] = true
 		}
+		if d.AskgwSigned {
+			p.askgwSigned[d.DeviceID] = true
+		}
 		if !d.AlarmPush.IsZero() {
 			p.alarmPush[d.DeviceID] = d.AlarmPush
 		}
@@ -107,6 +111,7 @@ func (p *pushTokens) hello(deviceID, token string, features []string, at time.Ti
 	p.setAskgwLocked(deviceID, slices.Contains(features, featureAskgwPrompts))
 	p.setAskgwValueLocked(deviceID, slices.Contains(features, featureAskgwValueInput))
 	p.setAskgwPictureLocked(deviceID, slices.Contains(features, featureAskgwPicture))
+	setFlagLocked(p.askgwSigned, deviceID, slices.Contains(features, featureSignedApproval))
 	p.setAlarmPushLocked(deviceID, slices.Contains(features, featureAlarmPush), at)
 	p.setKlwpPushLocked(deviceID, slices.Contains(features, featureKlwpImagePush), at)
 	p.saveLocked()
@@ -123,6 +128,7 @@ func (p *pushTokens) forget(deviceID string) {
 	delete(p.askgw, deviceID)
 	delete(p.askgwValue, deviceID)
 	delete(p.askgwPicture, deviceID)
+	delete(p.askgwSigned, deviceID)
 	delete(p.alarmPush, deviceID)
 	delete(p.klwpPush, deviceID)
 	p.saveLocked()
@@ -140,7 +146,7 @@ func (p *pushTokens) saveLocked() {
 	for id := range p.tokens {
 		ids[id] = struct{}{}
 	}
-	for _, m := range []map[string]bool{p.readWake, p.askgw, p.askgwValue, p.askgwPicture} {
+	for _, m := range []map[string]bool{p.readWake, p.askgw, p.askgwValue, p.askgwPicture, p.askgwSigned} {
 		for id := range m {
 			ids[id] = struct{}{}
 		}
@@ -154,7 +160,7 @@ func (p *pushTokens) saveLocked() {
 	for id := range ids {
 		list = append(list, savedPushDevice{
 			DeviceID: id, Token: p.tokens[id], ReadWake: p.readWake[id], Askgw: p.askgw[id],
-			AskgwValue: p.askgwValue[id], AskgwPicture: p.askgwPicture[id], AlarmPush: p.alarmPush[id], KlwpPush: p.klwpPush[id],
+			AskgwValue: p.askgwValue[id], AskgwPicture: p.askgwPicture[id], AskgwSigned: p.askgwSigned[id], AlarmPush: p.alarmPush[id], KlwpPush: p.klwpPush[id],
 		})
 	}
 	slices.SortFunc(list, func(a, b savedPushDevice) int { return cmp.Compare(a.DeviceID, b.DeviceID) })

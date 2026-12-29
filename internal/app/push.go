@@ -84,6 +84,8 @@ type pushTokens struct {
 	askgwValue map[string]bool
 	// askgwPicture: the same for featureAskgwPicture (#3572).
 	askgwPicture map[string]bool
+	// askgwSigned: the same for featureSignedApproval (#3583).
+	askgwSigned map[string]bool
 	// askgwSeen is whether any device has advertised featureAskgwPrompts since
 	// this process started: in a hello, or in the saved registry loaded at start.
 	// It never clears, so a downgrade does not read as a restart.
@@ -98,7 +100,7 @@ type pushTokens struct {
 func newPushTokens() *pushTokens {
 	return &pushTokens{
 		tokens: make(map[string]string), readWake: make(map[string]bool), askgw: make(map[string]bool),
-		askgwValue: make(map[string]bool), askgwPicture: make(map[string]bool), alarmPush: make(map[string]time.Time),
+		askgwValue: make(map[string]bool), askgwPicture: make(map[string]bool), askgwSigned: make(map[string]bool), alarmPush: make(map[string]time.Time),
 		klwpPush: make(map[string]time.Time),
 	}
 }
@@ -214,6 +216,7 @@ func (p *pushTokens) askgwTargetsExcluding(needs []string, exclude map[string]bo
 	defer p.mu.RUnlock()
 	have := map[string]map[string]bool{
 		featureAskgwPrompts: p.askgw, featureAskgwValueInput: p.askgwValue, featureAskgwPicture: p.askgwPicture,
+		featureSignedApproval: p.askgwSigned,
 	}
 	for id := range out {
 		for _, feature := range needs {

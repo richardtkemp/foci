@@ -13,7 +13,10 @@ import (
 // value is hidden in the output of every tool of every agent.
 
 // hiddenVault is a vault whose secret values go on store's redaction list. A
-// new call that hands out or takes a secret needs a method here.
+// new call that hands out or takes a secret needs a method here, and every call
+// a line in TestVaultCallsThatCarrySecrets. The other calls carry none: the
+// master password reaches Approve only sealed, and Undo does not return the
+// password it puts back (#3583).
 type hiddenVault struct {
 	browser.Vault
 	store *secrets.Store
@@ -27,8 +30,8 @@ func hidingVault(v browser.Vault, store *secrets.Store) browser.Vault {
 	return hiddenVault{v, store}
 }
 
-func (h hiddenVault) Fetch(ctx context.Context, u bitwarden.Use, id string) (bitwarden.Secrets, error) {
-	s, err := h.Vault.Fetch(ctx, u, id)
+func (h hiddenVault) Fetch(ctx context.Context, u bitwarden.Use, id, grant string, parts ...bitwarden.Part) (bitwarden.Secrets, error) {
+	s, err := h.Vault.Fetch(ctx, u, id, grant, parts...)
 	if s.Login != nil {
 		h.store.HidePassword(s.Login.Password)
 		h.store.HideCode(s.Login.TOTP)
@@ -44,9 +47,9 @@ func (h hiddenVault) Create(ctx context.Context, u bitwarden.Use, l bitwarden.Ne
 	return h.Vault.Create(ctx, u, l)
 }
 
-func (h hiddenVault) Change(ctx context.Context, u bitwarden.Use, id string, ch bitwarden.Change) (bitwarden.Item, error) {
+func (h hiddenVault) Change(ctx context.Context, u bitwarden.Use, id, grant string, ch bitwarden.Change) (bitwarden.Item, error) {
 	if ch.Password != nil {
 		h.store.HidePassword(*ch.Password)
 	}
-	return h.Vault.Change(ctx, u, id, ch)
+	return h.Vault.Change(ctx, u, id, grant, ch)
 }

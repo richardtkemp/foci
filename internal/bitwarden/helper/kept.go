@@ -26,14 +26,14 @@ const (
 func keptFile(id string) string { return keptPrefix + id + ".json" }
 
 // dropKept deletes what is kept for every login that is not in list.
-func (s store) dropKept(list []bitwarden.Remembered) error {
+func (s store) dropKept(list []entry) error {
 	files, err := os.ReadDir(s.dir)
 	if err != nil {
 		return err
 	}
 	var errs []error
 	for _, f := range files {
-		if strings.HasPrefix(f.Name(), keptPrefix) && !slices.ContainsFunc(list, func(r bitwarden.Remembered) bool { return keptFile(r.ID) == f.Name() }) {
+		if strings.HasPrefix(f.Name(), keptPrefix) && !slices.ContainsFunc(list, func(r entry) bool { return keptFile(r.ID) == f.Name() }) {
 			errs = append(errs, os.Remove(filepath.Join(s.dir, f.Name())))
 		}
 	}
@@ -47,14 +47,11 @@ func (v *Vault) keep(k *bitwarden.Kept) error {
 	if len(k.State) > bitwarden.MaxKeptState {
 		return invalid("the site stores too much to be kept (%d bytes)", len(k.State))
 	}
-	list, err := v.store.remembered()
+	e, err := v.allowed(k.Agent, k.ItemID, k.Site)
 	if err != nil {
 		return err
 	}
-	i := slices.IndexFunc(list, func(r bitwarden.Remembered) bool {
-		return r.Agent == k.Agent && r.ItemID == k.ItemID && r.Site == k.Site
-	})
-	if i < 0 {
+	if e == nil {
 		return &bitwarden.Error{Kind: bitwarden.KindNotFound, Message: "the login is not remembered"}
 	}
 	save := *k
@@ -63,7 +60,7 @@ func (v *Vault) keep(k *bitwarden.Kept) error {
 	if err != nil {
 		return err
 	}
-	return v.store.write(keptFile(list[i].ID), b)
+	return v.store.write(keptFile(e.ID), b)
 }
 
 // kept returns what is kept for agent, the last saved first.
@@ -72,9 +69,13 @@ func (v *Vault) kept(agent string) ([]bitwarden.Kept, error) {
 	if err != nil {
 		return nil, err
 	}
+	dev, err := v.store.devices()
+	if err != nil {
+		return nil, err
+	}
 	var out []bitwarden.Kept
 	for _, r := range list {
-		if r.Agent != agent {
+		if r.Agent != agent || !r.awake(dev) {
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(v.store.dir, keptFile(r.ID)))

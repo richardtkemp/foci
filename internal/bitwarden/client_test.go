@@ -46,7 +46,8 @@ func TestDialogTimesOut(t *testing.T) {
 		Present: func(d Dialog) error { shown = d.ID; return nil },
 		Dismiss: func(id string) { dismissed = id },
 	}
-	if _, err := m.show(Dialog{Title: "t"}); !errors.Is(err, errStopped) {
+	f := &flow{Manager: m, shown: make(chan struct{})}
+	if _, err := f.show(Dialog{Title: "t"}); !errors.Is(err, errStopped) {
 		t.Errorf("err = %v", err)
 	}
 	if shown == "" || dismissed != shown {

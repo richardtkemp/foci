@@ -16,13 +16,15 @@ import (
 func TestKept(t *testing.T) {
 	s := newFakeServer(t)
 	s.put(login(idA, "Shop", "d", "pw", "https://shop.com"), login(idB, "Bank", "d", "pw", "https://bank.com"))
-	v, dir := setUp(t, s)
+	v, dir, dev := setUp(t, s)
 	keep := func(agent, item, site, state string) bitwarden.Request {
 		return bitwarden.Request{Op: bitwarden.OpKeep, Keep: &bitwarden.Kept{Agent: agent, ItemID: item, Site: site, State: json.RawMessage(state)}}
 	}
-	remember := func(agent, item, site string) string {
+	add := func(agent, item, site string) string {
 		t.Helper()
-		return must(t, v, bitwarden.Request{Op: bitwarden.OpRemember, Remember: &bitwarden.Remembered{Agent: agent, ItemID: item, Site: site}}).Remembered[0].ID
+		allow(t, v, dev, about(bitwarden.ActionLogin, agent, item, site), remember)
+		all := must(t, v, bitwarden.Request{Op: bitwarden.OpRemembered}).Remembered
+		return all[len(all)-1].ID
 	}
 	want := func(when, agent string, states ...string) {
 		t.Helper()
@@ -44,9 +46,9 @@ func TestKept(t *testing.T) {
 	}
 
 	wantKind(t, v, keep("clutch", idA, "shop.com", `1`), bitwarden.KindNotFound)
-	shop := remember("clutch", idA, "shop.com")
-	remember("clutch", idB, "bank.com")
-	remember("scout", idA, "shop.com")
+	shop := add("clutch", idA, "shop.com")
+	add("clutch", idB, "bank.com")
+	add("scout", idA, "shop.com")
 	want("before any save", "clutch")
 	must(t, v, keep("clutch", idA, "shop.com", `{"n":1}`))
 	must(t, v, keep("clutch", idB, "bank.com", `{"n":2}`))
@@ -62,14 +64,16 @@ func TestKept(t *testing.T) {
 	want("after a forget", "clutch", `{"n":2}`)
 	want("after a forget", "scout", `{"n":3}`)
 	wantKind(t, v, keep("clutch", idA, "shop.com", `6`), bitwarden.KindNotFound) // by a browser still open
-	remember("clutch", idA, "shop.com")
+	add("clutch", idA, "shop.com")
 	want("remembered again", "clutch", `{"n":2}`)
-	must(t, v, bitwarden.Request{Op: bitwarden.OpTrash, ID: idA})
+	if err := v.forgetItem(idA); err != nil {
+		t.Fatal(err)
+	}
 	want("after a trash", "scout")
 	if n := files(); n != 1 {
 		t.Errorf("%d files are left, want the bank's", n)
 	}
-	must(t, v, bitwarden.Request{Op: bitwarden.OpRemove})
+	allow(t, v, dev, bitwarden.Ask{Action: bitwarden.ActionRemove}, "{}")
 	if n := files(); n != 0 {
 		t.Errorf("%d files are left after the removal of the account", n)
 	}

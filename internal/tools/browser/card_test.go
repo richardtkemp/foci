@@ -2,6 +2,8 @@ package browser
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"image/jpeg"
@@ -73,13 +75,13 @@ func TestFillCard(t *testing.T) {
 	if got := r.vault.did("fetch"); len(got) != 0 {
 		t.Errorf("the card was fetched before the approval: %v", got)
 	}
-	for _, want := range []string{"http://www.shop.localhost:" + r.port + " (not encrypted)", "Joint Visa", "1 Home Road, London", "the card number, the expiry date, the security code"} {
-		if !strings.Contains(a.Text, want) {
-			t.Errorf("the approval does not say %q:\n%s", want, a.Text)
-		}
+	st := statement(t, a)
+	if st.Action != bitwarden.ActionCard || st.Site != "http://www.shop.localhost:"+r.port+" (not encrypted)" || st.Item.Name != "Joint Visa" || st.Deliver != "1 Home Road, London" ||
+		!slices.Equal(st.Fills, []string{"card number", "expiry date", "security code", "cardholder's name"}) {
+		t.Errorf("the user is asked %+v", st)
 	}
-	if a.Checkbox != "" {
-		t.Errorf("a card can be remembered: %q", a.Checkbox)
+	if sum := sha256.Sum256(a.Picture.JPEG); st.Picture == nil || st.Picture.SHA256 != hex.EncodeToString(sum[:]) || st.Picture.Width != a.Picture.Width || st.Picture.Height != a.Picture.Height {
+		t.Errorf("the statement names another picture: %+v", st.Picture)
 	}
 	img, err := jpeg.Decode(bytes.NewReader(a.Picture.JPEG))
 	if err != nil {
@@ -88,7 +90,7 @@ func TestFillCard(t *testing.T) {
 	if b := img.Bounds(); b.Dx() != a.Picture.Width || b.Dy() != a.Picture.Height || b.Dx() < 800 {
 		t.Errorf("picture is %v, said to be %dx%d", b, a.Picture.Width, a.Picture.Height)
 	}
-	a.OnAnswer(true, false)
+	a.OnAnswer(yes(false))
 	outcome := wait(t, r.delivered, "outcome")
 
 	if got := r.values(); got != "5555555555554444|03/31|737|R Kemp" {

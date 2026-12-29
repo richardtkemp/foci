@@ -1,6 +1,8 @@
 package browser
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"math"
@@ -99,28 +101,23 @@ func (c *loginCall) fillCard() (tools.ToolResult, error) {
 	if err := t.unchanged(c.mgr); err != nil { // the picture is of the page that was checked
 		return tools.ToolResult{}, err
 	}
-	var names []string
+	sum := sha256.Sum256(picture.JPEG)
+	q := c.about(bitwarden.ActionCard, t, it)
+	q.Deliver, q.Cut = deliverTo, cut
+	q.Picture = &bitwarden.PictureHash{SHA256: hex.EncodeToString(sum[:]), Width: picture.Width, Height: picture.Height}
 	for _, f := range t.fields {
-		names = append(names, "the "+string(f.part))
+		q.Fills = append(q.Fills, string(f.part))
 	}
-	below := "The picture shows the page as it is now: check the total."
-	if cut {
-		below += " A part of the page is not in it."
-	}
-	return c.ask(Approval{
-		Title: "Fill in a card",
-		Text: fmt.Sprintf("**%s** asks to pay with a saved card.\n\n%s\nfoci types %s into this page, once. The agent does not see them. After that the agent can place the order.\n\nThe delivery address is what the agent says. %s",
-			c.agent, table("Site", t.String(), "Card", it.Name, "Deliver to", deliverTo), strings.Join(names, ", "), below),
-		Picture: picture,
-	}, func(bool) (tools.ToolResult, error) { return c.typeApprovedCard(t, it) })
+	return c.ask(question{title: "Fill in a card", about: it.Name, picture: picture}, q,
+		func(id string, _ bitwarden.Approved) (tools.ToolResult, error) { return c.typeApprovedCard(t, it, id) })
 }
 
 // typeApprovedCard fetches a card and types it, once.
-func (c *loginCall) typeApprovedCard(t *target, it bitwarden.Item) (tools.ToolResult, error) {
+func (c *loginCall) typeApprovedCard(t *target, it bitwarden.Item, id string) (tools.ToolResult, error) {
 	if err := t.unchanged(c.mgr); err != nil {
 		return tools.ToolResult{}, err
 	}
-	s, err := c.Vault.Fetch(c.ctx, c.use(t.key(), "fill in the card"), it.ID)
+	s, err := c.Vault.Fetch(c.ctx, c.use(t.key(), "fill in the card"), it.ID, id, bitwarden.PartCard)
 	if err != nil {
 		return tools.ToolResult{}, err
 	}

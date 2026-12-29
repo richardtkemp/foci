@@ -176,7 +176,7 @@ func TestNothingLeavesThePageWhileTyping(t *testing.T) {
 			}
 		}
 	}()
-	a.OnAnswer(true, false)
+	a.OnAnswer(yes(false))
 	out := wait(t, r.delivered, "outcome")
 	close(stop)
 	if refused := <-looked; refused == 0 {

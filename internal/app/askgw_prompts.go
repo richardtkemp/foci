@@ -1,12 +1,15 @@
 package app
 
 import (
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
 	"foci/internal/fap"
 	"foci/internal/platform"
+	"foci/internal/question"
 )
 
 // Ask-gateway prompts (#2707). A question an external App asks through
@@ -40,6 +43,11 @@ const featureAskgwValueInput = "askgwValueInput"
 // approval without the picture.
 const featureAskgwPicture = "askgwPicture"
 
+// featureSignedApproval is the ClientHello feature a client advertises when it
+// shows a prompt's Statement and signs it (#3583). An older dialog would show
+// buttons whose answer counts for nothing.
+const featureSignedApproval = "signedApproval"
+
 // askgwNeeds lists the features a client needs to show f.
 func askgwNeeds(f fap.AskgwPrompt) []string {
 	needs := []string{featureAskgwPrompts}
@@ -48,6 +56,9 @@ func askgwNeeds(f fap.AskgwPrompt) []string {
 	}
 	if f.Picture != nil {
 		needs = append(needs, featureAskgwPicture)
+	}
+	if f.Statement != "" || f.Registered != nil {
+		needs = append(needs, featureSignedApproval)
 	}
 	return needs
 }
@@ -86,25 +97,30 @@ func (s *askgwPromptSet) take(id string) *askgwPrompt {
 }
 
 // takeIfValid is take, but only when the answer fits the prompt: data is one
-// of its choices (or its ValueInput's cancel), and a value comes exactly with
-// the ValueInput choice. An answer carrying anything else must not consume the
+// of its choices (or its ValueInput's cancel), a value comes exactly with the
+// ValueInput choice, and a signature exactly with the choice that grants a
+// Statement. An answer carrying anything else must not consume the
 // prompt: its owner could not resolve it and would hang until its timeout.
 // known reports whether id was pending at all.
-func (s *askgwPromptSet) takeIfValid(id, data, value string) (p *askgwPrompt, known bool) {
+func (s *askgwPromptSet) takeIfValid(r fap.AskgwResponse) (p *askgwPrompt, known bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	cur, ok := s.byID[id]
+	cur, ok := s.byID[r.PromptID]
 	if !ok {
 		return nil, false
 	}
-	if validAnswer(cur.frame, data, value) {
-		return s.removeLocked(id), true
+	if validAnswer(cur.frame, r) {
+		return s.removeLocked(r.PromptID), true
 	}
 	return nil, true
 }
 
-// validAnswer reports whether data/value is an answer f can take.
-func validAnswer(f fap.AskgwPrompt, data, value string) bool {
+// validAnswer reports whether r is an answer f can take.
+func validAnswer(f fap.AskgwPrompt, r fap.AskgwResponse) bool {
+	data, value := r.Data, r.Value
+	if (r.Signed != nil) != (f.Statement != "" && data != question.CancelData) {
+		return false
+	}
 	if vi := f.ValueInput; vi != nil {
 		switch data {
 		case vi.Choice:
@@ -215,11 +231,14 @@ func (h *Hub) putAskgw(f fap.AskgwPrompt, onAnswer func(AppAnswer)) {
 // value step, its picture) count.
 func (h *Hub) presentAppPrompt(p AppPrompt) error {
 	f := fap.AskgwPrompt{PromptID: p.ID, Header: p.Header, Text: p.Text, Warning: p.Warning, NoWait: p.NoWait,
-		Choices: askgwChoices(p.Buttons), ValueInput: p.Value, Checkbox: p.Checkbox}
+		Choices: askgwChoices(p.Buttons), ValueInput: p.Value, Statement: p.Statement, Registered: p.Registered}
 	if p.Picture != nil {
 		f.Picture = &fap.AskgwPicture{Width: p.Picture.Width, Height: p.Picture.Height}
 	}
 	if needs := askgwNeeds(f); !h.askgwReachable(needs) {
+		if slices.Contains(needs, featureSignedApproval) {
+			return errors.New("no device can show the request: it needs a version of the foci app that signs approvals. The user has to update the foci app on the phone or the Mac, open it once, and try again")
+		}
 		return fmt.Errorf("no foci app device can show it: none is connected or push-wakeable with an app build that advertises %s (update the app, or open it if it has not connected since the gateway started)", needs[len(needs)-1])
 	}
 	if p.Picture != nil {
@@ -270,7 +289,7 @@ func (h *Hub) dropPicture(p *askgwPrompt) {
 // or carrying an unknown choice is dropped, and the sender gets the current
 // set so its stale dialog closes.
 func (h *Hub) handleAskgwResponse(client *wsClient, f fap.AskgwResponse) {
-	p, known := h.askgw.takeIfValid(f.PromptID, f.Data, f.Value)
+	p, known := h.askgw.takeIfValid(f)
 	device := client.device()
 	if p == nil {
 		if known {
@@ -287,7 +306,7 @@ func (h *Hub) handleAskgwResponse(client *wsClient, f fap.AskgwResponse) {
 	// The callback may present the ask's next question (a new prompt id)
 	// synchronously; the broadcast after it carries both changes at once.
 	if p.onAnswer != nil {
-		p.onAnswer(AppAnswer{Data: f.Data, Value: f.Value, Checked: f.Checked && p.frame.Checkbox != ""})
+		p.onAnswer(AppAnswer{Data: f.Data, Value: f.Value, Signed: f.Signed})
 	}
 	h.broadcastAskgw()
 }

@@ -90,6 +90,7 @@ You never see a password: foci types it. Works when the user switched `[browser]
   `foci_browser login --usernameRef s1e5 --passwordRef s1e7 --submit`. The user is asked in the foci app, so the
   call returns at once and the outcome (with a snapshot) arrives as a later message. End your turn, and leave the
   page as it is. A login the user remembered, or that you signed up with, is typed at once.
+- **"No device is registered", or the app is too old:** tell the user what the message says. Only the user can fix it.
 - **Staying signed in:** a site whose login the user remembered, or that you signed up for, is still signed in in your next
   browser. Look at the page before you log in again.
 - **Password or code on a later page:** call `login` again there with `passwordRef` or `codeRef`. The approval covers

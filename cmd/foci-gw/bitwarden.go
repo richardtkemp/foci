@@ -45,27 +45,30 @@ var gwBitwarden command.BitwardenManager = &bitwarden.Manager{
 // bitwardenConfirm is the data of a dialog's confirming choice.
 const bitwardenConfirm = "confirm"
 
-// presentBitwardenDialog shows d in the app-wide dialog, like a secrets
-// request (secrets_approve.go): in the app only, a typed value masked.
+// presentBitwardenDialog shows d in the app-wide dialog, in the app only.
 func presentBitwardenDialog(d bitwarden.Dialog) error {
-	buttons, value := bitwardenChoices(d)
-	return app.PresentAppPrompt(app.AppPrompt{ID: d.ID, Header: d.Title, Text: d.Text, NoWait: true, Buttons: buttons, Value: value,
-		OnAnswer: func(a app.AppAnswer) { d.OnAnswer(a.Data == bitwardenConfirm, a.Value) }})
+	return app.PresentAppPrompt(bitwardenPrompt(d))
 }
 
-// bitwardenChoices is d's buttons and value step. The app asks for the owner's
+// bitwardenPrompt is d as an app-wide dialog. The app asks for the owner's
 // fingerprint before any choice but the cancel one, so a dialog that only
 // tells something closes with that.
-func bitwardenChoices(d bitwarden.Dialog) ([]platform.ButtonChoice, *fap.ValueInput) {
-	if d.Confirm == "" {
-		return []platform.ButtonChoice{{Label: "OK", Data: question.CancelData}}, nil
+func bitwardenPrompt(d bitwarden.Dialog) app.AppPrompt {
+	p := app.AppPrompt{ID: d.ID, Header: d.Title, Text: d.Text, NoWait: true, Statement: d.Statement,
+		Buttons:  []platform.ButtonChoice{{Label: "OK", Data: question.CancelData}},
+		OnAnswer: func(a app.AppAnswer) { d.OnAnswer(a.Signed) }}
+	if d.Statement != "" {
+		p.Buttons = signedButtons
 	}
-	buttons := []platform.ButtonChoice{{Label: d.Confirm, Data: bitwardenConfirm}, {Label: "Cancel", Data: question.CancelData}}
-	if d.Value == "" {
-		return buttons, nil
+	if d.Registered != nil {
+		p.Registered = &fap.AskgwRegistered{StatementID: d.Registered.StatementID, Confirm: d.Registered.Confirm}
 	}
-	return buttons, &fap.ValueInput{Choice: bitwardenConfirm, Label: d.Value, CancelData: question.CancelData, Note: d.Note, Plain: d.Plain}
+	return p
 }
+
+// signedButtons are the choices of a prompt with a statement. The app names
+// them itself.
+var signedButtons = []platform.ButtonChoice{{Label: "Approve", Data: bitwardenConfirm}, {Label: "Deny", Data: question.CancelData}}
 
 // browserLogins connects one agent's browser tool to the vault (#3571).
 // Approvals go to the foci app only, like a secrets request: the app is the
@@ -83,9 +86,8 @@ func browserLogins(live *config.LiveValue[*config.ResolvedAgentConfig], notifier
 
 // loginPrompt is a as an app-wide dialog.
 func loginPrompt(a browser.Approval) app.AppPrompt {
-	p := app.AppPrompt{ID: a.ID, Header: a.Title, Text: a.Text, NoWait: true, Checkbox: a.Checkbox,
-		Buttons:  []platform.ButtonChoice{{Label: "Approve", Data: bitwardenConfirm}, {Label: "Deny", Data: question.CancelData}},
-		OnAnswer: func(ans app.AppAnswer) { a.OnAnswer(ans.Data == bitwardenConfirm, ans.Checked) }}
+	p := app.AppPrompt{ID: a.ID, Header: a.Title, Text: a.Text, NoWait: true, Statement: a.Statement, Buttons: signedButtons,
+		OnAnswer: func(ans app.AppAnswer) { a.OnAnswer(ans.Signed) }}
 	if a.Picture != nil {
 		p.Picture = &app.Picture{JPEG: a.Picture.JPEG, Width: a.Picture.Width, Height: a.Picture.Height}
 	}

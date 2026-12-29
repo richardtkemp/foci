@@ -2,6 +2,7 @@ package helper
 
 import (
 	"context"
+	"crypto/ecdh"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
@@ -14,9 +15,11 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"foci/internal/bitwarden"
 	"foci/internal/log"
+	"foci/internal/signed"
 )
 
 var logger = log.NewComponentLogger("bitwarden-helper")
@@ -28,14 +31,23 @@ type Vault struct {
 	store store
 	turn  chan struct{} // holds one token; the holder may use the fields below
 
-	acct    *account // nil: not set up
-	session string   // the vault key; "" until the first use after a start
+	key       *ecdh.PrivateKey // the helper's own, for what devices seal
+	acct      *account         // nil: not set up
+	session   string           // the vault key; "" until the first use after a start
+	synced    time.Time        // the last refresh
+	approvals approvals
 }
 
 // Open returns the vault kept in stateDir, using the bw executable at bwPath.
 // It does not contact the server.
 func Open(stateDir, bwPath string) (*Vault, error) {
 	v := &Vault{bw: runner{path: bwPath}, store: store{dir: stateDir}, turn: make(chan struct{}, 1)}
+	v.approvals.clear()
+	key, err := v.store.loadKey()
+	if err != nil {
+		return nil, err
+	}
+	v.key = key
 	a, err := v.store.load()
 	if err != nil {
 		// Not fatal: a new set-up from the app must still be possible.
@@ -73,27 +85,30 @@ func (v *Vault) handle(ctx context.Context, req bitwarden.Request) (resp bitward
 	case <-ctx.Done():
 		return resp, &bitwarden.Error{Kind: bitwarden.KindFailed, Message: "the Bitwarden helper is busy: nothing was done"}
 	}
+	v.approvals.expire()
 	switch req.Op {
 	case bitwarden.OpStatus:
 		resp.Status = v.status(ctx)
-	case bitwarden.OpSetup:
-		err = v.setup(ctx, req.Setup)
-	case bitwarden.OpRemove:
-		err = v.remove()
 	case bitwarden.OpFind:
 		resp.Items, err = v.find(ctx, req.Query)
 	case bitwarden.OpFetch:
-		resp.Secrets, err = v.fetch(ctx, req.ID)
+		resp.Secrets, err = v.fetch(ctx, req.Fetch)
+	case bitwarden.OpAddress:
+		resp.Identity, err = v.address(ctx, req.ID)
+	case bitwarden.OpAsk:
+		resp.Statement, err = v.ask(ctx, req.Ask)
+	case bitwarden.OpApprove:
+		resp.Approved, err = v.approve(ctx, req.ID, req.Answer)
 	case bitwarden.OpCreate:
 		resp.Item, err = v.create(ctx, req.Login)
 	case bitwarden.OpChange:
-		resp.Item, err = v.change(ctx, req.ID, req.Change)
+		resp.Item, err = v.change(ctx, req)
 	case bitwarden.OpTrash:
-		resp.Item, err = v.trash(ctx, req.ID)
+		resp.Item, err = v.trash(ctx, req.Agent, req.ID)
+	case bitwarden.OpUndo:
+		resp.Item, err = v.undo(ctx, req.Grant)
 	case bitwarden.OpRemembered:
-		resp.Remembered, err = v.store.remembered()
-	case bitwarden.OpRemember:
-		resp.Remembered, err = v.remember(req.Remember)
+		resp.Remembered, err = v.listRemembered()
 	case bitwarden.OpForget:
 		resp.Remembered, err = v.forget(req.ID)
 	case bitwarden.OpKeep:
@@ -112,23 +127,35 @@ func invalid(format string, args ...any) error {
 
 // status tries the vault, so "set up" with no problem means a use works now.
 func (v *Vault) status(ctx context.Context) *bitwarden.Status {
-	if v.acct == nil {
-		return &bitwarden.Status{}
+	st := &bitwarden.Status{}
+	dev, err := v.store.devices()
+	if err != nil {
+		st.Problem = &bitwarden.Error{Kind: bitwarden.KindFailed, Message: err.Error()}
 	}
-	st := &bitwarden.Status{SetUp: true, Server: v.acct.Server}
+	for _, d := range dev.List {
+		st.Devices = append(st.Devices, bitwarden.Device{ID: signed.KeyID(d.Key), Name: d.Name, Added: d.Added})
+	}
+	if v.acct == nil {
+		return st
+	}
+	st.SetUp, st.Server = true, v.acct.Server
 	if err := v.refresh(ctx); err != nil && !errors.As(err, &st.Problem) {
 		st.Problem = &bitwarden.Error{Kind: bitwarden.KindFailed, Message: err.Error()}
 	}
 	return st
 }
 
+// newAccount is an account to set up. devices, when set, becomes the list of
+// registered devices with it.
+type newAccount struct {
+	server, email, password, code string
+	devices                       *devices
+}
+
 // setup logs in with a fresh data directory, then makes it the account.
-func (v *Vault) setup(ctx context.Context, a *bitwarden.Account) (err error) {
-	if a == nil || a.Email == "" || a.Password == "" {
+func (v *Vault) setup(ctx context.Context, a newAccount) (err error) {
+	if a.email == "" || a.password == "" {
 		return invalid("the email address and the master password are needed")
-	}
-	if err := bitwarden.CheckServerURL(a.Server); err != nil {
-		return invalid("%v", err)
 	}
 	name := dataPrefix + randomHex()
 	dir := filepath.Join(v.store.dir, name)
@@ -140,31 +167,38 @@ func (v *Vault) setup(ctx context.Context, a *bitwarden.Account) (err error) {
 			err = errors.Join(err, os.RemoveAll(dir))
 		}
 	}()
-	if _, err := v.bw.run(ctx, call{dataDir: dir, args: []string{"config", "server", a.Server}}); err != nil {
+	if _, err := v.bw.run(ctx, call{dataDir: dir, args: []string{"config", "server", a.server}}); err != nil {
 		return err
 	}
 	// Method 0 is an authenticator app. bw ignores it for an account with no 2FA.
-	args := []string{"login", a.Email, "--passwordenv", passwordEnv, "--method", "0"}
-	if a.Code != "" {
-		args = append(args, "--code", a.Code)
+	args := []string{"login", a.email, "--passwordenv", passwordEnv, "--method", "0"}
+	if a.code != "" {
+		args = append(args, "--code", a.code)
 	}
-	data, err := v.bw.run(ctx, call{dataDir: dir, args: args, password: a.Password})
+	data, err := v.bw.run(ctx, call{dataDir: dir, args: args, password: a.password})
 	if err != nil {
-		return loginError(err, a.Code != "")
+		return loginError(err, a.code != "")
 	}
 	session, err := sessionOf(data)
 	if err != nil {
 		return err
 	}
-	next := account{Server: a.Server, Email: a.Email, Password: a.Password, DataDir: name}
+	next := account{Server: a.server, Email: a.email, Password: a.password, DataDir: name}
+	// The device goes first: cut off here, it can set up again, and nobody else.
+	if a.devices != nil {
+		if err := v.store.saveDevices(*a.devices); err != nil {
+			return err
+		}
+	}
 	if err := v.store.save(next); err != nil {
 		return err
 	}
 	v.acct, v.session = &next, session
+	v.approvals.clear() // they are about the earlier account
 	if err := v.store.sweep(name); err != nil {
 		logger.Warnf("delete the earlier account's data: %v", err)
 	}
-	logger.Infof("the account is set up on %s", a.Server)
+	logger.Infof("the account is set up on %s", a.server)
 	return nil
 }
 
@@ -192,6 +226,7 @@ func loginError(err error, withCode bool) error {
 
 func (v *Vault) remove() error {
 	v.acct, v.session = nil, ""
+	v.approvals.clear()
 	if err := v.store.remove(); err != nil {
 		return err
 	}
@@ -213,7 +248,7 @@ func sessionOf(data json.RawMessage) (string, error) {
 // run runs one bw command on the open vault, opening it first if needed.
 func (v *Vault) run(ctx context.Context, stdin string, args ...string) (json.RawMessage, error) {
 	if v.acct == nil {
-		return nil, &bitwarden.Error{Kind: bitwarden.KindNotSetUp, Message: "Bitwarden is not set up: run /bitwarden setup in the foci app"}
+		return nil, notSetUp()
 	}
 	dir := filepath.Join(v.store.dir, v.acct.DataDir)
 	if v.session == "" {
@@ -233,6 +268,10 @@ func (v *Vault) run(ctx context.Context, stdin string, args ...string) (json.Raw
 		return nil, v.explain(err)
 	}
 	return data, nil
+}
+
+func notSetUp() error {
+	return &bitwarden.Error{Kind: bitwarden.KindNotSetUp, Message: "Bitwarden is not set up: run /bitwarden setup in the foci app"}
 }
 
 // explain puts what failed in front of bw's own words.
@@ -258,6 +297,9 @@ func (v *Vault) explain(err error) error {
 // when the server is away, and an item missing there may exist.
 func (v *Vault) refresh(ctx context.Context) error {
 	_, err := v.run(ctx, "", "sync", "--force")
+	if err == nil {
+		v.synced = time.Now()
+	}
 	return err
 }
 
@@ -339,7 +381,7 @@ func (v *Vault) find(ctx context.Context, q *bitwarden.Query) ([]bitwarden.Item,
 	if site != "" && q.Type != bitwarden.TypeLogin {
 		return nil, invalid("only logins can be searched by site")
 	}
-	args := []string{"list", "items"}
+	var args []string
 	if site != "" {
 		if !strings.Contains(site, "://") {
 			site = "https://" + site
@@ -352,7 +394,23 @@ func (v *Vault) find(ctx context.Context, q *bitwarden.Query) ([]bitwarden.Item,
 	if err := v.refresh(ctx); err != nil {
 		return nil, err
 	}
-	data, err := v.run(ctx, "", args...)
+	list, err := v.list(ctx, args...)
+	if err != nil {
+		return nil, err
+	}
+	var out []bitwarden.Item
+	for _, r := range list {
+		if it := r.public(); r.Type == q.Type && r.DeletedDate == nil && matchesName(it, name) {
+			out = append(out, it)
+		}
+	}
+	return out, nil
+}
+
+// list is bw's list of items, trashed ones not left out, from the vault copy
+// as it is.
+func (v *Vault) list(ctx context.Context, args ...string) ([]rawItem, error) {
+	data, err := v.run(ctx, "", append([]string{"list", "items"}, args...)...)
 	if err != nil {
 		return nil, err
 	}
@@ -362,13 +420,7 @@ func (v *Vault) find(ctx context.Context, q *bitwarden.Query) ([]bitwarden.Item,
 	if err := json.Unmarshal(data, &list); err != nil {
 		return nil, unreadable()
 	}
-	var out []bitwarden.Item
-	for _, r := range list.Data {
-		if it := r.public(); r.Type == q.Type && r.DeletedDate == nil && matchesName(it, name) {
-			out = append(out, it)
-		}
-	}
-	return out, nil
+	return list.Data, nil
 }
 
 // matchesName reports whether q (lower case) is part of what may be shown of it.
@@ -386,14 +438,20 @@ func unreadable() error {
 // itemID is the form of an item's id. bw takes any other text as a search.
 var itemID = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 
-// item reads one item from the up-to-date vault, as bw gives it. An item in
-// the trash, which bw would return, counts as not found.
-func (v *Vault) item(ctx context.Context, id string) (rawItem, json.RawMessage, error) {
+// askMaxAge is how old the vault copy may be for a question to the user: the
+// caller has just searched. What is released is always read anew.
+const askMaxAge = 30 * time.Second
+
+// item reads one item, as bw gives it, from a vault copy that is no older than
+// maxAge. An item in the trash, which bw would return, counts as not found.
+func (v *Vault) item(ctx context.Context, id string, maxAge time.Duration) (rawItem, json.RawMessage, error) {
 	if !itemID.MatchString(id) {
 		return rawItem{}, nil, invalid("%q is not an item id", id)
 	}
-	if err := v.refresh(ctx); err != nil {
-		return rawItem{}, nil, err
+	if time.Since(v.synced) >= maxAge {
+		if err := v.refresh(ctx); err != nil {
+			return rawItem{}, nil, err
+		}
 	}
 	data, err := v.run(ctx, "", "get", "item", id)
 	var r rawItem
@@ -406,43 +464,108 @@ func (v *Vault) item(ctx context.Context, id string) (rawItem, json.RawMessage, 
 	return r, data, err
 }
 
-func (v *Vault) fetch(ctx context.Context, id string) (*bitwarden.Secrets, error) {
-	r, _, err := v.item(ctx, id)
+// fetch gives out parts of a login or a card. Whether it may is settled before
+// the vault is read, for the exact agent, item and site.
+func (v *Vault) fetch(ctx context.Context, f *bitwarden.Fetch) (*bitwarden.Secrets, error) {
+	if f == nil || f.Agent == "" || f.Site == "" {
+		return nil, invalid("a fetch needs an agent, an item and a site")
+	}
+	wants := func(p bitwarden.Part) bool { return slices.Contains(f.Parts, p) }
+	action := bitwarden.ActionLogin
+	if wants(bitwarden.PartCard) {
+		action = bitwarden.ActionCard
+	}
+	for _, p := range f.Parts {
+		if !slices.Contains([]bitwarden.Part{bitwarden.PartPassword, bitwarden.PartCode, bitwarden.PartCard}, p) || (p != bitwarden.PartCard && action == bitwarden.ActionCard) {
+			return nil, invalid("a fetch of %v is not possible", f.Parts)
+		}
+	}
+	var g *grant
+	if f.Grant != "" {
+		var err error
+		if g, err = v.useGrant(f.Grant, action, f.Agent, f.ItemID, f.Site); err != nil {
+			return nil, err
+		}
+		if slices.ContainsFunc(f.Parts, func(p bitwarden.Part) bool { return slices.Contains(g.given, p) }) {
+			return nil, notApproved("the approval was used before: ask the user again")
+		}
+	} else {
+		if action == bitwarden.ActionCard {
+			return nil, notApproved("a card needs the user's approval, each time")
+		}
+		e, err := v.allowed(f.Agent, f.ItemID, f.Site)
+		if err != nil {
+			return nil, err
+		}
+		if e == nil {
+			return nil, notApproved("the login needs the user's approval")
+		}
+	}
+	r, _, err := v.item(ctx, f.ItemID, 0)
 	if err != nil {
 		return nil, err
 	}
+	if g != nil {
+		if err := g.same(r); err != nil {
+			return nil, err
+		}
+	}
 	s := &bitwarden.Secrets{Item: r.public()}
 	switch {
-	case r.Type == bitwarden.TypeLogin && r.Login != nil:
-		s.Login = &bitwarden.Login{Username: r.Login.Username, Password: r.Login.Password}
-		if r.Login.TOTP != "" {
-			data, err := v.run(ctx, "", "get", "totp", id)
-			if err != nil {
+	case action == bitwarden.ActionCard && r.Card != nil:
+		s.Card = r.Card
+	case action == bitwarden.ActionLogin && r.Login != nil:
+		s.Login = &bitwarden.Login{Username: r.Login.Username}
+		if wants(bitwarden.PartPassword) {
+			s.Login.Password = r.Login.Password
+		}
+		if wants(bitwarden.PartCode) && r.Login.TOTP != "" {
+			if s.Login.TOTP, err = v.code(ctx, f.ItemID); err != nil {
 				return nil, err
 			}
-			var code struct {
-				Data string `json:"data"`
-			}
-			if json.Unmarshal(data, &code) != nil || code.Data == "" {
-				return nil, unreadable()
-			}
-			s.Login.TOTP = code.Data
 		}
-	case r.Type == bitwarden.TypeCard && r.Card != nil:
-		s.Card = r.Card
-	case r.Type == bitwarden.TypeIdentity && r.Identity != nil:
-		s.Identity = r.Identity
 	default:
-		return nil, invalid("the item is not a login, a card or an identity")
+		return nil, invalid("the item is of another kind")
+	}
+	if g != nil {
+		g.given = append(g.given, f.Parts...)
 	}
 	return s, nil
 }
 
-func (v *Vault) create(ctx context.Context, l *bitwarden.NewLogin) (*bitwarden.Item, error) {
-	if l == nil || l.Name == "" || l.Password == "" || siteOf(l.Site) == "" {
-		return nil, invalid("a new login needs a name, a site and a password")
+// code makes the login's two-step code of now.
+func (v *Vault) code(ctx context.Context, id string) (string, error) {
+	data, err := v.run(ctx, "", "get", "totp", id)
+	if err != nil {
+		return "", err
 	}
-	return v.put(ctx, map[string]any{
+	var code struct {
+		Data string `json:"data"`
+	}
+	if json.Unmarshal(data, &code) != nil || code.Data == "" {
+		return "", unreadable()
+	}
+	return code.Data, nil
+}
+
+// address gives an identity. It needs no approval: bitwarden.Identity holds a
+// name and an address only.
+func (v *Vault) address(ctx context.Context, id string) (*bitwarden.Identity, error) {
+	r, _, err := v.item(ctx, id, 0)
+	if err != nil {
+		return nil, err
+	}
+	if r.Type != bitwarden.TypeIdentity || r.Identity == nil {
+		return nil, invalid("the item is not an identity")
+	}
+	return r.Identity, nil
+}
+
+func (v *Vault) create(ctx context.Context, l *bitwarden.NewLogin) (*bitwarden.Item, error) {
+	if l == nil || l.Name == "" || l.Password == "" || siteOf(l.Site) == "" || l.Agent == "" || l.SiteKey == "" {
+		return nil, invalid("a new login needs a name, a site, a password and an agent")
+	}
+	it, err := v.put(ctx, map[string]any{
 		"type":  bitwarden.TypeLogin,
 		"name":  l.Name,
 		"notes": l.Notes,
@@ -452,37 +575,91 @@ func (v *Vault) create(ctx context.Context, l *bitwarden.NewLogin) (*bitwarden.I
 			"uris":     []any{map[string]any{"uri": l.Site}},
 		},
 	}, "create", "item")
+	if err != nil {
+		return nil, err
+	}
+	// The password is the agent's own, so it may go on using it.
+	if err := v.store.putEntry(entry{Made: true, Remembered: bitwarden.Remembered{Agent: l.Agent, ItemID: it.ID, ItemName: it.Name, Site: l.SiteKey}}); err != nil {
+		logger.Warnf("remember the new login %q: %v", it.Name, err)
+	}
+	return it, nil
 }
 
-func (v *Vault) change(ctx context.Context, id string, c *bitwarden.Change) (*bitwarden.Item, error) {
+// change edits a login: once with the user's approval, or while the agent
+// signs up with a login it made.
+func (v *Vault) change(ctx context.Context, req bitwarden.Request) (*bitwarden.Item, error) {
+	c := req.Change
 	if c == nil || *c == (bitwarden.Change{}) {
 		return nil, invalid("nothing to change")
 	}
-	r, data, err := v.item(ctx, id)
+	if req.Grant == "" {
+		if err := v.justMade(req.Agent, req.ID); err != nil {
+			return nil, err
+		}
+		it, _, err := v.edit(ctx, req.ID, c, nil)
+		return it, err
+	}
+	g, err := v.useGrant(req.Grant, bitwarden.ActionChangePassword, req.Agent, req.ID, "")
 	if err != nil {
 		return nil, err
+	}
+	if g.changed {
+		return nil, notApproved("the approval was used before: ask the user again")
+	}
+	if c.Username != nil || c.Password == nil {
+		return nil, notApproved("the user approved a new password and nothing else")
+	}
+	it, old, err := v.edit(ctx, req.ID, c, g)
+	if err != nil {
+		return nil, err
+	}
+	g.changed, g.old, g.until = true, &old, time.Now().Add(grantLife)
+	return it, nil
+}
+
+// undo puts back the password that an approved change replaced. The old one is
+// not given to the caller.
+func (v *Vault) undo(ctx context.Context, id string) (*bitwarden.Item, error) {
+	g := v.approvals.grants[id]
+	if g == nil || g.old == nil {
+		return nil, notApproved("there is no change to undo any more. The old password is in the login's password history in Bitwarden")
+	}
+	it, _, err := v.edit(ctx, g.st.Item.ID, &bitwarden.Change{Password: g.old}, nil)
+	if err == nil {
+		g.old = nil
+	}
+	return it, err
+}
+
+// edit writes c into a login and returns the password it had. With g, the
+// login must still be the one the user was shown.
+func (v *Vault) edit(ctx context.Context, id string, c *bitwarden.Change, g *grant) (*bitwarden.Item, string, error) {
+	r, data, err := v.item(ctx, id, 0)
+	if err != nil {
+		return nil, "", err
+	}
+	if g != nil {
+		if err := g.same(r); err != nil {
+			return nil, "", err
+		}
 	}
 	// Edit bw's own JSON, so the fields foci does not know stay as they are.
 	var item map[string]any
 	if json.Unmarshal(data, &item) != nil {
-		return nil, unreadable()
+		return nil, "", unreadable()
 	}
-	set := func(m map[string]any, key string, val *string) {
-		if val != nil {
-			m[key] = *val
-		}
+	login, ok := item["login"].(map[string]any)
+	if r.Type != bitwarden.TypeLogin || !ok {
+		return nil, "", invalid("only a login has a username and a password")
 	}
-	set(item, "name", c.Name)
-	set(item, "notes", c.Notes)
-	if c.Username != nil || c.Password != nil {
-		login, ok := item["login"].(map[string]any)
-		if r.Type != bitwarden.TypeLogin || !ok {
-			return nil, invalid("only a login has a username and a password")
-		}
-		set(login, "username", c.Username)
-		set(login, "password", c.Password)
+	if c.Username != nil {
+		login["username"] = *c.Username
 	}
-	return v.put(ctx, item, "edit", "item", id)
+	if c.Password != nil {
+		login["password"] = *c.Password
+	}
+	it, err := v.put(ctx, item, "edit", "item", id)
+	return it, r.Login.Password, err
 }
 
 // put sends an item to bw on its stdin and returns it as stored.
@@ -503,8 +680,12 @@ func (v *Vault) put(ctx context.Context, item map[string]any, args ...string) (*
 	return &it, nil
 }
 
-func (v *Vault) trash(ctx context.Context, id string) (*bitwarden.Item, error) {
-	r, _, err := v.item(ctx, id)
+// trash throws away a login the agent has just made: its sign-up failed.
+func (v *Vault) trash(ctx context.Context, agent, id string) (*bitwarden.Item, error) {
+	if err := v.justMade(agent, id); err != nil {
+		return nil, err
+	}
+	r, _, err := v.item(ctx, id, 0)
 	if err != nil {
 		return nil, err
 	}

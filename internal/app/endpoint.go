@@ -10,6 +10,7 @@ import (
 	"foci/internal/delegator"
 	"foci/internal/fap"
 	"foci/internal/platform"
+	"foci/internal/signed"
 	"foci/internal/tools"
 )
 
@@ -105,8 +106,11 @@ type AppPrompt struct {
 	NoWait           bool   // drops the app's 3 s wait before it takes a choice
 	Buttons          []platform.ButtonChoice
 	Value            *fap.ValueInput // adds the typed-value step
-	Checkbox         string          // the label of a box the user can tick (#3571)
-	Picture          *Picture        // shown under Text (#3572)
+	// Statement is what the device shows and signs (#3583, fap.AskgwPrompt).
+	// Header and Text are then only for the notification.
+	Statement  string
+	Registered *fap.AskgwRegistered
+	Picture    *Picture // shown under Text (#3572)
 	// OnAnswer gets the answer, once, on the device's socket goroutine.
 	OnAnswer func(AppAnswer)
 }
@@ -122,7 +126,7 @@ type Picture struct {
 // not log or echo it.
 type AppAnswer struct {
 	Data, Value string
-	Checked     bool // the Checkbox was ticked
+	Signed      *signed.Answer // the answer to a Statement, unless refused
 }
 
 // PresentAppPrompt shows an app-only prompt (#3090: an agent's secret

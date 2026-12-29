@@ -10,25 +10,26 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"foci/internal/bitwarden"
 	"foci/internal/log"
 	"foci/internal/session"
+	"foci/internal/signed"
 	"foci/internal/tools"
 )
 
 // logins.go lets an agent use the logins in the user's Bitwarden, and save new
 // ones, without seeing a password (#3571). This file is the only agent path to
-// the vault's Fetch, Change and Trash, and holds the rules for them:
+// the vault's Fetch, Change and Trash. What needs the user's approval is decided
+// and checked by the vault's helper, on the signature of the user's device
+// (#3583, internal/bitwarden). This file adds what only the browser knows:
 //
-//   - Fetch and typing: only on a site the item matches (site.go), and only
-//     after the user approved it or remembered it. An agent's own new login is
-//     remembered for that agent.
-//   - Kept and Keep: only the site of a remembered login (kept.go).
-//   - Change: only after the user's approval, except for the item made in the
-//     sign-up that is going on in this browser.
-//   - Trash: only that item.
+//   - a value is typed only on a site the item matches (site.go), and only on
+//     the page that was checked;
+//   - Change with no approval and Trash: only for the item made in the sign-up
+//     that is going on in this browser;
 //   - a card: card.go.
 
 var loginLog = log.NewComponentLogger("browser")
@@ -36,27 +37,30 @@ var loginLog = log.NewComponentLogger("browser")
 // Vault is the user's Bitwarden vault (*bitwarden.Client).
 type Vault interface {
 	Find(ctx context.Context, q bitwarden.Query) ([]bitwarden.Item, error)
-	Fetch(ctx context.Context, u bitwarden.Use, id string) (bitwarden.Secrets, error)
+	Address(ctx context.Context, u bitwarden.Use, id string) (bitwarden.Identity, error)
+	Ask(ctx context.Context, q bitwarden.Ask) (statement string, err error)
+	Approve(ctx context.Context, id string, a signed.Answer) (bitwarden.Approved, error)
+	Fetch(ctx context.Context, u bitwarden.Use, id, grant string, parts ...bitwarden.Part) (bitwarden.Secrets, error)
 	Create(ctx context.Context, u bitwarden.Use, l bitwarden.NewLogin) (bitwarden.Item, error)
-	Change(ctx context.Context, u bitwarden.Use, id string, ch bitwarden.Change) (bitwarden.Item, error)
+	Change(ctx context.Context, u bitwarden.Use, id, grant string, ch bitwarden.Change) (bitwarden.Item, error)
+	Undo(ctx context.Context, u bitwarden.Use, grant string) (bitwarden.Item, error)
 	Trash(ctx context.Context, u bitwarden.Use, id string) (bitwarden.Item, error)
 	Remembered(ctx context.Context) ([]bitwarden.Remembered, error)
-	Remember(ctx context.Context, r bitwarden.Remembered) error
 	Keep(ctx context.Context, k bitwarden.Kept) error
 	Kept(ctx context.Context, agent string) ([]bitwarden.Kept, error)
 }
 
 // Approval is one question to the user.
 type Approval struct {
-	ID    string
-	Title string
-	Text  string // markdown
-	// Checkbox, when set, is the label of a box the user can tick with Approve.
-	Checkbox string
-	// Picture, when set, is shown with the text. The user must see it: when no
-	// device can show it, Present fails.
-	Picture  *Picture
-	OnAnswer func(approved, ticked bool)
+	ID string
+	// Title and Text are for the notification. The dialog shows Statement.
+	Title, Text string
+	Statement   string // bitwarden.Statement, for the user's device to show and sign
+	// Picture, when set, is shown with the statement, which names it. The user
+	// must see it: when no device can show it, Present fails.
+	Picture *Picture
+	// OnAnswer takes the device's answer, nil when the user said no.
+	OnAnswer func(*signed.Answer)
 }
 
 // Logins connects the browser tool to the vault and the user.
@@ -91,18 +95,24 @@ var partOrder = []part{partUsername, partPassword, partConfirm, partCode,
 // loginState is what one browser holds for logins. BrowserManager.mu guards it.
 type loginState struct {
 	asking  *asking // the approval that is waiting; nil when none is
-	granted map[grant]bool
+	granted map[grantKey]*grant
 	saved   *savedPassword
 }
 
 // asking is an approval that waits for the user.
 type asking struct{ closed chan struct{} } // closed when the browser stops
 
-// grant is one value the user approved and foci has not typed yet: a site can
-// ask for the password and the code on separate pages of one login.
+// grantKey names what an approved login is for.
+type grantKey struct{ itemID, site string }
+
+// grant is an approved login that is not used up: a site can ask for the
+// password and the code on separate pages. The vault gives each value out once,
+// so one that was fetched and not typed is kept here for another try.
 type grant struct {
-	itemID, site string
-	part         part
+	mu   sync.Mutex // held while a call uses it
+	id   string     // the approval, for the vault
+	left map[part]bool
+	have map[part]string
 }
 
 // savedPassword is the password foci last saved to the vault from this
@@ -110,8 +120,9 @@ type grant struct {
 type savedPassword struct {
 	item bitwarden.Item
 	site string
-	made bool   // the item was made in this sign-up; else its password was changed
-	old  string // changed: the password before
+	made bool // the item was made in this sign-up; else its password was changed
+	// changed: the approval, with which the vault can undo it.
+	grant string
 }
 
 // loginActions are the actions this file serves.
@@ -270,63 +281,70 @@ func (c *loginCall) login() (tools.ToolResult, error) {
 	if refs[partCode] != "" && !it.HasCode {
 		return tools.ToolResult{}, fmt.Errorf("the login %q makes no two-step code: ask the user for the code", it.Name)
 	}
-	if c.mgr.hasGrants(it.ID, t) {
-		return c.typeLogin(t, it)
+	if g := c.mgr.grantFor(it.ID, t); g != nil {
+		return c.typeLogin(t, it, g)
 	}
 	list, err := c.Vault.Remembered(c.ctx)
 	if err != nil {
 		return tools.ToolResult{}, err
 	}
 	for _, r := range list {
-		if r.Agent == c.agent && r.ItemID == it.ID && r.Site == t.key() {
+		if r.Agent == c.agent && r.ItemID == it.ID && r.Site == t.key() && !r.Asleep {
 			loginLog.Infof("login %q on %s: agent=%s: remembered", it.Name, t.key(), c.agent)
 			c.mgr.keepSite(it, t, true)
-			return c.typeLogin(t, it)
+			return c.typeLogin(t, it, nil)
 		}
 	}
-	covers := "the username and the password"
-	if it.HasCode {
-		covers = "the username, the password and the two-step code"
-	}
-	return c.ask(Approval{
-		Title: "Log in",
-		Text: fmt.Sprintf("**%s** asks to log in with a saved login.\n\n%s\nfoci types %s, once each. The agent does not see the password.",
-			c.agent, table("Site", t.String(), "Login", it.Name, "Username", it.Username), covers),
-		Checkbox: fmt.Sprintf("Do not ask again, and stay signed in: %s, this login, on %s", c.agent, t.key()),
-	}, func(ticked bool) (tools.ToolResult, error) {
-		note := ""
-		if ticked {
-			if err := c.remember(it, t.key()); err != nil {
-				ticked = false
-				note = "\n(It could not be remembered, so the next login asks again: " + err.Error() + ")"
-			}
+	return c.ask(question{title: "Log in", about: it.Name}, c.about(bitwarden.ActionLogin, t, it), func(id string, ok bitwarden.Approved) (tools.ToolResult, error) {
+		c.mgr.keepSite(it, t, ok.Remembered)
+		res, err := c.typeLogin(t, it, c.mgr.grantLogin(id, it, t))
+		if ok.NotRemembered != "" {
+			res.Text += "\n(It could not be remembered, so the next login asks again: " + ok.NotRemembered + ")"
 		}
-		c.mgr.keepSite(it, t, ticked)
-		c.mgr.grantLogin(it, t)
-		res, err := c.typeLogin(t, it)
-		res.Text += note
 		return res, err
 	})
 }
 
-func (c *loginCall) remember(it bitwarden.Item, site string) error {
-	return c.Vault.Remember(c.ctx, bitwarden.Remembered{Agent: c.agent, ItemID: it.ID, ItemName: it.Name, Site: site})
+// about is the question for an action on it at t.
+func (c *loginCall) about(action bitwarden.Action, t *target, it bitwarden.Item) bitwarden.Ask {
+	return bitwarden.Ask{Action: action, Agent: c.agent, Site: t.String(), SiteKey: t.key(), ItemID: it.ID, Wait: c.Timeout()}
 }
 
-// typeLogin fetches an approved login and types it.
-func (c *loginCall) typeLogin(t *target, it bitwarden.Item) (tools.ToolResult, error) {
+// typeLogin fetches the values the fields of t need, and types them: with the
+// approval g, or with none for a remembered login.
+func (c *loginCall) typeLogin(t *target, it bitwarden.Item, g *grant) (tools.ToolResult, error) {
 	if err := t.unchanged(c.mgr); err != nil {
 		return tools.ToolResult{}, err
 	}
-	s, err := c.Vault.Fetch(c.ctx, c.use(t.key(), "log in"), it.ID)
-	if err != nil {
-		return tools.ToolResult{}, err
+	if g == nil {
+		g = &grant{left: map[part]bool{}, have: map[part]string{}}
 	}
-	if s.Login == nil {
-		return tools.ToolResult{}, errors.New("the item is not a login")
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	var need []bitwarden.Part
+	for _, f := range t.fields {
+		if v, ok := map[part]bitwarden.Part{partPassword: bitwarden.PartPassword, partCode: bitwarden.PartCode}[f.part]; ok && g.have[f.part] == "" {
+			need = append(need, v)
+		}
 	}
-	values := map[part]string{partUsername: s.Login.Username, partPassword: s.Login.Password, partCode: s.Login.TOTP}
-	if err := c.mgr.typeValues(t, values, func(p part) { c.mgr.dropGrant(it.ID, t, p) }); err != nil {
+	if len(need) > 0 || g.have[partUsername] == "" {
+		s, err := c.Vault.Fetch(c.ctx, c.use(t.key(), "log in"), it.ID, g.id, need...)
+		if bitwarden.KindOf(err) == bitwarden.KindNotApproved {
+			c.mgr.endGrant(it.ID, t) // so that the next login asks
+		}
+		if err != nil {
+			return tools.ToolResult{}, err
+		}
+		if s.Login == nil {
+			return tools.ToolResult{}, errors.New("the item is not a login")
+		}
+		for p, v := range map[part]string{partUsername: s.Login.Username, partPassword: s.Login.Password, partCode: s.Login.TOTP} {
+			if v != "" {
+				g.have[p] = v
+			}
+		}
+	}
+	if err := c.mgr.typeValues(t, g.have, func(p part) { c.mgr.dropPart(g, p) }); err != nil {
 		return tools.ToolResult{}, err
 	}
 	// The site is asked with the password now saved, so nothing is left to undo.
@@ -369,7 +387,7 @@ func (c *loginCall) signUp() (tools.ToolResult, error) {
 	c.ctx = context.WithoutCancel(c.ctx)
 	saved := c.mgr.savedPassword()
 	if saved != nil && saved.made && saved.site == t.key() {
-		if saved.item, err = c.Vault.Change(c.ctx, c.use(t.key(), "sign up: another password"), saved.item.ID,
+		if saved.item, err = c.Vault.Change(c.ctx, c.use(t.key(), "sign up: another password"), saved.item.ID, "",
 			bitwarden.Change{Username: &username, Password: &password}); err != nil {
 			return tools.ToolResult{}, err
 		}
@@ -396,13 +414,8 @@ func (c *loginCall) signUp() (tools.ToolResult, error) {
 		saved = &savedPassword{item: it, site: t.key(), made: true}
 	}
 	c.mgr.setSavedPassword(saved)
-	note := ""
-	err = c.remember(saved.item, t.key())
-	if err != nil {
-		note = " (A later login with it asks the user first: " + err.Error() + ")"
-	}
-	c.mgr.keepSite(saved.item, t, err == nil)
-	return c.typeNewPassword(t, username, password, fmt.Sprintf("Saved the new login %q (item=%s) in Bitwarden.%s", saved.item.Name, saved.item.ID, note),
+	c.mgr.keepSite(saved.item, t, true) // the vault remembers a login for the agent that made it
+	return c.typeNewPassword(t, username, password, fmt.Sprintf("Saved the new login %q (item=%s) in Bitwarden.", saved.item.Name, saved.item.ID),
 		"If the site refuses the password's form, call sign_up again (length, symbols): it changes this same login. If the sign-up fails, call undo_password. When the account exists, tell the user about it.")
 }
 
@@ -433,29 +446,18 @@ func (c *loginCall) changePassword() (tools.ToolResult, error) {
 	if err != nil {
 		return tools.ToolResult{}, err
 	}
-	return c.ask(Approval{
-		Title: "Change a saved password",
-		Text: fmt.Sprintf("**%s** asks to give a saved login a new password.\n\n%s\nfoci makes the password, saves it in Bitwarden, then types it on the site. If the site refuses it, the agent can put the old one back.",
-			c.agent, table("Site", t.String(), "Login", it.Name, "Username", it.Username)),
-	}, func(bool) (tools.ToolResult, error) {
+	return c.ask(question{title: "Change a saved password", about: it.Name}, c.about(bitwarden.ActionChangePassword, t, it), func(id string, _ bitwarden.Approved) (tools.ToolResult, error) {
 		if err := t.unchanged(c.mgr); err != nil {
 			return tools.ToolResult{}, err
-		}
-		old, err := c.Vault.Fetch(c.ctx, c.use(t.key(), "change password: keep the old one"), it.ID)
-		if err != nil {
-			return tools.ToolResult{}, err
-		}
-		if old.Login == nil {
-			return tools.ToolResult{}, errors.New("the item is not a login")
 		}
 		password, err := newPassword(c.p.Length, c.p.Symbols)
 		if err != nil {
 			return tools.ToolResult{}, err
 		}
-		if _, err := c.Vault.Change(c.ctx, c.use(t.key(), "change password"), it.ID, bitwarden.Change{Password: &password}); err != nil {
+		if _, err := c.Vault.Change(c.ctx, c.use(t.key(), "change password"), it.ID, id, bitwarden.Change{Password: &password}); err != nil {
 			return tools.ToolResult{}, err
 		}
-		c.mgr.setSavedPassword(&savedPassword{item: it, site: t.key(), old: old.Login.Password})
+		c.mgr.setSavedPassword(&savedPassword{item: it, site: t.key(), grant: id})
 		return c.typeNewPassword(t, "", password, fmt.Sprintf("Saved a new password in the login %q.", it.Name),
 			"If the site refuses it, call undo_password to put the old one back, or change_password again for another one.")
 	})
@@ -474,7 +476,7 @@ func (c *loginCall) undoPassword() (tools.ToolResult, error) {
 		}
 		text = fmt.Sprintf("Moved the new login %q to Bitwarden's trash.", s.item.Name)
 	} else {
-		if _, err := c.Vault.Change(c.ctx, c.use(s.site, "undo a password change"), s.item.ID, bitwarden.Change{Password: &s.old}); err != nil {
+		if _, err := c.Vault.Undo(c.ctx, c.use(s.site, "undo a password change"), s.grant); err != nil {
 			return tools.ToolResult{}, err
 		}
 		text = fmt.Sprintf("Put the old password back in the login %q.", s.item.Name)
@@ -503,15 +505,10 @@ func (c *loginCall) address() (tools.ToolResult, error) {
 	default:
 		return tools.ToolResult{}, fmt.Errorf("%d identities are starred in Bitwarden, so foci cannot tell which address is the current one. Ask the user which of these, then call address with its item:\n%s", len(starred), describeItems(all))
 	}
-	s, err := c.Vault.Fetch(c.ctx, c.use("", "address"), id)
+	i, err := c.Vault.Address(c.ctx, c.use("", "address"), id)
 	if err != nil {
 		return tools.ToolResult{}, err
 	}
-	i := s.Identity
-	if i == nil {
-		return tools.ToolResult{}, errors.New("the item is not an identity")
-	}
-	// The passport, licence and insurance numbers stay out.
 	var b strings.Builder
 	for _, f := range [][2]string{{"Title", i.Title}, {"First name", i.FirstName}, {"Middle name", i.MiddleName}, {"Last name", i.LastName},
 		{"Company", i.Company}, {"Address 1", i.Address1}, {"Address 2", i.Address2}, {"Address 3", i.Address3}, {"Town", i.City},
@@ -523,28 +520,44 @@ func (c *loginCall) address() (tools.ToolResult, error) {
 	return tools.ToolResult{Text: b.String()}, nil
 }
 
-// ask shows a to the user and returns at once: the answer can take long, and
-// the agent's shell would give up. After Approve, act runs, and its outcome
-// goes to the agent's session as a message.
-func (c *loginCall) ask(a Approval, act func(ticked bool) (tools.ToolResult, error)) (tools.ToolResult, error) {
+// question is what a notification says of an approval.
+type question struct {
+	title, about string
+	picture      *Picture
+}
+
+// ask has the user asked for q and returns at once: the answer can take long,
+// and the agent's shell would give up. After an approval that the vault
+// accepts, act runs with its id, and its outcome goes to the agent's session as
+// a message.
+func (c *loginCall) ask(show question, q bitwarden.Ask, act func(id string, ok bitwarden.Approved) (tools.ToolResult, error)) (tools.ToolResult, error) {
 	if tools.IsSpawnCharacter(c.ctx) {
 		return tools.ToolResult{}, errors.New("this needs the user's approval, and a spawn cannot wait for it: put it in your result, so that the agent that started you does it")
 	}
-	type answer struct{ approved, ticked bool }
-	answered := make(chan answer, 1)
 	waiting := c.mgr.beginAsk()
 	if waiting == nil {
 		return tools.ToolResult{}, errors.New("an approval for this browser is already waiting for the user: its outcome arrives as a message")
 	}
-	a.ID = "browser-" + randomID()
-	a.OnAnswer = func(approved, ticked bool) {
-		select {
-		case answered <- answer{approved, ticked}:
-		default:
-		}
-	}
+	answered := make(chan *signed.Answer, 1)
+	a := Approval{ID: "browser-" + randomID(), Title: show.title, Picture: show.picture,
+		Text: fmt.Sprintf("%s: %s, on %s", c.agent, show.about, q.Site),
+		OnAnswer: func(a *signed.Answer) {
+			select {
+			case answered <- a:
+			default:
+			}
+		}}
 	what := strings.ToLower(a.Title)
-	if err := c.Present(a); err != nil {
+	var id string
+	statement, err := c.Vault.Ask(c.ctx, q)
+	if err == nil {
+		a.Statement = statement
+		id, err = bitwarden.StatementID(statement)
+	}
+	if err == nil {
+		err = c.Present(a)
+	}
+	if err != nil {
 		c.mgr.endAsk(waiting)
 		return tools.ToolResult{}, fmt.Errorf("the user could not be asked: %w", err)
 	}
@@ -568,7 +581,7 @@ func (c *loginCall) ask(a Approval, act func(ticked bool) (tools.ToolResult, err
 		}()
 		timer := time.NewTimer(timeout)
 		defer timer.Stop()
-		var got answer
+		var got *signed.Answer
 		select {
 		case got = <-answered:
 		case <-timer.C:
@@ -583,13 +596,19 @@ func (c *loginCall) ask(a Approval, act func(ticked bool) (tools.ToolResult, err
 			say("withdrawn, because the browser was closed.")
 			return
 		}
-		loginLog.Infof("approval %s: agent=%s approved=%t remember=%t", a.ID, c.agent, got.approved, got.approved && got.ticked)
-		if !got.approved {
+		loginLog.Infof("approval %s: agent=%s answered yes=%t", a.ID, c.agent, got != nil)
+		if got == nil {
 			c.mgr.endAsk(waiting)
 			say("the user said no. Nothing was typed or changed. Do not ask again unless the user wants it.")
 			return
 		}
-		res, err := c.mgr.clean(act(got.ticked && a.Checkbox != ""))
+		ok, err := c.Vault.Approve(c.ctx, id, *got)
+		if err != nil {
+			c.mgr.endAsk(waiting)
+			say("the approval does not count: " + err.Error() + ". Nothing was typed or changed.")
+			return
+		}
+		res, err := c.mgr.clean(act(id, ok))
 		c.mgr.saveNow()
 		c.mgr.endAsk(waiting)
 		if err != nil {
@@ -599,26 +618,6 @@ func (c *loginCall) ask(a Approval, act func(ticked bool) (tools.ToolResult, err
 		say("approved. " + res.Text)
 	}()
 	return tools.ToolResult{Text: "The user is asked in the foci app. The outcome arrives as a later message. Leave this page as it is until then: if it changes, nothing is typed."}, nil
-}
-
-// table is a two-column markdown table of name and value pairs. The values
-// come from pages, agents and the vault, so they cannot carry markdown.
-func table(pairs ...string) string {
-	var b strings.Builder
-	b.WriteString("| | |\n|---|---|\n")
-	for i := 0; i+1 < len(pairs); i += 2 {
-		v := strings.Map(func(r rune) rune {
-			if r < ' ' || r == '`' || r == '|' {
-				return ' '
-			}
-			return r
-		}, pairs[i+1])
-		if strings.TrimSpace(v) == "" {
-			v = "-"
-		}
-		fmt.Fprintf(&b, "| %s | `%s` |\n", pairs[i], v)
-	}
-	return b.String()
 }
 
 func randomID() string {

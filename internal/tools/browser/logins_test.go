@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"foci/internal/bitwarden"
+	"foci/internal/signed"
 	"foci/internal/tools"
 )
 
@@ -36,7 +37,10 @@ type fakeVault struct {
 	mu         sync.Mutex
 	logins     map[string]*bitwarden.Login
 	items      []bitwarden.Item
-	identities []bitwarden.Secrets
+	identities []bitwarden.Item
+	addresses  map[string]bitwarden.Identity
+	asks       []bitwarden.Statement
+	grants     map[string]*fakeGrant
 	cards      []bitwarden.Secrets
 	remembered []bitwarden.Remembered
 	kept       []bitwarden.Kept // the last saved first
@@ -81,10 +85,7 @@ func (v *fakeVault) Find(_ context.Context, q bitwarden.Query) ([]bitwarden.Item
 	}
 	var out []bitwarden.Item
 	if q.Type == bitwarden.TypeIdentity {
-		for _, i := range v.identities {
-			out = append(out, i.Item)
-		}
-		return out, nil
+		return slices.Clone(v.identities), nil
 	}
 	if q.Type == bitwarden.TypeCard {
 		for _, c := range v.cards {
@@ -110,19 +111,119 @@ func (v *fakeVault) Find(_ context.Context, q bitwarden.Query) ([]bitwarden.Item
 	return out, nil
 }
 
-func (v *fakeVault) Fetch(_ context.Context, u bitwarden.Use, id string) (bitwarden.Secrets, error) {
+// Ask, Approve and Fetch are the rules of the real helper as far as the browser
+// has to respect them; the helper's own tests cover the signature.
+func (v *fakeVault) Ask(_ context.Context, q bitwarden.Ask) (string, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
-	if err := v.note("fetch %s %s", id, u.Agent); err != nil {
-		return bitwarden.Secrets{}, err
+	if err := v.note("ask %s %s", q.Action, q.ItemID); err != nil {
+		return "", err
 	}
-	for _, i := range slices.Concat(v.identities, v.cards) {
-		if i.Item.ID == id {
-			return i, nil
+	st := bitwarden.Statement{ID: fmt.Sprintf("st-%d", len(v.asks)), Action: q.Action, Agent: q.Agent, Site: q.Site, SiteKey: q.SiteKey,
+		Fills: q.Fills, Deliver: q.Deliver, Picture: q.Picture, Cut: q.Cut, Item: &bitwarden.StatedItem{ID: q.ItemID}}
+	for _, it := range v.items {
+		if it.ID == q.ItemID {
+			st.Item.Name, st.Item.Username, st.Code = it.Name, it.Username, it.HasCode
 		}
 	}
-	l := *v.logins[id]
+	for _, c := range v.cards {
+		if c.Item.ID == q.ItemID {
+			st.Item.Name = c.Item.Name
+		}
+	}
+	v.asks = append(v.asks, st)
+	b, err := json.Marshal(st)
+	return string(b), err
+}
+
+func (v *fakeVault) Approve(_ context.Context, id string, a signed.Answer) (bitwarden.Approved, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if err := v.note("approve %s", id); err != nil {
+		return bitwarden.Approved{}, err
+	}
+	if a.Signature != "good" {
+		return bitwarden.Approved{}, &bitwarden.Error{Kind: bitwarden.KindNotApproved, Message: "the signature is not right"}
+	}
+	i := slices.IndexFunc(v.asks, func(st bitwarden.Statement) bool { return st.ID == id })
+	st := v.asks[i]
+	if v.grants == nil {
+		v.grants = map[string]*fakeGrant{}
+	}
+	v.grants[id] = &fakeGrant{st: st}
+	var body bitwarden.LoginBody
+	if err := json.Unmarshal([]byte(a.Body), &body); err != nil {
+		return bitwarden.Approved{}, err
+	}
+	if body.Remember {
+		v.remember(st.Agent, st.Item.ID, st.SiteKey)
+	}
+	return bitwarden.Approved{Remembered: body.Remember}, nil
+}
+
+type fakeGrant struct {
+	st    bitwarden.Statement
+	given []bitwarden.Part
+	old   string
+}
+
+func (v *fakeVault) remember(agent, item, site string) {
+	_ = v.note("remember %s %s %s", agent, item, site)
+	v.remembered = append(v.remembered, bitwarden.Remembered{Agent: agent, ItemID: item, Site: site})
+}
+
+func (v *fakeVault) Fetch(_ context.Context, u bitwarden.Use, id, grant string, parts ...bitwarden.Part) (bitwarden.Secrets, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if err := v.note("fetch %s %s %v", id, u.Agent, parts); err != nil {
+		return bitwarden.Secrets{}, err
+	}
+	no := func(why string) (bitwarden.Secrets, error) {
+		return bitwarden.Secrets{}, &bitwarden.Error{Kind: bitwarden.KindNotApproved, Message: why}
+	}
+	if grant != "" {
+		g := v.grants[grant]
+		if g == nil || g.st.Agent != u.Agent || g.st.Item.ID != id || g.st.SiteKey != u.Site {
+			return no("the user approved something else")
+		}
+		for _, p := range parts {
+			if slices.Contains(g.given, p) {
+				return no("the approval was used before")
+			}
+		}
+		g.given = append(g.given, parts...)
+	} else if !slices.ContainsFunc(v.remembered, func(r bitwarden.Remembered) bool {
+		return r.Agent == u.Agent && r.ItemID == id && r.Site == u.Site
+	}) {
+		return no("the login needs the user's approval")
+	}
+	for _, c := range v.cards {
+		if c.Item.ID == id {
+			return c, nil
+		}
+	}
+	l := bitwarden.Login{Username: v.logins[id].Username}
+	if slices.Contains(parts, bitwarden.PartPassword) {
+		l.Password = v.logins[id].Password
+	}
+	if slices.Contains(parts, bitwarden.PartCode) {
+		l.TOTP = v.logins[id].TOTP
+	}
 	return bitwarden.Secrets{Login: &l}, nil
+}
+
+func (v *fakeVault) Address(_ context.Context, _ bitwarden.Use, id string) (bitwarden.Identity, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return v.addresses[id], v.note("address %s", id)
+}
+
+func (v *fakeVault) Undo(_ context.Context, _ bitwarden.Use, grant string) (bitwarden.Item, error) {
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	g := v.grants[grant]
+	v.logins[g.st.Item.ID].Password = g.old
+	return bitwarden.Item{}, v.note("undo %s", grant)
 }
 
 func (v *fakeVault) Create(_ context.Context, u bitwarden.Use, l bitwarden.NewLogin) (bitwarden.Item, error) {
@@ -137,14 +238,18 @@ func (v *fakeVault) Create(_ context.Context, u bitwarden.Use, l bitwarden.NewLo
 	}
 	id := fmt.Sprintf("22222222-2222-4222-8222-%012d", len(v.items))
 	v.add(id, l.Name, s.Hostname(), l.Username, l.Password, "")
+	v.remember(u.Agent, id, u.Site)
 	return v.items[len(v.items)-1], nil
 }
 
-func (v *fakeVault) Change(_ context.Context, _ bitwarden.Use, id string, ch bitwarden.Change) (bitwarden.Item, error) {
+func (v *fakeVault) Change(_ context.Context, _ bitwarden.Use, id, grant string, ch bitwarden.Change) (bitwarden.Item, error) {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if err := v.note("change %s", id); err != nil {
 		return bitwarden.Item{}, err
+	}
+	if g := v.grants[grant]; g != nil {
+		g.old = v.logins[id].Password
 	}
 	v.logins[id].Password = *ch.Password
 	return v.items[slices.IndexFunc(v.items, func(it bitwarden.Item) bool { return it.ID == id })], nil
@@ -166,13 +271,6 @@ func (v *fakeVault) Remembered(context.Context) ([]bitwarden.Remembered, error) 
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return slices.Clone(v.remembered), v.down
-}
-
-func (v *fakeVault) Remember(_ context.Context, r bitwarden.Remembered) error {
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	v.remembered = append(v.remembered, r)
-	return v.note("remember %s %s %s", r.Agent, r.ItemID, r.Site)
 }
 
 func (v *fakeVault) Keep(_ context.Context, k bitwarden.Kept) error {
@@ -339,8 +437,26 @@ func wait[T any](t *testing.T, c <-chan T, what string) (v T) {
 func (r *loginRig) answer(approved, ticked bool) (Approval, string) {
 	r.t.Helper()
 	a := wait(r.t, r.asked, "approval")
-	a.OnAnswer(approved, ticked)
+	if approved {
+		a.OnAnswer(yes(ticked))
+	} else {
+		a.OnAnswer(nil)
+	}
 	return a, wait(r.t, r.delivered, "outcome")
+}
+
+// yes is an answer that the fake vault takes for signed.
+func yes(ticked bool) *signed.Answer {
+	return &signed.Answer{Body: fmt.Sprintf(`{"remember":%t}`, ticked), Signature: "good"}
+}
+
+// statement is what the user is shown.
+func statement(t *testing.T, a Approval) (st bitwarden.Statement) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(a.Statement), &st); err != nil {
+		t.Fatal(err)
+	}
+	return st
 }
 
 func (r *loginRig) notAsked() {
@@ -387,20 +503,21 @@ func TestLoginAsksThenFills(t *testing.T) {
 		t.Errorf("answer while waiting: %q", out)
 	}
 	a := wait(t, r.asked, "approval")
-	for _, want := range []string{"clutch", "www.shop.localhost", "not encrypted", "My shop", "dick@example.com"} {
-		if !strings.Contains(a.Text, want) {
-			t.Errorf("the approval does not name %q:\n%s", want, a.Text)
-		}
+	if st := statement(t, a); st.Action != bitwarden.ActionLogin || st.Agent != "clutch" || !strings.Contains(st.Site, "www.shop.localhost") || !strings.Contains(st.Site, "not encrypted") ||
+		st.SiteKey != "http://shop.localhost" || st.Item.ID != testItem || a.Picture != nil {
+		t.Errorf("the user is asked %+v", st)
 	}
-	if !strings.Contains(a.Checkbox, "clutch") || !strings.Contains(a.Checkbox, "shop.localhost") {
-		t.Errorf("checkbox %q", a.Checkbox)
+	for _, want := range []string{"clutch", "www.shop.localhost", "My shop"} {
+		if !strings.Contains(a.Text, want) {
+			t.Errorf("the notification does not name %q: %s", want, a.Text)
+		}
 	}
 	if got := r.vault.did("fetch"); len(got) != 0 {
 		t.Errorf("fetched before the approval: %v", got)
 	}
 	r.fails("already waiting", "login", fill...)
 
-	a.OnAnswer(true, false)
+	a.OnAnswer(yes(false))
 	out := wait(t, r.delivered, "outcome")
 	r.hidden("the outcome", out)
 	if !strings.Contains(out, "Welcome") {
@@ -497,7 +614,7 @@ func TestLoginApprovalEndsWithTheBrowserOrInTime(t *testing.T) {
 	if out := wait(t, r.delivered, "outcome"); !strings.Contains(out, "did not answer") {
 		t.Errorf("outcome %q", out)
 	}
-	a.OnAnswer(true, true) // too late
+	a.OnAnswer(yes(true)) // too late
 	if got := r.vault.did("fetch"); len(got) != 0 {
 		t.Errorf("fetched: %v", got)
 	}
@@ -506,6 +623,49 @@ func TestLoginApprovalEndsWithTheBrowserOrInTime(t *testing.T) {
 // rememberAll lets the agent use the test login without asking.
 func (r *loginRig) rememberAll(site string) {
 	r.vault.remembered = append(r.vault.remembered, bitwarden.Remembered{Agent: "clutch", ItemID: testItem, Site: "http://" + site})
+}
+
+// An answer that the vault does not take is worth nothing, and the approval is
+// not one for the next call.
+func TestLoginBadSignature(t *testing.T) {
+	r := newLoginRig(t)
+	r.vault.add(testItem, "My shop", "shop.localhost", "d", testPassword, "")
+	r.page("shop.localhost/login", loginForm)
+	snap := r.do("navigate", "url", r.url("shop.localhost/login"))
+	for range 2 {
+		r.do("login", "passwordRef", r.field(snap, 1))
+		wait(t, r.asked, "approval").OnAnswer(&signed.Answer{Body: `{"remember":true}`, Signature: "forged"})
+		if out := wait(t, r.delivered, "outcome"); !strings.Contains(out, "does not count") {
+			t.Errorf("outcome %q", out)
+		}
+	}
+	if got := r.vault.did("fetch"); len(got) != 0 || len(r.vault.remembered) != 0 {
+		t.Errorf("fetched %v, remembered %v", got, r.vault.remembered)
+	}
+}
+
+// The vault gives an approved password out once. When it could not be typed,
+// the next call types it without a new approval or a second fetch.
+func TestLoginTypedAtTheSecondTry(t *testing.T) {
+	r := newLoginRig(t)
+	r.vault.add(testItem, "My shop", "shop.localhost", "d", testPassword, "")
+	r.page("shop.localhost/login", loginForm+`<input id=thief aria-label=Search><button onclick="document.querySelector('[name=pw]').onfocus = null">Stop</button>
+		<script>document.querySelector('[name=pw]').onfocus = () => thief.focus()</script>`)
+	snap := r.do("navigate", "url", r.url("shop.localhost/login"))
+	r.do("login", "passwordRef", r.field(snap, 1))
+	if _, out := r.answer(true, false); !strings.Contains(out, "moved the focus") {
+		t.Fatalf("outcome %q", out)
+	}
+	stop := regexp.MustCompile(`button "Stop" \[ref=(\w+)\]`).FindStringSubmatch(snap)
+	if stop == nil {
+		t.Fatalf("no button in:\n%s", snap)
+	}
+	snap = r.do("click", "ref", stop[1])
+	r.do("login", "passwordRef", r.field(snap, 1))
+	r.notAsked()
+	if got := r.vault.did("fetch"); len(got) == 0 || len(slices.DeleteFunc(got, func(c string) bool { return !strings.Contains(c, "password") })) != 1 {
+		t.Errorf("fetches: %v", got)
+	}
 }
 
 // A two-step login is one approval, for each value once.
@@ -828,8 +988,8 @@ func TestChangePasswordAsksEveryTime(t *testing.T) {
 	}
 	change()
 	a, _ := r.answer(false, false)
-	if a.Checkbox != "" {
-		t.Errorf("a change can be remembered: %q", a.Checkbox)
+	if st := statement(t, a); st.Action != bitwarden.ActionChangePassword {
+		t.Errorf("the user is asked %+v", st)
 	}
 	if r.vault.password(testItem) != testPassword {
 		t.Fatal("changed without approval")
@@ -864,11 +1024,12 @@ func TestFindLoginAndAddress(t *testing.T) {
 	}
 	r.fails("more exact", "find_login", "name", "bulk")
 
-	home := func(id string, star bool) bitwarden.Secrets {
-		return bitwarden.Secrets{Item: bitwarden.Item{ID: id, Name: "Home " + id, Favorite: star}, Identity: &bitwarden.Identity{Address1: id + " High St", Passport: "PASS123"}}
+	home := func(id string, star bool) bitwarden.Item {
+		return bitwarden.Item{ID: id, Name: "Home " + id, Favorite: star}
 	}
-	r.vault.identities = []bitwarden.Secrets{home("a", false), home("b", true)}
-	if out := r.do("address"); !strings.Contains(out, "b High St") || strings.Contains(out, "PASS123") {
+	r.vault.addresses = map[string]bitwarden.Identity{"a": {Address1: "a High St"}, "b": {Address1: "b High St"}}
+	r.vault.identities = []bitwarden.Item{home("a", false), home("b", true)}
+	if out := r.do("address"); !strings.Contains(out, "b High St") {
 		t.Errorf("address: %q", out)
 	}
 	r.vault.identities[0] = home("a", true)

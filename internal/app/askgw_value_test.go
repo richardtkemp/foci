@@ -155,32 +155,3 @@ func TestPushTokens_AskgwValueTargets(t *testing.T) {
 		t.Fatalf("value targets = %v, want only new", got)
 	}
 }
-
-// A tick reaches the owner only for a prompt that has a box (#3571).
-func TestAskgwResponse_Checkbox(t *testing.T) {
-	for _, tc := range []struct {
-		name, box     string
-		checked, want bool
-	}{
-		{"ticked", "Do not ask again", true, true},
-		{"not ticked", "Do not ask again", false, false},
-		{"no box", "", true, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h := newTestHub()
-			c := askgwClient(h, "phone")
-			var got []AppAnswer
-			if err := h.presentAppPrompt(AppPrompt{ID: "l1", Header: "Log in", Text: "x", Buttons: askgwButtons, Checkbox: tc.box,
-				OnAnswer: func(a AppAnswer) { got = append(got, a) }}); err != nil {
-				t.Fatalf("present: %v", err)
-			}
-			if box, _ := drain(t, c)[0].d["prompts"].([]any)[0].(map[string]any)["checkbox"].(string); box != tc.box {
-				t.Errorf("frame checkbox = %q, want %q", box, tc.box)
-			}
-			h.handleAskgwResponse(c, fap.AskgwResponse{PromptID: "l1", Data: "opt:0", Checked: tc.checked})
-			if want := []AppAnswer{{Data: "opt:0", Checked: tc.want}}; !reflect.DeepEqual(got, want) {
-				t.Errorf("answers = %+v, want %+v", got, want)
-			}
-		})
-	}
-}

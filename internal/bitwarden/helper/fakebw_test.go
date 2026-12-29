@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"crypto/ecdh"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"testing"
 
 	"foci/internal/bitwarden"
+	"foci/internal/signed"
+	"foci/internal/signed/signedtest"
 )
 
 // The fake bw is this test binary: run() starts it with no arguments and with
@@ -228,13 +231,102 @@ func open(t *testing.T, stateDir string) *Vault {
 	return v
 }
 
-// setUp is a vault already set up on s, and its state directory.
-func setUp(t *testing.T, s fakeServer) (*Vault, string) {
+// setUp is a vault already set up on s, its state directory, and the device it
+// was set up on.
+func setUp(t *testing.T, s fakeServer) (*Vault, string, *signedtest.Device) {
 	t.Helper()
 	dir := t.TempDir()
-	v := open(t, dir)
-	must(t, v, bitwarden.Request{Op: bitwarden.OpSetup, Setup: &bitwarden.Account{Server: s.url(), Email: testEmail, Password: testPassword}})
-	return v, dir
+	v, dev := open(t, dir), signedtest.New(t)
+	if e := enter(t, v, dev, s.url(), testPassword, ""); e != nil {
+		t.Fatalf("set-up: %+v", e)
+	}
+	return v, dir, dev
+}
+
+// enter answers a set-up, and with a code the question for it, on dev.
+func enter(t *testing.T, v *Vault, dev *signedtest.Device, server, password, code string) *bitwarden.Error {
+	t.Helper()
+	q, e := bitwarden.Ask{Action: bitwarden.ActionSetup, Server: server}, bitwarden.Entered{Email: testEmail, Password: password, Key: dev.Key(), Name: "Dick's phone"}
+	if code != "" {
+		q, e = bitwarden.Ask{Action: bitwarden.ActionSetupCode}, bitwarden.Entered{Code: code, Key: dev.Key()}
+	}
+	st := ask(t, v, q)
+	return approve(t, v, dev, st, sealed(t, st, e)).Error
+}
+
+// sealed is the body that carries e to the helper that made the statement.
+func sealed(t *testing.T, statement string, e bitwarden.Entered) string {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(parse(t, statement).Helper)
+	if err != nil {
+		t.Fatal(err)
+	}
+	to, err := ecdh.P256().NewPublicKey(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := json.Marshal(e)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return `{"sealed":"` + signedtest.Seal(t, to, statement, plain) + `"}`
+}
+
+func ask(t *testing.T, v *Vault, q bitwarden.Ask) string {
+	t.Helper()
+	return must(t, v, bitwarden.Request{Op: bitwarden.OpAsk, Ask: &q}).Statement
+}
+
+func parse(t *testing.T, statement string) (st bitwarden.Statement) {
+	t.Helper()
+	if err := json.Unmarshal([]byte(statement), &st); err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+// approve answers a statement on dev.
+func approve(t *testing.T, v *Vault, dev *signedtest.Device, statement, body string) bitwarden.Response {
+	t.Helper()
+	return hand(t, v, statement, dev.Sign(statement, body))
+}
+
+// hand gives the helper an answer as it is.
+func hand(t *testing.T, v *Vault, statement string, a signed.Answer) bitwarden.Response {
+	t.Helper()
+	return v.Handle(t.Context(), bitwarden.Request{Op: bitwarden.OpApprove, ID: parse(t, statement).ID, Answer: &a})
+}
+
+// about is an agent's question.
+func about(action bitwarden.Action, agent, item, site string) bitwarden.Ask {
+	q := bitwarden.Ask{Action: action, Agent: agent, ItemID: item, Site: "www." + site, SiteKey: site}
+	if action == bitwarden.ActionCard {
+		q.Fills, q.Deliver, q.Picture = []string{"card number"}, "Home", &bitwarden.PictureHash{SHA256: strings.Repeat("ab", 32), Width: 1, Height: 1}
+	}
+	return q
+}
+
+// allow has the user approve q, and returns the approval's id.
+func allow(t *testing.T, v *Vault, dev *signedtest.Device, q bitwarden.Ask, body string) string {
+	t.Helper()
+	st := ask(t, v, q)
+	if r := approve(t, v, dev, st, body); r.Error != nil {
+		t.Fatalf("approve %s: %+v", q.Action, r.Error)
+	}
+	return parse(t, st).ID
+}
+
+const remember = `{"remember":true}`
+
+func fetch(agent, item, site, grant string, parts ...bitwarden.Part) bitwarden.Request {
+	return bitwarden.Request{Op: bitwarden.OpFetch, Fetch: &bitwarden.Fetch{Agent: agent, ItemID: item, Site: site, Grant: grant, Parts: parts}}
+}
+
+// password reads a login's password with an approval of its own.
+func password(t *testing.T, v *Vault, dev *signedtest.Device, item string) string {
+	t.Helper()
+	id := allow(t, v, dev, about(bitwarden.ActionLogin, "test", item, "shop.com"), "{}")
+	return must(t, v, fetch("test", item, "shop.com", id, bitwarden.PartPassword)).Secrets.Login.Password
 }
 
 func must(t *testing.T, v *Vault, req bitwarden.Request) bitwarden.Response {

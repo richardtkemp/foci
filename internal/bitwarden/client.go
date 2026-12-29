@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"foci/internal/log"
+	"foci/internal/signed"
 )
 
 var logger = log.NewComponentLogger("bitwarden")
@@ -43,17 +44,38 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 	return *r.Status, nil
 }
 
-// setup logs in to a and keeps it, replacing the account set up before. After
-// a failure the earlier account still works.
-func (c *Client) setup(ctx context.Context, a Account) error {
-	_, err := c.call(ctx, Request{Op: OpSetup, Setup: &a})
-	return err
+// Ask returns the statement (a Statement as JSON) that the user has to sign
+// for q. It must reach the device unchanged.
+func (c *Client) Ask(ctx context.Context, q Ask) (string, error) {
+	r, err := c.call(ctx, Request{Op: OpAsk, Ask: &q})
+	if err == nil && r.Statement == "" {
+		err = incomplete(OpAsk)
+	}
+	return r.Statement, err
 }
 
-// remove deletes the account and the vault copy from this host.
-func (c *Client) remove(ctx context.Context) error {
-	_, err := c.call(ctx, Request{Op: OpRemove})
-	return err
+// Approve hands in the device's answer to the statement with this id
+// (StatementID). The helper decides whether it counts.
+func (c *Client) Approve(ctx context.Context, id string, a signed.Answer) (Approved, error) {
+	r, err := c.call(ctx, Request{Op: OpApprove, ID: id, Answer: &a})
+	if err == nil && r.Approved == nil {
+		err = incomplete(OpApprove)
+	}
+	if err != nil {
+		return Approved{}, err
+	}
+	return *r.Approved, nil
+}
+
+// StatementID reads the id of a statement.
+func StatementID(statement string) (string, error) {
+	var s struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(statement), &s); err != nil || s.ID == "" {
+		return "", errors.New("the Bitwarden helper made a statement without an id")
+	}
+	return s.ID, nil
 }
 
 // Find lists the items q selects, without any secret field. No match is an
@@ -66,9 +88,10 @@ func (c *Client) Find(ctx context.Context, q Query) ([]Item, error) {
 	return r.Items, nil
 }
 
-// Fetch returns one item with its secret fields.
-func (c *Client) Fetch(ctx context.Context, u Use, id string) (Secrets, error) {
-	r, err := c.call(ctx, Request{Op: OpFetch, ID: id})
+// Fetch returns parts of a login or a card, for an approval or a standing
+// permission. u.Agent and u.Site are part of what was allowed.
+func (c *Client) Fetch(ctx context.Context, u Use, id, grant string, parts ...Part) (Secrets, error) {
+	r, err := c.call(ctx, Request{Op: OpFetch, Fetch: &Fetch{Agent: u.Agent, ItemID: id, Site: u.Site, Grant: grant, Parts: parts}})
 	if err == nil && r.Secrets == nil {
 		err = incomplete(OpFetch)
 	}
@@ -80,35 +103,47 @@ func (c *Client) Fetch(ctx context.Context, u Use, id string) (Secrets, error) {
 	return *r.Secrets, nil
 }
 
-// Create saves a new login and returns it as stored.
+// Address returns the name and address of one identity.
+func (c *Client) Address(ctx context.Context, u Use, id string) (Identity, error) {
+	r, err := c.call(ctx, Request{Op: OpAddress, ID: id})
+	if err == nil && r.Identity == nil {
+		err = incomplete(OpAddress)
+	}
+	logUse(OpAddress, u, "id:"+id, err)
+	if err != nil {
+		return Identity{}, err
+	}
+	return *r.Identity, nil
+}
+
+// Create saves a new login and returns it as stored. u.Agent may use it on
+// u.Site from then on.
 func (c *Client) Create(ctx context.Context, u Use, l NewLogin) (Item, error) {
+	l.Agent, l.SiteKey = u.Agent, u.Site
 	return c.write(ctx, u, l.Name, Request{Op: OpCreate, Login: &l})
 }
 
-// Change edits one item and returns it as stored.
-func (c *Client) Change(ctx context.Context, u Use, id string, ch Change) (Item, error) {
-	return c.write(ctx, u, "id:"+id, Request{Op: OpChange, ID: id, Change: &ch})
+// Change edits one login and returns it as stored: with the approval grant, or
+// with none a login that u.Agent has just made.
+func (c *Client) Change(ctx context.Context, u Use, id, grant string, ch Change) (Item, error) {
+	return c.write(ctx, u, "id:"+id, Request{Op: OpChange, ID: id, Agent: u.Agent, Grant: grant, Change: &ch})
 }
 
-// Trash moves one item to Bitwarden's trash, where the user can restore it.
+// Undo puts back the password that the change approved by grant replaced.
+func (c *Client) Undo(ctx context.Context, u Use, grant string) (Item, error) {
+	return c.write(ctx, u, "", Request{Op: OpUndo, Grant: grant})
+}
+
+// Trash moves a login that u.Agent has just made to Bitwarden's trash, where
+// the user can restore it.
 func (c *Client) Trash(ctx context.Context, u Use, id string) (Item, error) {
-	return c.write(ctx, u, "id:"+id, Request{Op: OpTrash, ID: id})
+	return c.write(ctx, u, "id:"+id, Request{Op: OpTrash, ID: id, Agent: u.Agent})
 }
 
 // Remembered lists the logins agents may use without asking.
 func (c *Client) Remembered(ctx context.Context) ([]Remembered, error) {
 	r, err := c.call(ctx, Request{Op: OpRemembered})
 	return r.Remembered, err
-}
-
-// Remember lets r.Agent use the login r.ItemID on r.Site without asking.
-func (c *Client) Remember(ctx context.Context, r Remembered) error {
-	if _, err := c.call(ctx, Request{Op: OpRemember, Remember: &r}); err != nil {
-		logger.Warnf("vault remember failed: agent=%s item=%q site=%q: %v", r.Agent, r.ItemName, r.Site, err)
-		return err
-	}
-	logger.Infof("vault remember: agent=%s item=%q site=%q", r.Agent, r.ItemName, r.Site)
-	return nil
 }
 
 // Forget removes one remembered login and returns it.
@@ -184,7 +219,7 @@ func (c *Client) call(ctx context.Context, req Request) (Response, error) {
 			msg = fmt.Sprintf("no answer from the Bitwarden helper: %v", ctx.Err())
 		}
 		switch req.Op {
-		case OpCreate, OpChange, OpTrash:
+		case OpCreate, OpChange, OpUndo, OpTrash:
 			msg += " (the change may or may not be saved)"
 		}
 		return &Error{KindFailed, msg}

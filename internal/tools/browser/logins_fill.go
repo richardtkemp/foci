@@ -3,6 +3,7 @@ package browser
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"foci/internal/bitwarden"
@@ -256,36 +257,44 @@ func (m *BrowserManager) forgetLogins() {
 	m.docs.clear()
 }
 
-// grantLogin records the user's approval of one login: each value once.
-func (m *BrowserManager) grantLogin(it bitwarden.Item, t *target) {
+// grantLogin records the approval id of one login: each value once.
+func (m *BrowserManager) grantLogin(id string, it bitwarden.Item, t *target) *grant {
+	g := &grant{id: id, left: map[part]bool{partUsername: true, partPassword: true}, have: map[part]string{}}
+	if it.HasCode {
+		g.left[partCode] = true
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.logins.granted == nil {
-		m.logins.granted = make(map[grant]bool)
+		m.logins.granted = make(map[grantKey]*grant)
 	}
-	for _, p := range []part{partUsername, partPassword, partCode} {
-		if p != partCode || it.HasCode {
-			m.logins.granted[grant{it.ID, t.key(), p}] = true
-		}
-	}
+	m.logins.granted[grantKey{it.ID, t.key()}] = g
+	return g
 }
 
-// hasGrants reports whether every field of t is covered by an approval.
-func (m *BrowserManager) hasGrants(itemID string, t *target) bool {
+// grantFor returns the approval that covers every field of t, or nil.
+func (m *BrowserManager) grantFor(itemID string, t *target) *grant {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	for _, f := range t.fields {
-		if !m.logins.granted[grant{itemID, t.key(), f.part}] {
-			return false
-		}
+	g := m.logins.granted[grantKey{itemID, t.key()}]
+	if g == nil || slices.ContainsFunc(t.fields, func(f field) bool { return !g.left[f.part] }) {
+		return nil
 	}
-	return true
+	return g
 }
 
-func (m *BrowserManager) dropGrant(itemID string, t *target, p part) {
+func (m *BrowserManager) endGrant(itemID string, t *target) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	delete(m.logins.granted, grant{itemID, t.key(), p})
+	delete(m.logins.granted, grantKey{itemID, t.key()})
+}
+
+// dropPart ends a value that was typed.
+func (m *BrowserManager) dropPart(g *grant, p part) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(g.left, p)
+	delete(g.have, p)
 }
 
 func (m *BrowserManager) savedPassword() *savedPassword {

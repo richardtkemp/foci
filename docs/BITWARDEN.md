@@ -15,7 +15,8 @@ Linux only. On macOS `/bitwarden` says that it is not available.
    `/config set bitwarden.server_url https://vault.example.com`. No restart is needed.
 3. Send `/bitwarden setup`. The dialogs open in the foci app, whatever chat you use. Enter your email
    address, your master password and, if your account asks for one, the code from your authenticator
-   app. A wrong value gives a message and another try.
+   app. A wrong value gives a message and another try. The app shows your fingerprint prompt: the device you
+   do this on is the first that can approve.
 
 After that the vault opens by itself, also after a restart. Two-step login works with an
 authenticator app only, not with email codes, Duo or security keys.
@@ -23,11 +24,36 @@ authenticator app only, not with email codes, Duo or security keys.
 - `/bitwarden status` opens the vault and says whether that worked.
 - `/bitwarden logins` lists the logins agents may use without asking you. `/bitwarden forget <id>` ends one,
   and with it the site's kept sign-in.
+- `/bitwarden devices` lists the devices that can approve, `/bitwarden register` adds the one you use now, and
+  `/bitwarden unregister <id>` removes one. See [Devices that approve](#devices-that-approve).
 - `/bitwarden remove` asks in the app, then deletes your master password and the vault copy from the
   host. Your Bitwarden server still lists foci as a device until you remove it there.
 
 You must run the set-up again when the server ends foci's login: after a change of the master password,
 after "deauthorize sessions", or when the host was off for 30 days. An error then says so.
+
+You do it on a device that can approve.
+
+## Devices that approve
+
+Your approval is a signature. The app makes it with a key in the secure hardware of the device, and the hardware
+asks for your fingerprint each time. The part of foci that holds the vault checks the signature. So an agent that
+pretends to be your app, or to be foci, gets nothing.
+
+- **Which devices:** an Android phone with a fingerprint reader (or another strong biometric), and the macOS app on a Mac
+  with Touch ID. Each works without the other. A device that cannot do it says so and cannot approve; a PIN or a
+  password is not enough.
+- **Add a device:** send `/bitwarden register` on it. The app asks for your master password and your fingerprint. The
+  password stays on the device: the app only proves that it is the one foci has. After five wrong ones, wait an hour.
+- **New fingerprint on the device:** that ends its key. Register it again; the new key takes the place of the old one.
+- **Remove a device:** `/bitwarden unregister <id>`, on any device that can approve. Remembered logins it had signed then ask
+  again, until you send `/bitwarden confirm` on another one.
+- **All devices lost:** register a new one with the master password foci has. If you do not know that either, delete the files in
+  `/var/lib/foci-bitwarden` as root, and set up again.
+
+**After the update that brought this:** your vault is still set up, but no device can approve yet. Update the app, then send
+`/bitwarden register` on your phone, once. The app then shows the logins you had remembered; one more fingerprint keeps
+them. An app that is too old gets no request: foci says that it must be updated.
 
 ## Logging in and signing up
 
@@ -37,7 +63,7 @@ Off by default. Switch it on with `logins = true` under `[browser]`, for every a
 | The agent wants to | You are asked |
 |---|---|
 | Find a login, by site or by name | No. It sees names, usernames and sites only. |
-| Log in with a saved login | Yes, in the foci app, for each login. Tick the box to stop the question for this login, this site and this agent, and to keep the site signed in. |
+| Log in with a saved login | Yes, in the foci app with your fingerprint, for each login. Tick the box to stop the question for this login, this site and this agent, and to keep the site signed in. |
 | Sign up on a site | No. It tells you afterwards. |
 | Change the password of a saved login | Yes, every time. |
 | Read your address | No. It is the starred identity in Bitwarden, without passport, licence and insurance numbers. With none or several starred, the agent asks you which. |
@@ -47,9 +73,9 @@ Off by default. Switch it on with `logins = true` under `[browser]`, for every a
 - **Site.** foci reads the site from the browser, not from the agent. It types a login only on a site that
   Bitwarden matches to that login. If the field is in a frame, the frame's site must match too.
 - **One approval is one login:** the username, the password and the two-step code, once each, also when the
-  site asks for them on separate pages.
+  site asks for them on separate pages, within half an hour.
 - **Sign-up.** foci makes the password, saves the login, and only then types it. The login has a note that
-  foci made it, for which agent, and when. The agent that made it can use it without asking. If the site
+  foci made it, for which agent, and when. The agent that made it can use it without asking, and change or delete it for an hour. If the site
   refuses the password's form, foci makes another for the same login. A failed sign-up moves only that login
   to the trash. A site you already have a login for is refused, unless the agent says that you asked for a
   second account.
@@ -87,7 +113,7 @@ total there. Tap the picture to see it large. You can approve only once the pict
   button, so look at the shop's confirmation too.
 - foci hides the card number, the expiry date and the code from the agent, as it does for passwords. The
   cardholder's name is not hidden.
-- The app must be new enough to show the picture. With only older ones, the agent gets an error and nothing is typed.
+- The app approves only if the picture is the one foci took. A picture swapped on the way is refused.
 
 The browser takes commands only from foci, through a private connection: no port is open that another program could
 use. But it runs as the foci user, like the agent, and a program of the same user can still:
@@ -110,7 +136,8 @@ its own user's processes: so the gateway must not hold the key.
 | What | Who can read it |
 |---|---|
 | Master password, vault copy (`/var/lib/foci-bitwarden`, 0700) | root and the `bitwarden` user |
-| The list of logins agents may use without asking, and the kept sign-ins of their sites (same directory) | root and the `bitwarden` user |
+| The list of logins agents may use without asking, the kept sign-ins of their sites, and the devices that can approve (same directory) | root and the `bitwarden` user |
+| The key a device approves with | nobody: it does not leave the device's secure hardware |
 | Vault key, running `bw` (its environment and memory) | root and the `bitwarden` user |
 | The helper's socket (`/run/foci-bitwarden.sock`, 0660) | root and the `foci-secrets` group |
 
@@ -118,10 +145,42 @@ The gateway is in `foci-secrets` and drops that group from every process it star
 `secrets.toml` ([SECRETS.md](SECRETS.md)). An agent's shell therefore cannot connect.
 
 - The command line of `bw` holds no argument, because every user of a host can read command lines.
-- What you type in the dialogs goes from the app to the gateway to the helper. It is never in a chat,
-  a log or an agent's context.
+- What you type in the dialogs is encrypted by the app for the helper. The gateway passes it on and cannot read it.
 - Each fetch and each write leaves one line in the foci log: agent, item, site, purpose. No value.
 - Anyone who gets root on the host gets the whole vault.
+
+## Signed approvals
+
+An agent runs as the same user as the gateway. It can read the token of your paired phone and act as it. So the helper believes
+neither the gateway nor the app connection, only a signature:
+
+1. The gateway asks the helper for an action: agent, site, item. The helper reads the item's name from the vault, writes a
+   *statement* with a random number in it, and keeps a copy.
+2. Your app shows what the statement says, and nothing else that came with it. It refuses a statement with a part it does not know.
+3. You approve, the hardware checks your fingerprint and signs the statement together with the box you ticked.
+4. The helper checks the signature against its copy. The statement is then used up.
+
+| What the helper is asked for | What it demands |
+|---|---|
+| Status, a search, the list of remembered logins, your address | nothing; none gives a password, a code, a card or the number of a document |
+| Password and code of a login | an approval for this agent, login and site: each once, within 30 minutes. Or a remembered login: its signature is checked at every use. Or that the agent made the login |
+| A card | an approval, once |
+| Save a new login | nothing |
+| Change a password | an approval, for one change. The old password stays in the helper, for the undo. Or that the agent made the login in the last hour |
+| Delete a login | that the agent made it in the last hour |
+| Keep or give back a site's sign-in | a remembered login |
+| Forget a remembered login | nothing |
+| Set up for the first time | nothing |
+| Set up again, remove, remove a device, keep old remembered logins | an approval |
+| Register a device | the master password ([SPAKE2](https://www.rfc-editor.org/rfc/rfc9382): nothing on the way can be used to guess it) |
+
+What this does not cover:
+
+- **The very first set-up.** Before it, the app cannot tell the helper from an agent that sits in between at that moment. Do it
+  before you give agents work. A device that is registered already warns you about an unknown helper.
+- **Site and agent** are what the gateway says. The page's address comes from the browser, not from the agent.
+- **A Touch ID prompt or a password field you did not expect.** On a Mac, a program of your user can show one with its own text. Approve
+  only what you see in the foci window, and only when you expect it.
 
 ## Behaviour
 

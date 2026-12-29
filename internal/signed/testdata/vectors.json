@@ -1,0 +1,25 @@
+{
+  "answer": {
+    "key": "BO8+E77H9US5/cEct+mekqpg29Nbo6K+5tuO1nDum7FgNyCYNyNB+JK1Aw/PvkyoB+Mg36dneQKSsdDdNnMJUvU=",
+    "body": "{\"remember\":true}",
+    "signature": "MEUCIQDaCmcJOVAT44VQfUFSlfPKVxpKRYd4I0en7NiwkWXj2QIga739sEyLev3F6Br4TIsLKABt2bQN1CNO8q0LQLPAiYE="
+  },
+  "bound": "oV/C9x318BtlrGdG4By13pY3kz1W8r67DBfaCQrGjUY=",
+  "ephemeralKey": "2cf97a4be448595c83ab5eaa662c640c71ed9db2832fea7974bae8a3bc467144",
+  "guardKey": "10d422c9abe07faed5e41c7057c4f500382f3c8b5e5ef1fafa0e9afc97ee3b8c",
+  "guardPublic": "BLoi1rcV5HwzPNmjg35KjuZ/HrSQUmmH0iDbnHFZf1R0AX8V/WBPawpGRKWbfFD0rFsKdvYQbT3gvwNQ+W/uENM=",
+  "keyId": "855833d20502246a",
+  "password": "correct horse é 🐎",
+  "passwordScalar": "5c6e95a1b283075dfe29b61c5b8d8d6e1f43ecd7ce8325b44414f2c716dd7ead",
+  "plain": "{\"password\":\"correct horse é 🐎\"}",
+  "sealed": "BFdSwctjijmssnayyu6tONOtCiri1Kln21eIMA3Bw2ROs+dDQIfDsvWia4vVrNlFvnCn0bMfTTz9mSsQ+wuWATCpF/75azLiyxJ/GTA2ikgPqN/Xj4lvqOtUGD8KnBq9S0lNAGVdpRw2Q/79AyXfTZWsWlCg",
+  "statement": "{\"v\":1,\"id\":\"0011\",\"action\":\"login\",\"agent\":\"clutch\",\"site\":\"café.example\"}",
+  "registration": {
+    "guardSecret": "2222222222222222222222222222222222222222222222222222222222222222",
+    "deviceSecret": "1111111111111111111111111111111111111111111111111111111111111111",
+    "guardShare": "BD99id1gRkwvPqcdNkrmVAGftrXgnG7nLaik5bKUdKu4E4lWuMpp3xvzpSvZyz4l+iyQA+wICsNnRg7uBti3Yzg=",
+    "deviceShare": "BHdjfgoZsnsIyEWNWomt9XLOZPkBSS9xJvr6GcMg5J5CqOGkqwmKN5J/AJFGu93twmhG3Cv9IjCj0KfEe6CgV1A=",
+    "confirmDevice": "Axvo/HW9cM0SfFvrD9TnMLK9qGj98zcgKsOzzpYGToQ=",
+    "confirmGuard": "lPhzy0ecqivRzkd7MQjHcqXCeM4kTeGMAdt/zAMkpFA="
+  }
+}

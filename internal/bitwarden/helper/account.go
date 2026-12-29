@@ -75,12 +75,15 @@ func (s store) write(name string, b []byte) error {
 	return s.syncDir()
 }
 
-// remove deletes the account, every vault copy and what was remembered.
+// remove deletes the account, every vault copy, what was remembered and the
+// registered devices.
 func (s store) remove() error {
 	var errs []error
-	for _, name := range []string{accountFile, accountFile + ".new", rememberedFile, rememberedFile + ".new"} {
-		if err := os.Remove(filepath.Join(s.dir, name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
-			errs = append(errs, err)
+	for _, name := range []string{accountFile, rememberedFile, devicesFile} {
+		for _, file := range []string{name, name + ".new"} {
+			if err := os.Remove(filepath.Join(s.dir, file)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				errs = append(errs, err)
+			}
 		}
 	}
 	errs = append(errs, s.dropKept(nil), s.syncDir(), s.sweep(""))
