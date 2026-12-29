@@ -21,8 +21,7 @@ const (
 )
 
 // Serve answers requests on l until ctx is done, then lets the running ones
-// finish. Who may connect is decided by the socket's group (the systemd
-// socket unit), not here.
+// finish. Who may connect is l's to decide (cmd/foci-bitwarden).
 func Serve(ctx context.Context, l net.Listener, v *Vault) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()

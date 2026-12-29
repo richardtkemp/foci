@@ -23,7 +23,7 @@ const runTimeout = 45 * time.Second
 
 // argvEnv carries bw's arguments, and argvPreload appends them to process.argv
 // before bw starts. A process's command line is readable by every user of the
-// host (/proc/PID/cmdline), its environment only by its own user and root, and
+// host (ps), its environment only by its own user and root, and
 // `bw login` takes the email address and the 2FA code as arguments only. So no
 // argument of any run goes on the command line. bw must be the Node.js script
 // that npm installs; a standalone bw binary ignores NODE_OPTIONS, gets no
@@ -65,7 +65,7 @@ func (r runner) run(ctx context.Context, c call) (json.RawMessage, error) {
 		return nil, err
 	}
 	env := []string{
-		"PATH=/usr/local/bin:/usr/bin:/bin",
+		"PATH=" + os.Getenv("PATH"), // from systemd or launchd: where bw finds node
 		"HOME=" + c.dataDir,
 		"BITWARDENCLI_APPDATA_DIR=" + c.dataDir,
 		"BW_NOINTERACTION=true",

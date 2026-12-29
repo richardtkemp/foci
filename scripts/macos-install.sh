@@ -35,6 +35,8 @@
 # own binary (~/foci/bin/foci -> ~/foci/data/foci-gw.sock), e.g.
 #   ~/foci/bin/foci <command>
 #
+# The Bitwarden helper is a separate install, with root: scripts/macos-bitwarden.sh.
+#
 # What is NOT available on macOS (see docs/INSTALL.md "macOS"): the
 # foci-secrets group isolation (agents run as you and can read secrets.toml),
 # the nosgid preload shim, and Landlock sandboxing (llbox).
@@ -159,6 +161,9 @@ cp README.md "$FOCI_HOME/shared/docs/README.md"
 for f in shared/scripts/*; do
 	[ -f "$f" ] && install -m 755 "$f" "$BIN_DIR/$(basename "$f")"
 done
+
+# The Bitwarden helper is installed with root, so not from here.
+scripts/macos-bitwarden.sh check
 
 SECRETS=$FOCI_HOME/config/secrets.toml
 [ -f "$SECRETS" ] && chmod 600 "$SECRETS"

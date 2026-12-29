@@ -229,7 +229,7 @@ Manage secrets. **User only**: type it in chat; the agent cannot call it.
 - `/secrets hosts <section> clear` — remove all allowed hosts
 
 ### `/bitwarden <subcommand>`
-Your Bitwarden vault ([BITWARDEN.md](BITWARDEN.md)). **User only**: type it in chat; the agent cannot call it. Linux only. The set-up and the removal run in dialogs of the foci app, whatever chat the command came from.
+Your Bitwarden vault ([BITWARDEN.md](BITWARDEN.md)). **User only**: type it in chat; the agent cannot call it. On macOS it needs [a separate install](BITWARDEN.md#install-the-helper). The set-up and the removal run in dialogs of the foci app, whatever chat the command came from.
 - `/bitwarden setup` — enter your email address, master password and 2FA code. Needs `bitwarden.server_url`. The device you do it on can approve from then on
 - `/bitwarden register` — let the device you use now approve too. It asks for the master password
 - `/bitwarden devices` — list the devices that can approve

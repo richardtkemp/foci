@@ -46,7 +46,7 @@ Voice transcription uses the Groq Whisper API — fast and free (no local instal
 
 | Tool | Purpose | Install |
 |------|---------|---------|
-| **Bitwarden CLI** | Your Bitwarden vault ([BITWARDEN.md](BITWARDEN.md)); must be the npm version | `npm install -g @bitwarden/cli` |
+| **Bitwarden CLI** | Your Bitwarden vault ([BITWARDEN.md](BITWARDEN.md)); must be the npm version. On macOS the helper brings its own | `npm install -g @bitwarden/cli` |
 | **aisudo** | Telegram-approved privilege escalation | Ships with foci (see setup.sh) |
 
 ## Monitoring

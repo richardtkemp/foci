@@ -240,13 +240,14 @@ func (c *Client) call(ctx context.Context, req Request) (Response, error) {
 	return r, nil
 }
 
-// unreachable explains a helper that cannot be reached. Only the Linux install
-// has one: it needs a system user of its own and systemd.
+// unreachable explains a helper that cannot be reached. On macOS it is a
+// separate install, because the rest of foci needs no root there.
 func unreachable(goos string, err error) error {
-	if goos != "linux" {
-		return &Error{KindUnavailable, "Bitwarden is not available on this host: it needs foci on Linux"}
+	hint := "is foci-bitwarden.socket running?"
+	if goos == "darwin" {
+		hint = "is it installed? It needs an administrator once: docs/BITWARDEN.md, \"On macOS\""
 	}
-	return &Error{KindUnavailable, fmt.Sprintf("the Bitwarden helper cannot be reached (is foci-bitwarden.socket running?): %v", err)}
+	return &Error{KindUnavailable, fmt.Sprintf("the Bitwarden helper cannot be reached (%s): %v", hint, err)}
 }
 
 // CheckServerURL reports why s cannot be the address of a Bitwarden server.

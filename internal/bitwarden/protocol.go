@@ -3,9 +3,12 @@
 // The gateway holds neither the master password nor the vault key: it runs as
 // the same system user as every agent. A separate helper (cmd/foci-bitwarden,
 // internal/bitwarden/helper) runs as its own system user, holds both, and
-// alone runs the `bw` tool. It answers on a Unix socket that only the
-// foci-secrets group can open; the gateway is in that group and drops it from
-// every process it starts (internal/procx), so an agent's shell cannot connect.
+// alone runs the `bw` tool. It answers on a Unix socket.
+//
+// On Linux only the foci-secrets group can open the socket; the gateway is in
+// that group and drops it from every process it starts (internal/procx), so an
+// agent's shell cannot connect. On macOS (#3585) any process of the user can:
+// there the user's signature (approval.go) is all that guards a login.
 //
 // This file is the protocol both sides speak: one JSON request and one JSON
 // response per connection. approval.go is the part of it that the user's device
@@ -16,14 +19,26 @@ package bitwarden
 import (
 	"encoding/json"
 	"errors"
+	"runtime"
 	"time"
 
 	"foci/internal/signed"
 )
 
-// SocketPath is where systemd listens for the helper
-// (deploy/foci-bitwarden.socket.tmpl).
-const SocketPath = "/run/foci-bitwarden.sock"
+// Where the helper listens: a place no agent can write to, so that none can
+// answer in its stead.
+const (
+	linuxSocket = "/run/foci-bitwarden.sock"                // deploy/foci-bitwarden.socket.tmpl
+	macSocket   = "/Library/foci-bitwarden/run/helper.sock" // scripts/macos-bitwarden.sh
+)
+
+// SocketPath is the helper's socket on this host.
+func SocketPath() string {
+	if runtime.GOOS == "darwin" {
+		return macSocket
+	}
+	return linuxSocket
+}
 
 // MaxMessage bounds one request or response on the socket, in bytes.
 const MaxMessage = 8 << 20
@@ -242,7 +257,7 @@ type Kind string
 
 // Kinds.
 const (
-	// KindUnavailable: the helper cannot be reached (not Linux, not installed).
+	// KindUnavailable: the helper cannot be reached (not installed, not running).
 	KindUnavailable Kind = "unavailable"
 	// KindNotSetUp: no account has been entered yet.
 	KindNotSetUp Kind = "not_set_up"

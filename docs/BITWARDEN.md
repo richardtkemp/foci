@@ -5,12 +5,12 @@ identities for you. Agents cannot read the vault. An agent you allow can use the
 browser: log in, sign up, look up your address, and pay with a saved card. It never sees a password or a card
 number.
 
-Linux only. On macOS `/bitwarden` says that it is not available.
+It works on Linux and on macOS. The protection is weaker on macOS: see [On macOS](#on-macos).
 
 ## Set it up
 
-1. Install the `bw` tool on the host: `npm install -g @bitwarden/cli`, so that `/usr/bin/bw` exists.
-   It must be the npm version. The standalone binary does not work here.
+1. On Linux, install the `bw` tool on the host: `npm install -g @bitwarden/cli`, so that `/usr/bin/bw` exists.
+   It must be the npm version. The standalone binary does not work here. On macOS, [install the helper](#install-the-helper).
 2. Set the address of your server: `server_url` under `[bitwarden]`, in the app's Settings or with
    `/config set bitwarden.server_url https://vault.example.com`. No restart is needed.
 3. Send `/bitwarden setup`. The dialogs open in the foci app, whatever chat you use. Enter your email
@@ -49,7 +49,7 @@ pretends to be your app, or to be foci, gets nothing.
 - **Remove a device:** `/bitwarden unregister <id>`, on any device that can approve. Remembered logins it had signed then ask
   again, until you send `/bitwarden confirm` on another one.
 - **All devices lost:** register a new one with the master password foci has. If you do not know that either, delete the files in
-  `/var/lib/foci-bitwarden` as root, and set up again.
+  `/var/lib/foci-bitwarden` (macOS: `/private/var/db/foci-bitwarden`) as root, and set up again.
 
 **After the update that brought this:** your vault is still set up, but no device can approve yet. Update the app, then send
 `/bitwarden register` on your phone, once. The app then shows the logins you had remembered; one more fingerprint keeps
@@ -63,7 +63,7 @@ Off by default. Switch it on with `logins = true` under `[browser]`, for every a
 | The agent wants to | You are asked |
 |---|---|
 | Find a login, by site or by name | No. It sees names, usernames and sites only. |
-| Log in with a saved login | Yes, in the foci app with your fingerprint, for each login. Tick the box to stop the question for this login, this site and this agent, and to keep the site signed in. |
+| Log in with a saved login | Yes, in the foci app with your fingerprint, for each login. Tick the box to stop the question for this login, this site and this agent, and to keep the site signed in (not on macOS). |
 | Sign up on a site | No. It tells you afterwards. |
 | Change the password of a saved login | Yes, every time. |
 | Read your address | No. It is the starred identity in Bitwarden, without passport, licence and insurance numbers. With none or several starred, the agent asks you which. |
@@ -133,6 +133,8 @@ A helper, `foci-bitwarden`, runs as its own system user (`bitwarden`). It alone 
 has the vault key. Agents run as the foci user, and a process can read the memory and environment of
 its own user's processes: so the gateway must not hold the key.
 
+This table is for Linux. For macOS, see [On macOS](#on-macos).
+
 | What | Who can read it |
 |---|---|
 | Master password, vault copy (`/var/lib/foci-bitwarden`, 0700) | root and the `bitwarden` user |
@@ -148,6 +150,50 @@ The gateway is in `foci-secrets` and drops that group from every process it star
 - What you type in the dialogs is encrypted by the app for the helper. The gateway passes it on and cannot read it.
 - Each fetch and each write leaves one line in the foci log: agent, item, site, purpose. No value.
 - Anyone who gets root on the host gets the whole vault.
+
+## On macOS
+
+The helper is the same, and so is its separation: it runs as a system user of its own, `_foci_bitwarden`. An agent cannot read the
+master password, the vault copy or the vault key, and it gets no saved login and no card that you did not approve.
+
+**Why it is weaker.** On Linux an agent cannot talk to the helper: only a group may open its socket, and foci takes that group away from
+the agents it starts. macOS has no such group for one program of a user. There foci and its agents run as you, so to the helper
+every program of yours looks like foci. Your signature is the only guard. An agent that attacks it from its shell can:
+
+- take a login or a card at the moment you approve it, before foci does. It can also change foci itself, whose files are yours;
+- take a login that an agent made in a sign-up, and the kept sign-in of its site, at any time;
+- ask in the name of another agent, or with a wrong site or picture;
+- list the names, usernames and sites of your logins, and read your name and address;
+- show a Touch ID prompt or a password field with its own text. Approve only what you expect, in the foci window.
+
+Because of the first point, **no login can be remembered on macOS**: foci asks each time, and the app shows no box to tick. A
+remembered login could be taken at any time, not only when you approve.
+
+### Install the helper
+
+foci itself needs no administrator on a Mac. The helper does, once and for each update of it, because no agent may be able to
+change what it runs. In the foci checkout:
+
+```bash
+make foci-bitwarden                                       # as you
+sudo scripts/macos-bitwarden.sh install "$(id -un)"
+```
+
+Then set `server_url` and send `/bitwarden setup`, [as above](#set-it-up). Do it at once: until then, whoever asks first can set
+it up. If that was not you, uninstall and begin again.
+
+- The script makes the user and a LaunchDaemon, and downloads `node` and `bw` in versions whose hashes are in the checkout. It does not use
+  Homebrew's, which an agent could change. You need neither `node` nor `bw` for it yourself.
+- `make install` says when the installed helper is older than the checkout. Install it again then; the vault stays set up.
+- The root step runs files of the checkout, which agents can change too. Look at `git status` before it.
+- To remove it all, with the vault copy: `sudo scripts/macos-bitwarden.sh uninstall`.
+
+| What | Where | Who can change or read it |
+|---|---|---|
+| The helper, `node` and `bw` | `/Library/foci-bitwarden` | only root can change it |
+| Master password, vault copy, devices | `/private/var/db/foci-bitwarden` (0700) | root and `_foci_bitwarden` |
+| Socket | `/Library/foci-bitwarden/run/helper.sock` | it answers your user only, not other users of the Mac |
+| Log | `/private/var/log/foci-bitwarden.log` | every user can read it; it has no secrets |
 
 ## Signed approvals
 
@@ -178,7 +224,8 @@ What this does not cover:
 
 - **The very first set-up.** Before it, the app cannot tell the helper from an agent that sits in between at that moment. Do it
   before you give agents work. A device that is registered already warns you about an unknown helper.
-- **Site and agent** are what the gateway says. The page's address comes from the browser, not from the agent.
+- **Site and agent** are what the gateway says. The page's address comes from the browser, not from the agent. On macOS an agent
+  can speak as the gateway.
 - **A Touch ID prompt or a password field you did not expect.** On a Mac, a program of your user can show one with its own text. Approve
   only what you see in the foci window, and only when you expect it.
 
@@ -191,5 +238,6 @@ What this does not cover:
 - The helper uses the login once a day, so that the server does not end it for lack of use.
 
 A server with a private certificate authority: set `NODE_EXTRA_CA_CERTS` in a drop-in of
-`foci-bitwarden.service`.
-Helper messages: `journalctl -u foci-bitwarden`.
+`foci-bitwarden.service`; on macOS, in the environment of `/Library/LaunchDaemons/com.github.richardtkemp.foci-bitwarden.plist`
+(an install writes that file anew).
+Helper messages: `journalctl -u foci-bitwarden`; on macOS `/private/var/log/foci-bitwarden.log`.

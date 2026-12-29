@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Holds the user's Bitwarden vault for foci-gw on macOS (#3585): the counterpart
+  of deploy/foci-bitwarden.service.tmpl. Rendered by scripts/macos-bitwarden.sh.
+  A system LaunchDaemon with a user of its own, never the user foci runs as:
+  agents run as that one, and a process can read the memory and environment of
+  its own user's processes.
+
+  -remember=false: every process of the client user can use the socket, so one
+  could collect a login that is allowed for good at any time. To switch it on,
+  set it to true and install again. (Off again, the logins allowed meanwhile
+  stay allowed until /bitwarden forget.)
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>@LABEL@</string>
+	<key>UserName</key>
+	<string>@BITWARDEN_USER@</string>
+	<key>GroupName</key>
+	<string>@BITWARDEN_USER@</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>@APP@/bin/foci-bitwarden</string>
+		<string>-bw=@APP@/bw/node_modules/@bitwarden/cli/build/bw.js</string>
+		<string>-listen=@APP@/run/helper.sock</string>
+		<string>-client=@CLIENT_UID@</string>
+		<string>-remember=false</string>
+	</array>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>STATE_DIRECTORY</key>
+		<string>@STATE@</string>
+		<key>PATH</key>
+		<string>@APP@/bin:/usr/bin:/bin</string>
+	</dict>
+	<key>Umask</key>
+	<integer>63</integer>
+	<key>HardResourceLimits</key>
+	<dict>
+		<key>Core</key>
+		<integer>0</integer>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>ExitTimeOut</key>
+	<integer>60</integer>
+	<key>StandardErrorPath</key>
+	<string>@LOG@</string>
+	<key>StandardOutPath</key>
+	<string>@LOG@</string>
+</dict>
+</plist>

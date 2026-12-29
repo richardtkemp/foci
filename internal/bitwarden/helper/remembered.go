@@ -165,6 +165,9 @@ func (s store) putEntry(e entry) error {
 
 // remember keeps the permission the user signed with "do not ask again".
 func (v *Vault) remember(p *pending, a *signed.Answer) error {
+	if !v.remembers {
+		return errors.New("foci asks for every login on this host")
+	}
 	return v.store.putEntry(entry{
 		Remembered: bitwarden.Remembered{Agent: p.st.Agent, ItemID: p.st.Item.ID, ItemName: p.st.Item.Name, Site: p.st.SiteKey},
 		Proof:      &proof{Statement: p.text, Answer: *a},

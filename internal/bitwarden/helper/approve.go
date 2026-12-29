@@ -192,7 +192,9 @@ func (v *Vault) askForAgent(ctx context.Context, st *bitwarden.Statement, q *bit
 			return invalid("the item is not a login")
 		}
 		st.Item.Username = r.Login.Username
-		st.Code = q.Action == bitwarden.ActionLogin && r.Login.TOTP != ""
+		if q.Action == bitwarden.ActionLogin {
+			st.Code, st.AlwaysAsk = r.Login.TOTP != "", !v.remembers
+		}
 		return nil
 	}
 	switch {

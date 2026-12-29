@@ -41,19 +41,20 @@ type Statement struct {
 	Devices []string `json:"devices,omitempty"`
 	Action  Action   `json:"action"`
 
-	Agent   string        `json:"agent,omitempty"`
-	Site    string        `json:"site,omitempty"`
-	SiteKey string        `json:"siteKey,omitempty"`
-	Item    *StatedItem   `json:"item,omitempty"`
-	Code    bool          `json:"code,omitempty"` // login: a two-step code goes out too
-	Fills   []string      `json:"fills,omitempty"`
-	Deliver string        `json:"deliverTo,omitempty"`
-	Picture *PictureHash  `json:"picture,omitempty"`
-	Cut     bool          `json:"cut,omitempty"`
-	Logins  []StatedLogin `json:"logins,omitempty"` // confirm_logins
-	Device  *StatedDevice `json:"device,omitempty"` // remove_device
-	Server  string        `json:"server,omitempty"`
-	Pake    string        `json:"pake,omitempty"` // register: the helper's share, base64
+	Agent     string        `json:"agent,omitempty"`
+	Site      string        `json:"site,omitempty"`
+	SiteKey   string        `json:"siteKey,omitempty"`
+	Item      *StatedItem   `json:"item,omitempty"`
+	Code      bool          `json:"code,omitempty"`      // login: a two-step code goes out too
+	AlwaysAsk bool          `json:"alwaysAsk,omitempty"` // login: it cannot be remembered on this host
+	Fills     []string      `json:"fills,omitempty"`
+	Deliver   string        `json:"deliverTo,omitempty"`
+	Picture   *PictureHash  `json:"picture,omitempty"`
+	Cut       bool          `json:"cut,omitempty"`
+	Logins    []StatedLogin `json:"logins,omitempty"` // confirm_logins
+	Device    *StatedDevice `json:"device,omitempty"` // remove_device
+	Server    string        `json:"server,omitempty"`
+	Pake      string        `json:"pake,omitempty"` // register: the helper's share, base64
 }
 
 // StatedItem is the item, as the vault has it now.

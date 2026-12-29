@@ -27,7 +27,7 @@ func applyBitwardenConfig(cfg *config.Config) { bitwardenServer.Store(&cfg.Bitwa
 
 // gwVault is the process-wide client of the vault. Only gateway code may hold
 // it: what it fetches must not reach an agent.
-var gwVault = bitwarden.NewClient(bitwarden.SocketPath)
+var gwVault = bitwarden.NewClient(bitwarden.SocketPath())
 
 // gwBitwarden runs /bitwarden, through CommandContext.Bitwarden.
 var gwBitwarden command.BitwardenManager = &bitwarden.Manager{

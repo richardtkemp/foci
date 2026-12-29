@@ -382,7 +382,7 @@ func TestFailuresAreNotNotFound(t *testing.T) {
 // A bw that gives no JSON answer (missing, or a standalone binary that ignores
 // NODE_OPTIONS) is a failure that names the tool.
 func TestBrokenTool(t *testing.T) {
-	v, err := Open(t.TempDir(), "/nonexistent/bw")
+	v, err := Open(t.TempDir(), "/nonexistent/bw", true)
 	if err != nil {
 		t.Fatal(err)
 	}

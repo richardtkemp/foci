@@ -29,7 +29,10 @@ var logger = log.NewComponentLogger("bitwarden-helper")
 type Vault struct {
 	bw    runner
 	store store
-	turn  chan struct{} // holds one token; the holder may use the fields below
+	// remembers: the user may allow a login for good (#3571). Off where agents
+	// can reach the socket: any of them could then collect it at any time.
+	remembers bool
+	turn      chan struct{} // holds one token; the holder may use the fields below
 
 	key       *ecdh.PrivateKey // the helper's own, for what devices seal
 	acct      *account         // nil: not set up
@@ -39,9 +42,10 @@ type Vault struct {
 }
 
 // Open returns the vault kept in stateDir, using the bw executable at bwPath.
-// It does not contact the server.
-func Open(stateDir, bwPath string) (*Vault, error) {
-	v := &Vault{bw: runner{path: bwPath}, store: store{dir: stateDir}, turn: make(chan struct{}, 1)}
+// remember says whether the user can allow a login for good. It does not contact
+// the server.
+func Open(stateDir, bwPath string, remember bool) (*Vault, error) {
+	v := &Vault{bw: runner{path: bwPath}, store: store{dir: stateDir}, remembers: remember, turn: make(chan struct{}, 1)}
 	v.approvals.clear()
 	key, err := v.store.loadKey()
 	if err != nil {

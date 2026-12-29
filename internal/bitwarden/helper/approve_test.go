@@ -476,3 +476,28 @@ func TestStandingPermissionIsChecked(t *testing.T) {
 	allow(t, v, mac, bitwarden.Ask{Action: bitwarden.ActionConfirm}, "{}")
 	must(t, v, use)
 }
+
+// Where nothing is remembered (macOS), the statement says so, a tick that comes
+// all the same allows one login, and the next one asks again.
+func TestAlwaysAsk(t *testing.T) {
+	v, _, dev := shopVault(t)
+	q := about(bitwarden.ActionLogin, "clutch", idA, "shop.com")
+	if st := parse(t, ask(t, v, q)); st.AlwaysAsk {
+		t.Error("alwaysAsk where a login can be remembered")
+	}
+	v.remembers = false
+	if st := parse(t, ask(t, v, about(bitwarden.ActionChangePassword, "clutch", idA, "shop.com"))); st.AlwaysAsk {
+		t.Error("alwaysAsk on a password change")
+	}
+	text := ask(t, v, q)
+	st := parse(t, text)
+	if !st.AlwaysAsk {
+		t.Error("the statement does not say that every login is asked for")
+	}
+	if r := approve(t, v, dev, text, remember); r.Error != nil || r.Approved.Remembered || r.Approved.NotRemembered == "" {
+		t.Fatalf("a ticked login: %+v", r)
+	}
+	must(t, v, fetch("clutch", idA, "shop.com", st.ID, bitwarden.PartPassword))
+	wantKind(t, v, fetch("clutch", idA, "shop.com", "", bitwarden.PartPassword), bitwarden.KindNotApproved)
+	wantKind(t, v, bitwarden.Request{Op: bitwarden.OpKeep, Keep: &bitwarden.Kept{Agent: "clutch", ItemID: idA, Site: "shop.com", State: []byte("{}")}}, bitwarden.KindNotFound)
+}

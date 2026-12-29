@@ -224,7 +224,7 @@ func fakeBW() {
 // open starts a vault over stateDir with the fake bw.
 func open(t *testing.T, stateDir string) *Vault {
 	t.Helper()
-	v, err := Open(stateDir, os.Args[0])
+	v, err := Open(stateDir, os.Args[0], true)
 	if err != nil {
 		t.Fatal(err)
 	}
