@@ -838,6 +838,19 @@ func positionalParamsForTool(t *Tool) ([]string, bool) {
 	return t.Positional, len(t.Positional) > 0
 }
 
+// negatableBool reports whether a schema property is a boolean that is true
+// unless the caller says otherwise ("default": true). A presence-only flag can
+// never turn such a parameter off, so its shell function also gets a
+// --no-<flag> form (negatedFlag) that sends an explicit false (#3595).
+func negatableBool(typ string, def any) bool {
+	return typ == "boolean" && def == true
+}
+
+// negatedFlag is the --no-<flag> form of a negatableBool parameter or alias.
+func negatedFlag(key string) string {
+	return "--no-" + strings.ReplaceAll(key, "_", "-")
+}
+
 // generateHelpText builds a help string for a tool from its description and JSON schema.
 func generateHelpText(t *Tool) string {
 	var b strings.Builder
@@ -850,6 +863,7 @@ func generateHelpText(t *Tool) string {
 			Type        string   `json:"type"`
 			Description string   `json:"description"`
 			Enum        []string `json:"enum"`
+			Default     any      `json:"default"`
 		} `json:"properties"`
 		Required []string `json:"required"`
 	}
@@ -932,9 +946,16 @@ func generateHelpText(t *Tool) string {
 						desc = strings.TrimSpace(desc) + " [actions: " + strings.Join(acts, ", ") + "]"
 					}
 				}
+				negatable := negatableBool(p.Type, p.Default)
+				if negatable {
+					flag += "|" + negatedFlag(k)
+				}
 				// Append aliases so --help shows them alongside the canonical name.
 				for _, alias := range t.Aliases[k] {
 					flag += "|--" + strings.ReplaceAll(alias, "_", "-")
+					if negatable {
+						flag += "|" + negatedFlag(alias)
+					}
 				}
 				if p.Type == "boolean" {
 					flag += " (flag)"
@@ -1944,8 +1965,9 @@ func generateGenericShellFunc(t *Tool) string {
 
 	var schema struct {
 		Properties map[string]struct {
-			Type   string `json:"type"`
-			Format string `json:"format"`
+			Type    string `json:"type"`
+			Format  string `json:"format"`
+			Default any    `json:"default"`
 		} `json:"properties"`
 		Required []string `json:"required"`
 	}
@@ -2094,6 +2116,14 @@ func generateGenericShellFunc(t *Tool) string {
 			k, k, strings.ReplaceAll(k, "_", "-"), k)
 	}
 	var flagList []string
+	// negArm emits the --no-<flag> arm of a boolean that defaults to true.
+	negArm := func(k, spelling string) {
+		if !negatableBool(schema.Properties[k].Type, schema.Properties[k].Default) {
+			return
+		}
+		flagList = append(flagList, negatedFlag(spelling))
+		fmt.Fprintf(&b, "      %s) %s%s=false; shift ;;\n", negatedFlag(spelling), posDup(k), k)
+	}
 	for _, k := range paramNames {
 		flag := strings.ReplaceAll(k, "_", "-")
 		flagList = append(flagList, "--"+flag)
@@ -2102,6 +2132,7 @@ func generateGenericShellFunc(t *Tool) string {
 		} else {
 			fmt.Fprintf(&b, "      --%s) %s%s=\"$2\"; shift 2 ;;\n", flag, posDup(k), k)
 		}
+		negArm(k, k)
 		// Emit alias arms that set the same canonical variable. Aliases
 		// silently skip if the canonical key isn't a schema property
 		// (already verified by paramNames iteration).
@@ -2113,6 +2144,7 @@ func generateGenericShellFunc(t *Tool) string {
 			} else {
 				fmt.Fprintf(&b, "      --%s) %s%s=\"$2\"; shift 2 ;;\n", aliasFlag, posDup(k), k)
 			}
+			negArm(k, alias)
 		}
 	}
 	// A "valid flags" list can only ever list FLAGS, so when the caller wanted a
@@ -2409,6 +2441,12 @@ func generateGenericShellFunc(t *Tool) string {
 				"  [ \"$%s\" = true ] && params=\"$(echo \"$params\" | jq '. + {%s: true}')\"\n",
 				k, k,
 			)
+			if negatableBool(ty, schema.Properties[k].Default) {
+				fmt.Fprintf(&b,
+					"  [ \"$%s\" = false ] && params=\"$(echo \"$params\" | jq '. + {%s: false}')\"\n",
+					k, k,
+				)
+			}
 		case "string":
 			fmt.Fprintf(&b,
 				"  [ -n \"$%s\" ] && params=\"$(echo \"$params\" | jq --arg v \"$%s\" '. + {%s: $v}')\"\n",

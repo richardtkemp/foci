@@ -23,24 +23,25 @@ type SessionReader func(agentID, sessionKey string) (int, error)
 // the app chat it is running in. Closing is exactly the user's own Close chat —
 // the tab leaves every device, the history and roster row stay, and the user's
 // next message reopens it — so the tool is safe to call in the same turn as the
-// final reply. That reply still lands in the chat and shows as unread unless
-// mark_read is set (#2592): then readFn marks the chat read through the end of
-// this turn, final reply included, as if the user had read it.
+// final reply. That reply still lands in the chat, and readFn marks the chat
+// read through the end of this turn, final reply included, as if the user had
+// read it (#2592). That is the default (#3595); mark_read=false skips it, and
+// the reply then shows as unread.
 func NewCloseSessionTool(closeFn SessionCloser, readFn SessionReader) *Tool {
 	return &Tool{
 		Name: "close_session",
 		Description: "Close this app chat, exactly as if the user closed it: the chat leaves the open tabs on every device; " +
 			"its history stays, and the user's next message in it reopens it. Call it only when the conversation is finished " +
-			"with nothing outstanding (or when the user asks you to close it). With mark_read=true the chat is also marked read " +
-			"on every device once this turn ends, so your final reply does not show as unread.",
+			"with nothing outstanding (or when the user asks you to close it). The chat is also marked read on every device " +
+			"once this turn ends, so your final reply does not show as unread; mark_read=false leaves it unread.",
 		ExecExport: true,
-		Parameters: json.RawMessage(`{"type":"object","properties":{"mark_read":{"type":"boolean","description":"Also mark the chat read, up to and including your final reply of this turn. Default false."}}}`),
+		Parameters: json.RawMessage(`{"type":"object","properties":{"mark_read":{"type":"boolean","default":true,"description":"Mark the chat read, up to and including your final reply of this turn (default true). False leaves it unread."}}}`),
 		Execute: func(ctx context.Context, raw json.RawMessage) (ToolResult, error) {
 			if IsSpawnCharacter(ctx) {
 				return ToolResult{}, errSpawnNeedsUser("close_session")
 			}
 			var args struct {
-				MarkRead bool `json:"mark_read"`
+				MarkRead *bool `json:"mark_read"` // nil = true
 			}
 			if len(raw) > 0 {
 				if err := json.Unmarshal(raw, &args); err != nil {
@@ -70,7 +71,7 @@ func NewCloseSessionTool(closeFn SessionCloser, readFn SessionReader) *Tool {
 			if n == 0 {
 				msg = "Nothing to close: this session has no open app chat (it is already closed, or is not an app chat)."
 			}
-			if !args.MarkRead {
+			if args.MarkRead != nil && !*args.MarkRead {
 				return TextResult(msg), nil
 			}
 			// Marked even when nothing was open: an already-closed chat can still

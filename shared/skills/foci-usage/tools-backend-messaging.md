@@ -31,8 +31,8 @@ Per-tool reference for the Claude Code (shell) backend. How `foci_*` shell funct
 
 ### `foci_close_session` — close this chat
 - Closes your app chat as if the user closed it: the tab leaves every device, the history stays, the user's next message reopens it.
-- Only when nothing is outstanding, or the user asks. Fine in the same turn as your final reply (it still lands, unread).
-- `--mark-read`: also mark the chat read on every device once this turn ends, every message of this turn included.
+- Only when nothing is outstanding, or the user asks. Fine in the same turn as your final reply (it still lands).
+- Marks the chat read on every device once this turn ends, every message of this turn included. `--no-mark-read` leaves it unread. (`--mark-read` is the default and still accepted.)
 - Offered only when the app platform is configured. Refused in a depth leaf: finish with `foci_depth_report`; the user or the root chat closes it.
 
 ### `foci_set_session_alias` — name this conversation

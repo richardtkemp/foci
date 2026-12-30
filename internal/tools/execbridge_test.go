@@ -1987,6 +1987,39 @@ func TestGenerateGenericShellFuncFlatSchema(t *testing.T) {
 	}
 }
 
+// TestGenericShellFunc_DefaultTrueBoolean (#3595): a boolean the schema marks
+// "default": true gets a --no-<flag> arm that sends an explicit false, shown in
+// --help and in the valid-flags line; with no flag nothing is sent and the tool
+// applies its default. A boolean without that default gets no --no- form.
+func TestGenericShellFunc_DefaultTrueBoolean(t *testing.T) {
+	t.Parallel()
+	body := generateGenericShellFunc(&Tool{
+		Name:       "test_neg",
+		ExecExport: true,
+		Aliases:    map[string][]string{"mark_it": {"mark"}},
+		Parameters: json.RawMessage(`{"type":"object","properties":{
+			"mark_it":{"type":"boolean","default":true,"description":"mark"},
+			"plain":{"type":"boolean","description":"plain"}}}`),
+	})
+	for _, c := range []struct {
+		command, want string
+		wantCode      int
+	}{
+		{`foci_test_neg`, `"params":{}`, 0},
+		{`foci_test_neg --mark-it`, `"params":{"mark_it":true}`, 0},
+		{`foci_test_neg --no-mark-it`, `"params":{"mark_it":false}`, 0},
+		{`foci_test_neg --no-mark`, `"params":{"mark_it":false}`, 0},
+		{`foci_test_neg --no-mark-it --plain`, `"params":{"mark_it":false,"plain":true}`, 0},
+		{`foci_test_neg --no-plain`, `valid flags: --mark-it --no-mark-it --mark --no-mark --plain`, 1},
+		{`foci_test_neg --help`, `--mark-it|--no-mark-it|--mark|--no-mark (flag)`, 0},
+	} {
+		out, code := runShellFunc(t, body, c.command)
+		if code != c.wantCode || !strings.Contains(out, c.want) {
+			t.Errorf("%s: exit = %d, output = %q; want exit %d and %q", c.command, code, out, c.wantCode, c.want)
+		}
+	}
+}
+
 func TestGenerateGenericShellFuncEmptyFallback(t *testing.T) {
 	// Empty/unparseable schema falls back to legacy JSON-blob behavior so
 	// the foci__json passthrough still works for raw-JSON callers.
