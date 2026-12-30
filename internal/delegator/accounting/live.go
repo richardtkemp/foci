@@ -119,10 +119,14 @@ func (l *Ledger) TurnCost(turnID string) (usd float64, unpriced int, err error) 
 	return usd, unpriced, nil
 }
 
-// RecordTurn upserts one turn's facts in the live ledger, if there is one.
+// RecordTurn upserts one turn's facts in the live ledger, if there is one. The
+// cache watch hears of a compaction turn either way, as it does of calls.
 func RecordTurn(t Turn) error {
 	l := Live()
 	if l == nil {
+		if t.Source == SourceCompaction {
+			l.NoteCompaction(t.Session, t.StartedAt)
+		}
 		return nil
 	}
 	return l.Update(func(tx *Tx) error { return tx.RecordTurn(t) })

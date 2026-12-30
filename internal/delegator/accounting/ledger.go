@@ -300,6 +300,9 @@ type Tx struct {
 	// booked is every call this transaction booked or extended, handed to the
 	// observers once it commits.
 	booked []Booking
+	// compactions is every compaction turn this transaction recorded, for the
+	// cache watch once it commits (#3528).
+	compactions []Turn
 	// quiet books without observing: the migration carries history over, and
 	// history is neither re-logged to api.jsonl nor re-sent as generations.
 	quiet bool
@@ -324,6 +327,10 @@ func (l *Ledger) Update(fn func(*Tx) error) error {
 	if !l.shadow {
 		for _, b := range tx.booked {
 			observe(b)
+		}
+		// After the bookings: a compaction's own call is still checked.
+		for _, t := range tx.compactions {
+			l.observeCompaction(t)
 		}
 	}
 	return nil
@@ -582,6 +589,9 @@ func (tx *Tx) RecordTurn(t Turn) error {
 		li, lo, lr, lw)
 	if err != nil {
 		return fmt.Errorf("ledger: record turn %q: %w", t.TurnID, err)
+	}
+	if t.Source == SourceCompaction && !tx.quiet {
+		tx.compactions = append(tx.compactions, t)
 	}
 	return nil
 }

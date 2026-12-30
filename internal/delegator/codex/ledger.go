@@ -136,7 +136,8 @@ func (b *Backend) cycleTurn(at time.Time) accounting.Turn {
 // is the row the ledger's staleness guard matches on: without it,
 // CurrentContextFill kept the pre-compaction fill as current forever, because
 // codex sends no usage of its own for the compaction (the report right after
-// it has every class of `last` at 0, which bookCycle skips).
+// it has every class of `last` at 0, which bookCycle skips). It is also what
+// tells the cache watch that the next cycle's smaller read is no bust (#3528).
 //
 // The turn carries no call: codex does not report what the compaction call
 // spent over the app-server. It is booked at completion even when a foci turn

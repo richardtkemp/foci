@@ -2243,13 +2243,23 @@ class), else `bust` with cause `model_switch`, `prompt_changed`, `fork_miss` or
 notes: `NoteCacheFork(branch, source)` from `NoteBranchInheritsRoot` (the fork's first
 call is checked against the source's last call AS OF the fork, and touches the source's
 prefix), `NoteCacheReset(session)` from `ClearSessionState`, `ResetCacheBaseline` and
-both compaction paths (`doCompact`, `runDelegatedCompact`; a `compaction` booking also
-starts a new lineage), and `NoteCachePrompt(session, hash)` from `DelegatedManager`'s
-backend creation (the launch prompt's `log.SystemHash`). It only reports: whether a fork
+both compaction paths (`doCompact`, `runDelegatedCompact`), and
+`NoteCachePrompt(session, hash)` from `DelegatedManager`'s backend creation (the launch prompt's `log.SystemHash`). It only reports: whether a fork
 warms its source stays `recordCacheEvidence`'s decision (#2929). `NoteCacheFork` returns
 what the fork should read, the source's last call's read + write (api.db-seeded after a
 restart, #2932), and whether it knows the source at all; that is the decision's baseline,
 and `ForkReadShort` (the same slack) is its test, so the two agree on a miss (#3089).
+
+The watch learns of every compaction, whoever started it, from the ledger record itself, so
+a backend that records its compactions needs no code for this (#3528). A `compaction` call,
+or a call on a `source='compaction'` turn, starts a new lineage for its actor, with or
+without cache tokens. A compaction turn with no call (codex) starts one for the session's
+own thread: `Ledger.Update` hands it to the watch after the commit, after the transaction's
+bookings. `seedLineage` reads the same records after a restart. The note is dated, so a
+compaction recorded after the calls that followed it excuses none of them. The one backend
+that books later than those calls, ccstream (the compaction is in the run's remainder),
+calls `Ledger.NoteCompaction` at the `compact_boundary`. A Claude Code subagent that
+compacts by itself is not recorded anywhere, so its next call would still be reported.
 
 **Cache evidence** (#3221). A booking may carry `Call.Cache` (`accounting.CacheEvidence`),
 copied onto its report as `CacheReport.Evidence`: the response's Anthropic

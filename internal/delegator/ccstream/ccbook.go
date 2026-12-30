@@ -1121,8 +1121,11 @@ func (c *ccBook) mainRead(start time.Time) {
 	}
 }
 
-// compactBoundary records a compaction in the current window.
+// compactBoundary records a compaction in the current window. Its spend books
+// with the window's remainder, after any calls the run makes on the compacted
+// conversation, so the cache watch is told of it now (#3528).
 func (c *ccBook) compactBoundary(turn string, at time.Time) {
+	c.l.NoteCompaction(c.session, at.UTC())
 	c.boundaries[c.window] = append(c.boundaries[c.window], ccBoundary{at: at.UTC(), turn: turn})
 }
 

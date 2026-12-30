@@ -22,7 +22,10 @@ import (
 //
 // A lineage is one (session, actor): a subagent has its own conversation and
 // its own cache. A compaction or a deliberate reset starts a new lineage, which
-// is not checked on its first call. A fork's first call is checked against its
+// is not checked on its first call. The watch learns of a compaction from the
+// ledger record every backend makes of one (#3528): a call that is a
+// compaction (Booking.compaction), or a compaction turn with no call on it. A
+// fork's first call is checked against its
 // source: it carries the source's whole conversation. A model switch or a
 // prompt change that drops the read is a bust, reported with that cause (Dick,
 // 2026-11-07). A read lost because the cache's TTL elapsed since the lineage
@@ -240,6 +243,16 @@ type cacheLineage struct {
 	fresh bool
 }
 
+// compactedAt starts the lineage anew for a compaction at at. A call made
+// after it has already been the new conversation's first: a compaction recorded
+// late changes nothing.
+func (ln *cacheLineage) compactedAt(at time.Time) {
+	if ln.at.After(at) {
+		return
+	}
+	ln.fresh, ln.at = true, at
+}
+
 type cacheWatch struct {
 	mu       sync.Mutex
 	lineages map[string]*cacheLineage
@@ -370,6 +383,51 @@ func (w *cacheWatch) noteReset(session string, now time.Time) {
 	w.lineages[lineageKey(session, "")] = &cacheLineage{fresh: true, at: now}
 }
 
+// NoteCompaction tells the cache watch that session compacted its conversation
+// at at, before the ledger holds a record of it. Only a backend that books a
+// compaction later than the calls that follow it needs this (Claude Code's is
+// a remainder, booked at the run's result): recording the compaction is enough
+// otherwise. A shadow ledger notes nothing, as it is never observed.
+func (l *Ledger) NoteCompaction(session string, at time.Time) {
+	if l != nil && l.shadow {
+		return
+	}
+	watch.noteCompaction(session, "", at)
+}
+
+// observeCompaction hands one committed compaction turn to the cache watch,
+// unless a call on it did so already (lastCallLessCompaction's rule).
+func (l *Ledger) observeCompaction(t Turn) {
+	var called bool
+	if err := l.db.QueryRow(`SELECT EXISTS (SELECT 1 FROM api_calls
+		WHERE turn_id = ? AND kind IN ('call', 'compaction'))`, t.TurnID).Scan(&called); err != nil || called {
+		return
+	}
+	watch.noteCompaction(t.Session, "", t.StartedAt)
+}
+
+// noteCompaction records that session's actor compacted its conversation at at:
+// its next call starts a new lineage and is not checked. Unlike a reset it
+// leaves the session's other threads alone, and it is dated, so one recorded
+// after the calls that followed it excuses none of them.
+func (w *cacheWatch) noteCompaction(session, actor string, at time.Time) {
+	if session == "" {
+		return
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if actor == "" {
+		// A fork that compacted before its first call no longer carries its
+		// source's conversation.
+		delete(w.forks, session)
+	}
+	if ln := w.lineageLocked(session, actor, 0, at); ln != nil {
+		ln.compactedAt(at)
+		return
+	}
+	w.lineages[lineageKey(session, actor)] = &cacheLineage{fresh: true, at: at}
+}
+
 // NoteCachePrompt records the fingerprint of the system prompt session's
 // backend was launched with. A later call under a different fingerprint that
 // drops the read is reported as a prompt change.
@@ -410,7 +468,8 @@ func (w *cacheWatch) lineageLocked(session, actor string, exclude int64, before 
 	return ln
 }
 
-// seedLineage reads (session, actor)'s last call with cache tokens from l.
+// seedLineage reads (session, actor)'s last call with cache tokens from l, or
+// the compaction after it.
 func seedLineage(l *Ledger, session, actor string, exclude int64, before time.Time) *cacheLineage {
 	if l == nil {
 		return nil
@@ -418,25 +477,28 @@ func seedLineage(l *Ledger, session, actor string, exclude int64, before time.Ti
 	// The candidates come off the (session, billed_at) index first, so a long
 	// session's history is not grouped whole.
 	row := l.db.QueryRow(`WITH c AS (
-			SELECT id, billed_at, model, kind FROM api_calls
-			WHERE session = ? AND actor = ? AND kind IN ('call', 'compaction')
-			  AND billed_at <= ? AND id <> ?
-			ORDER BY billed_at DESC, id DESC LIMIT 20)
-		SELECT c.id, c.billed_at, c.model, c.kind,
+			SELECT a.id, a.billed_at, a.model,
+				a.kind = 'compaction' OR COALESCE(tn.source, '') = 'compaction' AS compaction
+			FROM api_calls a LEFT JOIN turns tn ON tn.turn_id = a.turn_id
+			WHERE a.session = ? AND a.actor = ? AND a.kind IN ('call', 'compaction')
+			  AND a.billed_at <= ? AND a.id <> ?
+			ORDER BY a.billed_at DESC, a.id DESC LIMIT 20)
+		SELECT c.id, c.billed_at, c.model, c.compaction,
 			COALESCE(SUM(CASE WHEN t.class = 'cache_read' THEN t.count END), 0) AS r,
 			COALESCE(SUM(CASE WHEN t.class LIKE 'cache_write%' THEN t.count END), 0) AS w,
 			COALESCE(MAX(t.class = 'cache_write_1h'), 0),
 			COALESCE(MAX(t.class = 'cache_write_5m'), 0)
 		FROM c LEFT JOIN call_tokens t ON t.call_id = c.id
-		GROUP BY c.id HAVING r + w > 0
+		GROUP BY c.id HAVING r + w > 0 OR c.compaction
 		ORDER BY c.billed_at DESC, c.id DESC LIMIT 1`,
 		session, actor, formatTime(before), exclude)
 	var (
 		id                  int64
-		at, model, kind     string
+		at, model           string
+		compacted           bool
 		r, wr, has1h, has5m int
 	)
-	if err := row.Scan(&id, &at, &model, &kind, &r, &wr, &has1h, &has5m); err != nil {
+	if err := row.Scan(&id, &at, &model, &compacted, &r, &wr, &has1h, &has5m); err != nil {
 		return nil // sql.ErrNoRows: nothing to check against
 	}
 	t, err := time.Parse(timeLayout, at)
@@ -444,11 +506,29 @@ func seedLineage(l *Ledger, session, actor string, exclude int64, before time.Ti
 		return nil
 	}
 	ln := &cacheLineage{model: model, read: r, write: wr, at: t, touched: t, id: id,
-		ttl: writeTTL(has1h > 0, has5m > 0, cacheDefaultTTL)}
-	if kind == KindCompaction {
-		ln.fresh = true
+		ttl: writeTTL(has1h > 0, has5m > 0, cacheDefaultTTL), fresh: compacted}
+	if actor == "" {
+		if c, ok := l.lastCallLessCompaction(session, before); ok {
+			ln.compactedAt(c)
+		}
 	}
 	return ln
+}
+
+// lastCallLessCompaction is when session's latest compaction turn with no call
+// on it, up to before, started. A compaction turn that has a call is that
+// call's to report: the call names the thread that compacted.
+func (l *Ledger) lastCallLessCompaction(session string, before time.Time) (time.Time, bool) {
+	var at string
+	if err := l.db.QueryRow(`SELECT started_at FROM turns
+		WHERE session = ? AND source = 'compaction' AND started_at <= ?
+		  AND NOT EXISTS (SELECT 1 FROM api_calls c
+			WHERE c.turn_id = turns.turn_id AND c.kind IN ('call', 'compaction'))
+		ORDER BY started_at DESC LIMIT 1`, session, formatTime(before)).Scan(&at); err != nil {
+		return time.Time{}, false // sql.ErrNoRows: there is none
+	}
+	t, err := time.Parse(timeLayout, at)
+	return t, err == nil
 }
 
 // writeTTL is the TTL of a cache written with the given classes; prev when
@@ -479,6 +559,12 @@ func observeCache(b Booking) {
 	}
 }
 
+// compaction reports whether the call is a compaction, by its kind or by its
+// turn's source.
+func (b Booking) compaction() bool {
+	return b.Kind == KindCompaction || b.TurnSource == SourceCompaction
+}
+
 func (w *cacheWatch) observe(b Booking) (CacheReport, bool) {
 	if b.Kind != KindCall && b.Kind != KindCompaction {
 		return CacheReport{}, false
@@ -487,7 +573,11 @@ func (w *cacheWatch) observe(b Booking) (CacheReport, bool) {
 	write := b.Tokens[modelinfo.ClassCacheWrite5m] + b.Tokens[modelinfo.ClassCacheWrite1h] + b.Tokens[modelinfo.ClassCacheWrite]
 	// A call with no cache tokens is no evidence either way (a provider that
 	// reports none, a usage-less row): it is neither checked nor a baseline.
+	// A compaction starts a new lineage all the same.
 	if read == 0 && write == 0 {
+		if b.compaction() {
+			w.noteCompaction(b.Session, b.Actor, b.BilledAt)
+		}
 		return CacheReport{}, false
 	}
 
@@ -544,7 +634,7 @@ func (w *cacheWatch) observe(b Booking) (CacheReport, bool) {
 	}
 	// After a compaction the conversation is a new one: its next call reads
 	// only what the summary shares with it.
-	next.fresh = b.Kind == KindCompaction
+	next.fresh = b.compaction()
 	w.lineages[k] = next
 
 	// A fork's first call carries its source's prefix, so it touched the
