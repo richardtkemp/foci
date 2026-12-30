@@ -212,7 +212,9 @@ make install                                              # in a terminal, not f
   refuse these keys and say so.
 - If the file is missing or wrong, browser logins are off.
 - When the Chrome in `/Applications` has updated itself, foci asks for root to renew its copy. It asks when you have written to foci in
-  the last 10 minutes, and once for each version: if you refuse or do not answer, foci goes on with the old copy until the next version.
+  the last 10 minutes. If you refuse, it does not ask again until the next version. If the request ends without your answer (it expired,
+  you closed it, foci or sudo restarted), it comes back when you next write after a break of 10 minutes, or after a restart of foci.
+  There is never more than one open, and foci goes on with the old copy meanwhile.
   To renew it yourself: `sudo /Library/foci/bin/macos-gateway.sh chrome`. No restart is needed, and a running browser is not disturbed.
 - Root checks Google's signature on its own copy, not on the Chrome in `/Applications`, and never takes an older version than it has. The
   copy never updates itself. It shares its disk space with your Chrome until that updates; then it takes about 0.8 to 1.5 GB.
