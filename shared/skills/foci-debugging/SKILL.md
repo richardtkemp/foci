@@ -24,5 +24,6 @@ How to investigate a running foci: where the data lives and how to read it. Each
 | **ci-triage.md** | A `[foci-test-runner]` "tests FAILED" notification: who broke main. |
 | **permissions.md** | `Permission allow rule Write(...) is not matched by file permission checks`, and why a command is or is not auto-approved (execguard). |
 | **app-delivery.md** | A message never reached the native app: the frame store (`~/data/app-frames.db`), sink vs replay bugs, the ULID-vs-chat-id trap. |
+| **app-delivery-background.md** | Text from an autonomous run (CC resumed itself after background work) was lost or sent twice; subagent output shows in the main chat instead of a chit. |
 
 For **normal operation** (tools, prompts, turn lifecycle, config) see **`foci-usage`**.
