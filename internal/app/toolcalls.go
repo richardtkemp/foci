@@ -36,6 +36,9 @@ const (
 // frames on the binding.
 type toolCallEmitter struct {
 	b *convBinding
+	// spawn names the spawn run whose calls these are (#3509); zero = the
+	// turn's own.
+	spawn spawnRun
 	// audience is who gets this turn's calls, and in which mode, fixed at
 	// the turn's start (#3478). Every frame carries it; deviceFrameView
 	// turns it into each device's own view.
@@ -51,14 +54,15 @@ type toolCallEmitter struct {
 	byName map[string][]string // tool name -> wire ToolCallIDs, oldest first
 }
 
-// newToolCallEmitter builds the emitter for one turn. agentRedact is the
+// newToolCallEmitter builds the emitter for one turn or spawn run. agentRedact is the
 // agent's own secret-value redaction (agent.Agent.Redact, the secrets store;
 // nil = none configured). The generic credential patterns the
 // trace exporter strips (telemetry.Redactor) run after it, so a token shape no
 // store knows about is still scrubbed.
-func newToolCallEmitter(b *convBinding, audience *fap.DisplayAudience, agentRedact func(string) string) *toolCallEmitter {
+func newToolCallEmitter(b *convBinding, spawn spawnRun, audience *fap.DisplayAudience, agentRedact func(string) string) *toolCallEmitter {
 	return &toolCallEmitter{
 		b:        b,
+		spawn:    spawn,
 		audience: audience,
 		redact:   contentRedactor(agentRedact),
 		byID:     make(map[string]string),
@@ -91,6 +95,8 @@ func (t *toolCallEmitter) call(e turnevent.ToolCall) {
 	args, cut, n := boundUTF8(t.redact(string(e.Args)), toolCallArgsMax)
 	f := fap.ToolCall{
 		ConversationID: t.b.convID,
+		GroupKey:       t.spawn.groupKey,
+		RunIndex:       t.spawn.runIndex,
 		ToolCallID:     id,
 		Name:           e.Name,
 		State:          fap.ToolCallRunning,
@@ -110,6 +116,8 @@ func (t *toolCallEmitter) result(e turnevent.ToolResult) {
 	out, cut, n := boundUTF8(t.redact(e.Output), toolCallResultMax)
 	f := fap.ToolCall{
 		ConversationID:  t.b.convID,
+		GroupKey:        t.spawn.groupKey,
+		RunIndex:        t.spawn.runIndex,
 		ToolCallID:      id,
 		Name:            e.Name,
 		State:           fap.ToolCallDone,

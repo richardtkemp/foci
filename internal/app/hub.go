@@ -118,6 +118,7 @@ type Hub struct {
 	replayTTL      time.Duration   // config-driven replay buffer TTL (0 = default)
 	frames         *frameStore     // durable replay-frame backstop (nil when no data_dir)
 	display        deviceDisplays  // each device's tool-call / thinking choice (fap.DisplayPut, #3478)
+	spawnContent   spawnContents   // the running spawns' tool-call / thinking emitters (#3509)
 	checkboxes     *checkboxStore  // durable checkbox-state mirror store (nil when no data_dir → live-only mirror, #1360)
 	lockScreen     lockScreenState // the agent-started lock screen and its event log (#3365); zero value = in-memory only
 	allowedDevices map[string]bool // non-empty = pairing allowlist

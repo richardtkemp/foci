@@ -121,6 +121,14 @@ type SpawnQueueObserver interface {
 	SpawnQueued(parentSession, id string, queued bool)
 }
 
+// SpawnContentObserver is the optional SpawnObserver side of a spawn's tool
+// calls and thinking as content (#3509): each ToolCall, ToolResult,
+// ThinkingDelta, ThinkingBlock and TurnComplete event of the spawn, as its
+// backend emitted it, unredacted and uncut, in order with SpawnText.
+type SpawnContentObserver interface {
+	SpawnContent(parentSession, id string, ev turnevent.Event)
+}
+
 // SpawnTracker holds every background spawn, keyed by parent session, so /stop
 // can stop a session's spawns on their own (#2139), the statusline can list
 // them (#2127), and the parent can steer a spawn and check on it (#2523). A
@@ -1235,8 +1243,8 @@ func newSpawnID() string {
 // (agent.SyntheticModel; this package cannot import agent).
 const syntheticModel = "<synthetic>"
 
-// spawnTextSink forwards a spawn's assistant text to the observer, and its
-// text and tool calls to the tracker's activity log, while the inner
+// spawnTextSink forwards a spawn's assistant text, tool calls and thinking to
+// the observer, and its text and tool calls to the tracker's activity log, while the inner
 // BufferSink collects its final text. The API turn emits only the text between
 // tool calls as TextBlocks; the answer itself arrives on TurnComplete. Either
 // of obs and tracker may be nil.
@@ -1298,6 +1306,12 @@ func (s *spawnTextSink) Emit(ctx context.Context, ev turnevent.Event) {
 	switch ev.(type) {
 	case turnevent.TextBlock, turnevent.TextDelta, turnevent.ThinkingDelta, turnevent.ToolCall, turnevent.TurnComplete:
 		s.clearRetry()
+	}
+	switch ev.(type) {
+	case turnevent.ToolCall, turnevent.ToolResult, turnevent.ThinkingDelta, turnevent.ThinkingBlock, turnevent.TurnComplete:
+		if co, ok := s.obs.(SpawnContentObserver); ok {
+			co.SpawnContent(s.parent, s.id, ev)
+		}
 	}
 	switch e := ev.(type) {
 	case turnevent.BackendRetry:

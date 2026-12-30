@@ -166,6 +166,9 @@ func newFrameStore(path string, ttl time.Duration) (*frameStore, error) {
 	// "duplicate column" means it is already present (the ALTER-ADD-COLUMN idiom).
 	_, _ = db.Exec(`ALTER TABLE app_frames ADD COLUMN agent_id TEXT NOT NULL DEFAULT ''`)
 	_, _ = db.Exec(`ALTER TABLE app_frames ADD COLUMN preview TEXT NOT NULL DEFAULT ''`)
+	// A device's separate choice for spawns (#3509); '' = its app reports none.
+	_, _ = db.Exec(`ALTER TABLE app_device_display ADD COLUMN spawn_tool_calls TEXT NOT NULL DEFAULT ''`)
+	_, _ = db.Exec(`ALTER TABLE app_device_display ADD COLUMN spawn_thinking TEXT NOT NULL DEFAULT ''`)
 	if err := initTransientTables(db); err != nil {
 		_ = db.Close()
 		return nil, err

@@ -110,16 +110,12 @@ type appSink struct {
 	// Hub.commandSummary). nil = the command stays on the line.
 	describeCommand func(ctx context.Context, command string) (string, error)
 
-	// toolCalls sends this turn's tool calls as tool.call transcript frames
-	// (#999). nil = no device gets them (#3478: none chose them and the chat
-	// has no override): only the transient activity frame is sent, as before
-	// #999. Set by appConn.NewTurnSink, which resolves the audience once per
-	// turn.
-	toolCalls *toolCallEmitter
-
-	// thinking sends this turn's thinking blocks as thinking transcript
-	// frames (#3478), on the same terms as toolCalls. nil = nobody.
-	thinking *thinkingEmitter
+	// content sends this turn's tool calls (#999) and thinking blocks (#3478)
+	// as transcript frames. For a kind no device gets (none chose it and the
+	// chat has no override) only the transient activity frame is sent, as
+	// before #999. Set by appConn.NewTurnSink, which resolves the audiences
+	// once per turn.
+	content contentEmitter
 
 	// afterTurn runs at the end of cleanup, once every frame of the turn is
 	// sent: appConn.NewTurnSink points it at Hub.finishTurnRead, which applies
@@ -152,7 +148,7 @@ func newAppSink(b *convBinding) *appSink {
 	// cleared here — they outlive the turn by design.
 	s.cleanup = func() {
 		// A turn abandoned mid-thought still delivers the block it wrote.
-		s.thinking.flush()
+		s.content.flush()
 		b.setTurnActivity(fap.ActivityKindIdle)
 		renderer.Cleanup()
 		if s.afterTurn != nil {
@@ -186,19 +182,12 @@ func (s *appSink) Emit(ctx context.Context, ev turnevent.Event) {
 
 	case turnevent.ThinkingDelta, turnevent.ThinkingBlock:
 		s.b.setTurnActivity(fap.ActivityKindThinking)
-		if s.thinking != nil {
-			switch e := ev.(type) {
-			case turnevent.ThinkingDelta:
-				s.thinking.delta(e)
-			case turnevent.ThinkingBlock:
-				s.thinking.block(e)
-			}
-		}
+		s.content.observe(ev)
 		s.inner.Emit(ctx, ev)
 
 	case turnevent.ToolCall:
 		// The thinking before a call comes before its card.
-		s.thinking.flush()
+		s.content.flush()
 		seq := s.b.setTurnTool(fap.ActivityKindTool, toolformat.ActivityLabel(e.Name, e.Args), toolformat.FullCommand(e.Name, e.Args), toolformat.IsShellTool(e.Name))
 		if cmd := toolformat.UndescribedShellCommand(e.Name, e.Args); cmd != "" && s.describeCommand != nil {
 			go describeRunningCommand(s.b, seq, cmd, commandSummaryDelay, s.describeCommand) //nolint:gosec // G118: the description must outlive the tool-call event; describe bounds the model call with its own timeout
@@ -212,9 +201,7 @@ func (s *appSink) Emit(ctx context.Context, ev turnevent.Event) {
 		if n, ok := s.skillLoadNotification(e); ok {
 			s.b.send(n)
 		}
-		if s.toolCalls != nil {
-			s.toolCalls.call(e)
-		}
+		s.content.observe(ev)
 		s.inner.Emit(ctx, ev)
 
 	case turnevent.ToolResult:
@@ -222,19 +209,17 @@ func (s *appSink) Emit(ctx context.Context, ev turnevent.Event) {
 		// yet — back to the "warming" (working) state until the next event. A
 		// backend whose reasoning is never streamed (codex) is thinking there,
 		// and says so (#3118, Q47); turn start stays "warming".
-		s.thinking.flush()
+		s.content.flush()
 		if s.thinksAfterTool {
 			s.b.setTurnActivity(fap.ActivityKindThinking)
 		} else {
 			s.b.setTurnActivity(fap.ActivityKindWarming)
 		}
-		if s.toolCalls != nil {
-			s.toolCalls.result(e)
-		}
+		s.content.observe(ev)
 		s.inner.Emit(ctx, ev)
 
 	case turnevent.TextDelta, turnevent.TextBlock:
-		s.thinking.flush()
+		s.content.observe(ev)
 		s.b.setTurnActivity(fap.ActivityKindTyping)
 		var audio []byte
 		if tb, ok := ev.(turnevent.TextBlock); ok && tb.Phase == turnevent.PhaseIntermediate {
@@ -288,7 +273,7 @@ func (s *appSink) Emit(ctx context.Context, ev turnevent.Event) {
 		// not text now / audio as a separate follow-up once TTS finishes.
 		audio := s.synthesizeVoiceMode(ctx, e)
 		// The turn's last thinking comes before its final reply.
-		s.thinking.flush()
+		s.content.observe(ev)
 		// Forward first so the final text is delivered (TextEnd / ServerMessage),
 		// then close out the turn-scoped activity (→ idle) and emit the meta frame.
 		s.backend.lastMsgID = ""

@@ -1058,12 +1058,7 @@ func (c *appConn) NewTurnSink(env agent.Envelope) (turnevent.Sink, func()) {
 	// Who gets this turn's tool calls and thinking is fixed now, at its
 	// start (#3478): a device's change of setting applies from its next turn.
 	tool, think := c.displayAudiences(env.SessionKey)
-	if tool != nil {
-		sink.toolCalls = newToolCallEmitter(b, tool, c.redact)
-	}
-	if think != nil {
-		sink.thinking = newThinkingEmitter(b, think, c.redact)
-	}
+	sink.content = c.newContentEmitter(b, spawnRun{}, tool, think)
 	return sink, sink.cleanup
 }
 

@@ -1321,8 +1321,15 @@ const (
 //
 // Audience is server-internal and never reaches a client: see
 // DisplayAudience.
+//
+// GroupKey, when set, says the call is a spawn's, not the turn's own (#3509):
+// it belongs in the view of the spawn whose SubagentStart has that GroupKey
+// and RunIndex, and its Mode comes from the device's spawn choice. Sent only
+// to a client that also advertised "spawnContent"; any other gets the ack.
 type ToolCall struct {
 	ConversationID  string `json:"conversationId"`
+	GroupKey        string `json:"groupKey,omitempty"`
+	RunIndex        int    `json:"runIndex,omitempty"`
 	ToolCallID      string `json:"toolCallId"`
 	Name            string `json:"name"`
 	State           string `json:"state"` // ToolCallRunning | ToolCallDone
@@ -1392,8 +1399,12 @@ func (a *DisplayAudience) ModeFor(deviceID string) string {
 //
 // Mode has ToolCall.Mode's meaning, for the device's thinking choice (or the
 // chat's per-chat show_thinking override: compact and true both mean full).
+//
+// GroupKey and RunIndex mean what they mean on ToolCall (#3509).
 type Thinking struct {
 	ConversationID string `json:"conversationId"`
+	GroupKey       string `json:"groupKey,omitempty"`
+	RunIndex       int    `json:"runIndex,omitempty"`
 	ThinkingID     string `json:"thinkingId"`
 	Mode           string `json:"mode"` // "preview" | "full"
 	Text           string `json:"text,omitempty"`
@@ -2244,9 +2255,14 @@ type VoiceModePut struct {
 // gets neither. Sent after each hello and on each change, only to a server
 // that advertised the "deviceDisplay" feature. Fire-and-forget, not
 // conversation-scoped.
+//
+// SpawnToolCalls and SpawnThinking are the device's separate choice for the
+// content of spawns (#3509), applied to each spawn run that starts after it.
 type DisplayPut struct {
-	ToolCalls string `json:"toolCalls,omitempty"`
-	Thinking  string `json:"thinking,omitempty"`
+	ToolCalls      string `json:"toolCalls,omitempty"`
+	Thinking       string `json:"thinking,omitempty"`
+	SpawnToolCalls string `json:"spawnToolCalls,omitempty"`
+	SpawnThinking  string `json:"spawnThinking,omitempty"`
 }
 
 // AskgwResponse answers one askgw prompt (app->server, #2707). Data is the

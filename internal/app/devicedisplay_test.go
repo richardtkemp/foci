@@ -372,7 +372,7 @@ func TestDeviceDisplay_SurvivesDisconnectAndRestart(t *testing.T) {
 	if !ok || got.ToolCalls != "preview" || got.Thinking != "full" {
 		t.Fatalf("after restart: %+v (reported %v), want preview/full", got, ok)
 	}
-	tool, think := h2.display.audiences(h2.frames)
+	tool, think := h2.display.audiences(h2.frames, deviceDisplay.chat)
 	if tool.ModeFor("phone") != "preview" || think.ModeFor("phone") != "full" {
 		t.Fatalf("after restart the next turn's audience = %+v / %+v", tool, think)
 	}

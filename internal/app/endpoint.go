@@ -12,6 +12,7 @@ import (
 	"foci/internal/platform"
 	"foci/internal/signed"
 	"foci/internal/tools"
+	"foci/internal/turnevent"
 )
 
 // activeHub is the hub of the configured app provider, set at Init. The HTTP
@@ -264,36 +265,47 @@ func SetSubagents(sessionKey string, running []delegator.RunningSubagent) {
 // subagent of the session that spawned it (#2139; a direct spawn too, while
 // its call waits, #2683): the same subagent
 // start/text/end frames, and an "agent"-kind entry in the activity frame's
-// running list, so the client needs no spawn-specific code. A session no app conversation is
+// running list, so the client needs no spawn-specific code. Its tool calls and
+// thinking go out as the chat's own content frames, tagged with the spawn, to
+// the devices that chose them for spawns (#3509). A session no app conversation is
 // bound to is skipped; unlike a reply, a spawn's progress has nowhere better to
 // go.
 type SpawnObserver struct{}
 
 var (
-	_ tools.SpawnObserver      = SpawnObserver{}
-	_ tools.SpawnHoldObserver  = SpawnObserver{}
-	_ tools.SpawnQueueObserver = SpawnObserver{}
+	_ tools.SpawnObserver        = SpawnObserver{}
+	_ tools.SpawnHoldObserver    = SpawnObserver{}
+	_ tools.SpawnQueueObserver   = SpawnObserver{}
+	_ tools.SpawnContentObserver = SpawnObserver{}
 )
 
 func spawnBinding(sessionKey string) *convBinding {
+	_, b := spawnTarget(sessionKey)
+	return b
+}
+
+// spawnTarget is the hub and the binding a spawn of sessionKey is shown on; the
+// binding is nil when there is none, and the hub is set whenever it is not.
+func spawnTarget(sessionKey string) (*Hub, *convBinding) {
 	activeMu.RLock()
 	h := activeHub
 	activeMu.RUnlock()
 	if h == nil {
-		return nil
+		return nil, nil
 	}
-	return h.bindingForSession(sessionKey)
+	return h, h.bindingForSession(sessionKey)
 }
 
 // SpawnStarted opens the spawn's chit with its prompt and lists it as running.
 func (SpawnObserver) SpawnStarted(parentSession string, s tools.RunningSpawn, prompt string) {
-	b := spawnBinding(parentSession)
+	h, b := spawnTarget(parentSession)
 	if b == nil {
 		return
 	}
 	// The app labels a spawn by its name (#2721), not by its prompt, which
 	// the view still shows as its first message.
 	label := s.Label()
+	h.spawnContent.start(h, b, parentSession, s.ID, 1)
 	b.send(fap.SubagentStart{ConversationID: b.convID, GroupKey: s.ID, Label: label, RunIndex: 1, Prompt: prompt})
 	var started int64
 	if !s.Started.IsZero() {
@@ -302,18 +314,28 @@ func (SpawnObserver) SpawnStarted(parentSession string, s tools.RunningSpawn, pr
 	b.addSpawn(fap.RunningSubagent{ID: s.ID, Description: label, Kind: "agent", Model: s.Model, SubagentType: "spawn", StartedMs: started}, s.CallerShell)
 }
 
-// SpawnText adds one block of the spawn's text to its chit.
+// SpawnText adds one block of the spawn's text to its chit, after the
+// thinking that led to it.
 func (SpawnObserver) SpawnText(parentSession, id, text string) {
 	NoteSubagentActivity(parentSession, id, "text", text)
-	if b := spawnBinding(parentSession); b != nil {
+	if h, b := spawnTarget(parentSession); b != nil {
+		h.spawnContent.with(parentSession, id, contentEmitter.flush)
 		b.send(fap.SubagentText{ConversationID: b.convID, GroupKey: id, Text: text, RunIndex: 1})
 	}
 }
 
 // SpawnTool records one tool call of the spawn as its activity, for the
-// Stop-view summary (#2960). Nothing is shown in the chit.
+// Stop-view summary (#2960). Its card in the chit comes from SpawnContent.
 func (SpawnObserver) SpawnTool(parentSession, id, line string) {
 	NoteSubagentActivity(parentSession, id, "tool", line)
+}
+
+// SpawnContent sends the spawn's tool calls and thinking as content frames
+// for its chit's view (#3509).
+func (SpawnObserver) SpawnContent(parentSession, id string, ev turnevent.Event) {
+	if h, b := spawnTarget(parentSession); b != nil {
+		h.spawnContent.with(parentSession, id, func(e contentEmitter) { e.observe(ev) })
+	}
 }
 
 // SpawnPrompt adds a parent's spawn_send message to the spawn's running chit
@@ -362,7 +384,8 @@ func (SpawnObserver) SpawnQueued(parentSession, id string, queued bool) {
 // SpawnEnded completes the spawn's chit and drops it from the running list.
 func (SpawnObserver) SpawnEnded(parentSession, id string) {
 	NoteSubagentActivity(parentSession, id, "end", "")
-	if b := spawnBinding(parentSession); b != nil {
+	if h, b := spawnTarget(parentSession); b != nil {
+		h.spawnContent.end(parentSession, id)
 		b.send(fap.SubagentEnd{ConversationID: b.convID, GroupKey: id, RunIndex: 1})
 		b.removeSpawn(id)
 	}

@@ -45,6 +45,7 @@ const thinkingTextMax = 16 << 10
 // thinkingEmitter turns one turn's thinking events into thinking frames.
 type thinkingEmitter struct {
 	b        *convBinding
+	spawn    spawnRun // as toolCallEmitter.spawn
 	audience *fap.DisplayAudience
 	redact   func(string) string
 
@@ -52,8 +53,8 @@ type thinkingEmitter struct {
 	streamed bool            // a ThinkingDelta was seen this turn
 }
 
-func newThinkingEmitter(b *convBinding, audience *fap.DisplayAudience, agentRedact func(string) string) *thinkingEmitter {
-	return &thinkingEmitter{b: b, audience: audience, redact: contentRedactor(agentRedact)}
+func newThinkingEmitter(b *convBinding, spawn spawnRun, audience *fap.DisplayAudience, agentRedact func(string) string) *thinkingEmitter {
+	return &thinkingEmitter{b: b, spawn: spawn, audience: audience, redact: contentRedactor(agentRedact)}
 }
 
 // delta adds a streamed fragment to the open block.
@@ -87,6 +88,8 @@ func (t *thinkingEmitter) flush() {
 	text, cut, n := boundUTF8(t.redact(raw), thinkingTextMax)
 	f := fap.Thinking{
 		ConversationID: t.b.convID,
+		GroupKey:       t.spawn.groupKey,
+		RunIndex:       t.spawn.runIndex,
 		ThinkingID:     fap.NewULID(),
 		Text:           text,
 		TextTruncated:  cut,

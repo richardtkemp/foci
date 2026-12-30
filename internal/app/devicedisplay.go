@@ -36,6 +36,12 @@ import (
 //     the same seq when it gets nothing. The ack keeps the device's seq stream
 //     contiguous, so a device that gets fewer frames sees no gap and no
 //     resync.
+//
+// Spawns use the same flow with a second pair of choices (#3509; Dick,
+// 2026-12-22: "spawns should have a separate setting"): their frames carry the
+// spawn's GroupKey, their audience is fixed when a run of the spawn starts
+// (spawnContents), and neither the chat's own choice nor its per-chat
+// override touches them.
 
 // featureDeviceDisplay is the server capability (#3478): it accepts
 // display.put and can send thinking frames.
@@ -45,11 +51,35 @@ const featureDeviceDisplay = "deviceDisplay"
 // (#3478). A client without it gets a conversation.ack at the same seq.
 const featureThinking = "thinking"
 
-// deviceDisplay is one device's reported choice.
+// featureSpawnContent is the ClientHello capability to show a spawn's
+// tool.call and thinking frames in the spawn's view (#3509). A client without
+// it would put them in the chat, so it gets a conversation.ack instead.
+const featureSpawnContent = "spawnContent"
+
+// deviceDisplay is one device's reported choice. The spawn values are "" for
+// an app that does not report them (it predates #3509), which gives it none.
 type deviceDisplay struct {
-	ToolCalls string
-	Thinking  string
+	ToolCalls      string
+	Thinking       string
+	SpawnToolCalls string
+	SpawnThinking  string
 }
+
+// normalised maps every value to a display mode, but keeps an unreported
+// spawn value "".
+func (v deviceDisplay) normalised() deviceDisplay {
+	v.ToolCalls, v.Thinking = normDisplay(v.ToolCalls), normDisplay(v.Thinking)
+	if v.SpawnToolCalls != "" {
+		v.SpawnToolCalls = normDisplay(v.SpawnToolCalls)
+	}
+	if v.SpawnThinking != "" {
+		v.SpawnThinking = normDisplay(v.SpawnThinking)
+	}
+	return v
+}
+
+func (v deviceDisplay) chat() (tool, think string)  { return v.ToolCalls, v.Thinking }
+func (v deviceDisplay) spawn() (tool, think string) { return v.SpawnToolCalls, v.SpawnThinking }
 
 // deviceDisplays holds every device's last reported choice. The zero value is
 // ready to use: the map is loaded from the frame store on first use, so a hub
@@ -103,25 +133,26 @@ func (d *deviceDisplays) get(store *frameStore, deviceID string) (deviceDisplay,
 	return v, ok
 }
 
-// audiences returns the per-device audiences of a turn that starts now: one
+// audiences returns the per-device audiences of a turn (choice =
+// deviceDisplay.chat) or a spawn run (deviceDisplay.spawn) that starts now: one
 // for tool calls, one for thinking. nil = no device gets that content.
-func (d *deviceDisplays) audiences(store *frameStore) (tool, think *fap.DisplayAudience) {
+func (d *deviceDisplays) audiences(store *frameStore, choice func(deviceDisplay) (tool, think string)) (tool, think *fap.DisplayAudience) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.loadLocked(store)
+	add := func(a **fap.DisplayAudience, id, mode string) {
+		if mode == "" || mode == fap.DisplayOff {
+			return
+		}
+		if *a == nil {
+			*a = &fap.DisplayAudience{Devices: make(map[string]string)}
+		}
+		(*a).Devices[id] = mode
+	}
 	for id, v := range d.byDev {
-		if v.ToolCalls != fap.DisplayOff {
-			if tool == nil {
-				tool = &fap.DisplayAudience{Devices: make(map[string]string)}
-			}
-			tool.Devices[id] = v.ToolCalls
-		}
-		if v.Thinking != fap.DisplayOff {
-			if think == nil {
-				think = &fap.DisplayAudience{Devices: make(map[string]string)}
-			}
-			think.Devices[id] = v.Thinking
-		}
+		toolMode, thinkMode := choice(v)
+		add(&tool, id, toolMode)
+		add(&think, id, thinkMode)
 	}
 	return tool, think
 }
@@ -132,13 +163,13 @@ func (h *Hub) handleDisplayPut(client *wsClient, f fap.DisplayPut) {
 	client.mu.Lock()
 	dev := client.deviceID
 	client.mu.Unlock()
-	v := deviceDisplay{ToolCalls: normDisplay(f.ToolCalls), Thinking: normDisplay(f.Thinking)}
+	v := deviceDisplay{ToolCalls: f.ToolCalls, Thinking: f.Thinking, SpawnToolCalls: f.SpawnToolCalls, SpawnThinking: f.SpawnThinking}.normalised()
 	if dev == "" {
 		appLog.Warnf("display.put from a socket with no device id: ignored")
 		return
 	}
 	h.display.put(h.frames, dev, v)
-	appLog.Infof("display: device=%s toolCalls=%s thinking=%s", dev, v.ToolCalls, v.Thinking)
+	appLog.Infof("display: device=%s toolCalls=%s thinking=%s spawnToolCalls=%s spawnThinking=%s", dev, v.ToolCalls, v.Thinking, v.SpawnToolCalls, v.SpawnThinking)
 }
 
 // overrideAudience maps a per-chat override to the audience of every device:
@@ -186,7 +217,7 @@ func (c *appConn) displayAudiences(sessionKey string) (tool, think *fap.DisplayA
 		d := c.displayOverride(sessionKey)
 		ov.tool, ov.think = toolCallOverride(d.ShowToolCalls), thinkingOverride(d.ShowThinking)
 	}
-	devTool, devThink := c.hub.display.audiences(c.hub.frames)
+	devTool, devThink := c.hub.display.audiences(c.hub.frames, deviceDisplay.chat)
 	tool, think = devTool, devThink
 	if a, ok := overrideAudience(ov.tool); ok {
 		tool = a
@@ -222,13 +253,14 @@ func clientView(client *wsClient) deviceView {
 // httpView is the deviceView of an HTTP replay request by deviceID. With no
 // socket to read the hello from, a device can decode the content frames when
 // one of its live sockets advertised the feature, or when it ever sent a
-// display.put (only a client that can decode both frames sends one).
+// display.put (only a client that can decode both frames sends one; for
+// featureSpawnContent, one with the spawn choice).
 func (h *Hub) httpView(deviceID string) deviceView {
 	return deviceView{deviceID: deviceID, has: func(f string) bool {
 		if deviceID == "" {
 			return false
 		}
-		if _, ok := h.display.get(h.frames, deviceID); ok {
+		if v, ok := h.display.get(h.frames, deviceID); ok && (f != featureSpawnContent || v.SpawnToolCalls != "") {
 			return true
 		}
 		for _, c := range h.snapshotClients() {
@@ -247,7 +279,8 @@ func (h *Hub) httpView(deviceID string) deviceView {
 // deviceFrameView returns wire as the device v must see it. Every frame but
 // tool.call and thinking passes unchanged. A content frame becomes:
 //   - a conversation.ack at the same seq/id/ts when the device cannot decode
-//     its type (#999) or its audience gives it nothing (#3478): a type every
+//     its type (#999), or a spawn's content (#3509), or its audience gives
+//     it nothing (#3478): a type every
 //     client build drops silently, which still closes the seq so the
 //     device's contiguous resume mark advances past it;
 //   - otherwise the frame in the device's mode, without the server-internal
@@ -271,9 +304,10 @@ func deviceFrameView(wire string, v deviceView) string {
 		return wire
 	}
 	var (
-		frame  fap.ServerFrame
-		convID string
-		mode   string
+		frame    fap.ServerFrame
+		convID   string
+		mode     string
+		groupKey string
 	)
 	switch env.T {
 	case fap.TypeToolCall:
@@ -281,7 +315,7 @@ func deviceFrameView(wire string, v deviceView) string {
 		if json.Unmarshal(env.D, &f) != nil {
 			return wire
 		}
-		convID = f.ConversationID
+		convID, groupKey = f.ConversationID, f.GroupKey
 		if f.Audience == nil {
 			mode = f.Mode
 		} else {
@@ -294,7 +328,7 @@ func deviceFrameView(wire string, v deviceView) string {
 		if json.Unmarshal(env.D, &f) != nil {
 			return wire
 		}
-		convID = f.ConversationID
+		convID, groupKey = f.ConversationID, f.GroupKey
 		if f.Audience == nil {
 			mode = f.Mode
 		} else {
@@ -305,7 +339,7 @@ func deviceFrameView(wire string, v deviceView) string {
 	default:
 		return wire
 	}
-	if mode == "" || v.has == nil || !v.has(feature) {
+	if mode == "" || v.has == nil || !v.has(feature) || (groupKey != "" && !v.has(featureSpawnContent)) {
 		frame = fap.ConversationAck{ConversationID: convID}
 	}
 	out, err := fap.Encode(frame, env.Seq, env.Ack, env.ID, env.TS)
@@ -323,7 +357,7 @@ func (s *frameStore) loadDeviceDisplays() map[string]deviceDisplay {
 	if s == nil {
 		return out
 	}
-	rows, err := s.db.Query(`SELECT device_id, tool_calls, thinking FROM app_device_display`)
+	rows, err := s.db.Query(`SELECT device_id, tool_calls, thinking, spawn_tool_calls, spawn_thinking FROM app_device_display`)
 	if err != nil {
 		appLog.Errorf("frame store load device display: %v", err)
 		return out
@@ -332,12 +366,11 @@ func (s *frameStore) loadDeviceDisplays() map[string]deviceDisplay {
 	for rows.Next() {
 		var id string
 		var v deviceDisplay
-		if err := rows.Scan(&id, &v.ToolCalls, &v.Thinking); err != nil {
+		if err := rows.Scan(&id, &v.ToolCalls, &v.Thinking, &v.SpawnToolCalls, &v.SpawnThinking); err != nil {
 			appLog.Errorf("frame store load device display: %v", err)
 			return out
 		}
-		v.ToolCalls, v.Thinking = normDisplay(v.ToolCalls), normDisplay(v.Thinking)
-		out[id] = v
+		out[id] = v.normalised()
 	}
 	if err := rows.Err(); err != nil && err != sql.ErrNoRows {
 		appLog.Errorf("frame store load device display: %v", err)
@@ -351,9 +384,10 @@ func (s *frameStore) putDeviceDisplay(deviceID string, v deviceDisplay) {
 		return
 	}
 	if _, err := s.db.Exec(
-		`INSERT INTO app_device_display (device_id, tool_calls, thinking) VALUES (?, ?, ?)
-		ON CONFLICT (device_id) DO UPDATE SET tool_calls = excluded.tool_calls, thinking = excluded.thinking`,
-		deviceID, v.ToolCalls, v.Thinking); err != nil {
+		`INSERT INTO app_device_display (device_id, tool_calls, thinking, spawn_tool_calls, spawn_thinking) VALUES (?, ?, ?, ?, ?)
+		ON CONFLICT (device_id) DO UPDATE SET tool_calls = excluded.tool_calls, thinking = excluded.thinking,
+			spawn_tool_calls = excluded.spawn_tool_calls, spawn_thinking = excluded.spawn_thinking`,
+		deviceID, v.ToolCalls, v.Thinking, v.SpawnToolCalls, v.SpawnThinking); err != nil {
 		appLog.Errorf("frame store put device display (device=%s): %v", deviceID, err)
 	}
 }

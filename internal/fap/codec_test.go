@@ -1012,8 +1012,36 @@ func TestDecode_DisplayPut(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decode empty: %v", err)
 	}
-	if f := in.Frame.(DisplayPut); f.ToolCalls != "" || f.Thinking != "" {
+	if f := in.Frame.(DisplayPut); f != (DisplayPut{}) {
 		t.Errorf("empty put decoded as %+v", f)
+	}
+	// The separate spawn choice (#3509).
+	in, err = Decode(`{"t":"display.put","id":"i3","d":{"spawnToolCalls":"full","spawnThinking":"off"}}`)
+	if err != nil {
+		t.Fatalf("decode spawn choice: %v", err)
+	}
+	if f := in.Frame.(DisplayPut); f != (DisplayPut{SpawnToolCalls: DisplayFull, SpawnThinking: DisplayOff}) {
+		t.Errorf("spawn choice decoded as %+v", f)
+	}
+}
+
+// TestSpawnContent_Wire pins the fields that tag a content frame as a spawn's
+// (#3509), and that the chat's own frames carry neither.
+func TestSpawnContent_Wire(t *testing.T) {
+	for _, tc := range []struct{ spawn, chat ServerFrame }{
+		{ToolCall{GroupKey: "spawn-1", RunIndex: 1}, ToolCall{}},
+		{Thinking{GroupKey: "spawn-1", RunIndex: 1}, Thinking{}},
+	} {
+		w, err := Encode(tc.spawn, 3, 0, "", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(w, `"groupKey":"spawn-1","runIndex":1`) {
+			t.Errorf("wire %s lacks the spawn", w)
+		}
+		if w, _ = Encode(tc.chat, 3, 0, "", ""); strings.Contains(w, "groupKey") || strings.Contains(w, "runIndex") {
+			t.Errorf("chat wire %s names a spawn", w)
+		}
 	}
 }
 

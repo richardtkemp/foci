@@ -226,15 +226,8 @@ func liveCallToolEvents(conn *appConn, b *convBinding) func(turnevent.Event) {
 	if tool == nil {
 		return nil
 	}
-	tc := newToolCallEmitter(b, tool, conn.redact)
-	return func(ev turnevent.Event) {
-		switch e := ev.(type) {
-		case turnevent.ToolCall:
-			tc.call(e)
-		case turnevent.ToolResult:
-			tc.result(e)
-		}
-	}
+	content := conn.newContentEmitter(b, spawnRun{}, tool, nil)
+	return content.observe
 }
 
 // transcriptRole is the chat message role of a call line: the voice agent's

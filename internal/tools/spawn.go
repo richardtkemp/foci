@@ -1534,7 +1534,8 @@ type oneShotParams struct {
 //
 // Its progress goes to the tee on ctx (turnevent.WithTee), as a batch turn's
 // does (#2978): the model each response came from, the text between tool
-// calls, each tool call, and at the end its answer (TurnComplete). A direct
+// calls, its thinking (#3509), each tool call and its result, and at the end
+// its answer (TurnComplete). A direct
 // spawn's tee (runDirect) shows them in the app, in spawn_status and in the
 // Stop view's summary, as it does a Claude Code spawn's. Its tool calls run
 // without the tee, so a nested run does not report into it.
@@ -1653,6 +1654,12 @@ func spawnOneShot(ctx context.Context, p oneShotParams) (answer string, runErr e
 			spawnLog.Errorf("session=%s book spawn call: %v", sessionKey, err)
 		}
 
+		for _, block := range resp.Content {
+			if block.Type == "thinking" && block.Thinking != "" {
+				emit(turnevent.ThinkingBlock{Text: block.Thinking})
+			}
+		}
+
 		// If no tool use, return text. The answer is the conversation's
 		// last message, so its saver writes it too (#2984).
 		if resp.StopReason != "tool_use" {
@@ -1689,25 +1696,22 @@ func spawnOneShot(ctx context.Context, p oneShotParams) (answer string, runErr e
 				return "", ctx.Err()
 			}
 			emit(turnevent.ToolCall{Name: block.Name, ID: block.ID, Args: block.Input})
+			addResult := func(text string, isError bool) {
+				toolResults = append(toolResults, provider.ToolResultBlock(block.ID, text, isError))
+				emit(turnevent.ToolResult{Name: block.Name, ID: block.ID, Output: text, IsError: isError})
+			}
 			tool, ok := p.tools[block.Name]
 			if !ok {
-				toolResults = append(toolResults, provider.ToolResultBlock(
-					block.ID, fmt.Sprintf("Unknown tool: %s", block.Name), true,
-				))
+				addResult(fmt.Sprintf("Unknown tool: %s", block.Name), true)
 				continue
 			}
 			spawnLog.Debugf("session=%s tool_use: %s", sessionKey, block.Name)
 			result, err := tool.Call(toolCtx, block.Input)
 			if err != nil {
-				toolResults = append(toolResults, provider.ToolResultBlock(
-					block.ID, fmt.Sprintf("Error: %s", err), true,
-				))
+				addResult(fmt.Sprintf("Error: %s", err), true)
 				continue
 			}
-			guarded := spawnGuardResult(block.Name, result.Text, p.maxResultChars)
-			toolResults = append(toolResults, provider.ToolResultBlock(
-				block.ID, guarded, false,
-			))
+			addResult(spawnGuardResult(block.Name, result.Text, p.maxResultChars), false)
 			toolResults = append(toolResults, result.ExtraBlocks...)
 		}
 

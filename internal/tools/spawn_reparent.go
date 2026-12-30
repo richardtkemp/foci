@@ -32,6 +32,7 @@ import (
 	"sync"
 
 	"foci/internal/session"
+	"foci/internal/turnevent"
 )
 
 // SpawnRoute is where a spawn's messages to its parent go.
@@ -194,9 +195,10 @@ type ownedObserver struct {
 }
 
 var (
-	_ SpawnObserver      = ownedObserver{}
-	_ SpawnHoldObserver  = ownedObserver{}
-	_ SpawnQueueObserver = ownedObserver{}
+	_ SpawnObserver        = ownedObserver{}
+	_ SpawnHoldObserver    = ownedObserver{}
+	_ SpawnQueueObserver   = ownedObserver{}
+	_ SpawnContentObserver = ownedObserver{}
 )
 
 // owned runs fn with the owner of parent's spawn id, under obsMu.
@@ -216,6 +218,14 @@ func (o ownedObserver) SpawnText(parent, id, text string) {
 
 func (o ownedObserver) SpawnTool(parent, id, line string) {
 	o.owned(parent, id, func(owner string) { o.inner.SpawnTool(owner, id, line) })
+}
+
+// SpawnContent forwards a spawn's tool call or thinking event to the owner,
+// when the inner observer shows them (#3509).
+func (o ownedObserver) SpawnContent(parent, id string, ev turnevent.Event) {
+	if co, ok := o.inner.(SpawnContentObserver); ok {
+		o.owned(parent, id, func(owner string) { co.SpawnContent(owner, id, ev) })
+	}
 }
 
 func (o ownedObserver) SpawnPrompt(parent, id, message string) {
