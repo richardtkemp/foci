@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -111,6 +112,54 @@ func TestForkSessionErrors(t *testing.T) {
 	}
 }
 
+// TestForkSessionNoMessagesYet (#3499): Claude Code creates a new session's
+// transcript before it writes the first message, and refuses to resume a copy
+// without one. Such a parent gives an error and leaves no copy behind; the
+// first user message makes it forkable. A subagent's message is not one of the
+// conversation's.
+func TestForkSessionNoMessagesYet(t *testing.T) {
+	const (
+		queue     = `{"type":"queue-operation","operation":"enqueue","sessionId":"` + testParentUUID + `"}`
+		hook      = `{"type":"attachment","sessionId":"` + testParentUUID + `","uuid":"a1","attachment":{"type":"hook_success","content":"ok"}}`
+		sidechain = `{"type":"user","isSidechain":true,"sessionId":"` + testParentUUID + `","uuid":"s1","message":{"role":"user","content":"sub"}}`
+		user      = `{"type":"user","sessionId":"` + testParentUUID + `","uuid":"u1","message":{"role":"user","content":"hi"}}`
+	)
+	cases := []struct {
+		name  string
+		data  string
+		forks bool
+	}{
+		{"empty file", "", false},
+		{"bookkeeping only", queue + "\n" + hook + "\n", false},
+		{"subagent message only", queue + "\n" + sidechain + "\n", false},
+		{"first message half written", queue + "\n" + user[:40], false},
+		{"first message", queue + "\n" + user + "\n", true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			home, parentPath := writeParentTranscript(t)
+			t.Setenv("HOME", home)
+			if err := os.WriteFile(parentPath, []byte(tc.data), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := (&Backend{}).ForkSession(context.Background(), delegator.ForkRequest{ParentSessionID: testParentUUID, WorkDir: testWorkDir})
+			files, _ := filepath.Glob(filepath.Join(filepath.Dir(parentPath), "*.jsonl"))
+			if tc.forks {
+				if err != nil || len(files) != 2 {
+					t.Fatalf("err = %v, files = %q; want a copy", err, files)
+				}
+				return
+			}
+			if !errors.Is(err, errNoMessages) {
+				t.Fatalf("err = %v, want errNoMessages", err)
+			}
+			if len(files) != 1 {
+				t.Fatalf("files = %q, want only the parent", files)
+			}
+		})
+	}
+}
+
 func TestCleanupSession(t *testing.T) {
 	home, _ := writeParentTranscript(t)
 	t.Setenv("HOME", home)
@@ -204,8 +253,8 @@ func assertAllValidJSONLines(t *testing.T, tag string, data []byte) int {
 // a damaged line that good records follow (#3527).
 func TestForkTranscriptTailHandling(t *testing.T) {
 	const oldID, newID = "OLD", "NEW"
-	l1 := `{"sessionId":"OLD","n":1}`
-	l2 := `{"sessionId":"OLD","n":2}`
+	l1 := `{"type":"user","sessionId":"OLD","n":1}`
+	l2 := `{"type":"user","sessionId":"OLD","n":2}`
 	nuls := strings.Repeat("\x00", 2812) // what a power cut leaves (#3527)
 
 	cases := []struct {
@@ -214,13 +263,12 @@ func TestForkTranscriptTailHandling(t *testing.T) {
 		wantLines int
 	}{
 		{"clean newline-terminated", l1 + "\n" + l2 + "\n", 2},
-		{"partial trailing record (no newline)", l1 + "\n" + l2 + "\n" + `{"sessionId":"OLD","n":3`, 2},
+		{"partial trailing record (no newline)", l1 + "\n" + l2 + "\n" + `{"type":"user","sessionId":"OLD","n":3`, 2},
 		{"torn boundary: complete but invalid-JSON tail", l1 + "\n" + l2 + "\n" + "half-written-garbage\n", 2},
 		{"single clean record", l1 + "\n", 1},
-		{"empty file", "", 0},
 		{"damaged interior line", l1 + "\n" + nuls + "\n" + l2 + "\n", 2},
 		{"two damaged interior lines", l1 + "\n" + nuls + "\n" + "garbage\n" + l2 + "\n", 2},
-		{"damaged interior line and partial tail", l1 + "\n" + nuls + "\n" + l2 + "\n" + `{"sessionId":"OLD","n":3`, 2},
+		{"damaged interior line and partial tail", l1 + "\n" + nuls + "\n" + l2 + "\n" + `{"type":"user","sessionId":"OLD","n":3`, 2},
 	}
 
 	for _, tc := range cases {
@@ -254,7 +302,7 @@ func TestForkTranscriptTailHandling(t *testing.T) {
 // TestForkTranscriptDamagedLineIsLogged: a skipped interior line is reported at
 // INFO; an unfinished tail, normal while the parent writes, is not (#3527).
 func TestForkTranscriptDamagedLineIsLogged(t *testing.T) {
-	good := `{"sessionId":"OLD","n":1}` + "\n"
+	good := `{"type":"user","sessionId":"OLD","n":1}` + "\n"
 	for name, tc := range map[string]struct {
 		raw  string
 		want bool
@@ -639,7 +687,7 @@ func TestForkTranscriptConcurrentAppend(t *testing.T) {
 
 	var seed bytes.Buffer
 	for i := 0; i < 200; i++ {
-		fmt.Fprintf(&seed, `{"sessionId":"OLD","n":%d}`+"\n", i)
+		fmt.Fprintf(&seed, `{"type":"user","sessionId":"OLD","n":%d}`+"\n", i)
 	}
 	if err := os.WriteFile(src, seed.Bytes(), 0o600); err != nil {
 		t.Fatal(err)
@@ -655,7 +703,7 @@ func TestForkTranscriptConcurrentAppend(t *testing.T) {
 	go func() {
 		defer close(done)
 		for i := 200; i < 500; i++ {
-			rec := fmt.Sprintf(`{"sessionId":"OLD","n":%d}`, i)
+			rec := fmt.Sprintf(`{"type":"user","sessionId":"OLD","n":%d}`, i)
 			// Content and newline in separate writes → an interleaved fork can
 			// observe the record without its terminating newline yet.
 			_, _ = f.WriteString(rec[:len(rec)/2])
@@ -780,7 +828,8 @@ func TestForkTranscriptToolClosureScope(t *testing.T) {
 			},
 		},
 		"sidechain call": {
-			lines: []string{`{"type":"assistant","isSidechain":true,"sessionId":"OLD","uuid":"s1","message":{"id":"msg_s","role":"assistant","content":[{"type":"tool_use","id":"toolu_s","name":"Bash","input":{}}]}}`},
+			lines: []string{`{"type":"user","sessionId":"OLD","uuid":"u1","message":{"role":"user","content":"go"}}`,
+				`{"type":"assistant","isSidechain":true,"sessionId":"OLD","uuid":"s1","message":{"id":"msg_s","role":"assistant","content":[{"type":"tool_use","id":"toolu_s","name":"Bash","input":{}}]}}`},
 		},
 	}
 	for name, tc := range cases {

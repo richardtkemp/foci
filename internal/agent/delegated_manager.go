@@ -215,9 +215,10 @@ type DelegatedManager struct {
 	ephemeralMu  sync.Mutex
 	ephemeralIDs map[string]string
 
-	// noToolsSessions are the live JIT judge forks (#3402): each launches
-	// with StartOptions.NoTools. Guarded by mu.
-	noToolsSessions map[string]bool
+	// judgeForks are the live JIT judge forks (#3402): each launches with
+	// StartOptions.NoTools, and only by resuming its copied conversation
+	// (#3499). Guarded by mu.
+	judgeForks map[string]bool
 
 	// SpawnerPermissionMode returns the permission mode a session was
 	// switched to (Agent.SessionPermissionMode; "" = the agent's default), so
@@ -791,7 +792,11 @@ func (m *DelegatedManager) getOrCreate(ctx context.Context, sessionKey string, u
 		return nil, fmt.Errorf("%w: %s", ErrEphemeralSessionLost, sessionKey)
 	}
 	opts.DepthLeaf = m.DepthLeaf != nil && m.DepthLeaf(sessionKey)
-	opts.NoTools = m.isNoToolsSession(sessionKey)
+	judgeFork := m.isJudgeFork(sessionKey)
+	if judgeFork && resumeID == "" {
+		return nil, fmt.Errorf("%w: %s has no conversation to resume", errJudgeForkNotResumed, sessionKey)
+	}
+	opts.NoTools = judgeFork
 	_, isBatch := m.batchSpecFor(sessionKey)
 	// A depth leaf's composer has no suggestion chip, so it would pay for nothing.
 	opts.PromptSuggestions = !opts.DepthLeaf && wantsPromptSuggestions(sessionKey, isBatch)
@@ -956,8 +961,9 @@ func (m *DelegatedManager) getOrCreate(ctx context.Context, sessionKey string, u
 
 	// A launch that fails is tried again with less: first without the
 	// remembered model (it may be retired; the history is kept), then without
-	// the resume (a stale UUID). relaunch reports whether there was less to
-	// try, and starts a new instance if so. staleResume: the process took the
+	// the resume (a stale UUID; never for a judge fork, which is worth nothing
+	// without its conversation, #3499). relaunch reports whether there was less
+	// to try, and starts a new instance if so. staleResume: the process took the
 	// resume id and died of it, so the id is forgotten with the resume.
 	resumeFellBack := false // a requested resume ended up as a fresh session
 	relaunch := func(why string, staleResume bool) (bool, error) {
@@ -965,7 +971,7 @@ func (m *DelegatedManager) getOrCreate(ctx context.Context, sessionKey string, u
 		case opts.FallbackModel != "":
 			m.logger().Warnf("%s for %s on its remembered model %s — retrying on %q", why, sessionKey, opts.Model, opts.FallbackModel)
 			opts.Model, opts.FallbackModel = opts.FallbackModel, ""
-		case opts.ResumeSessionID != "" && !opts.Ephemeral:
+		case opts.ResumeSessionID != "" && !opts.Ephemeral && !judgeFork:
 			m.logger().Warnf("%s for %s with --resume %s — retrying without resume", why, sessionKey, resumeID)
 			opts.ResumeSessionID = ""
 			resumeFellBack = true
@@ -994,6 +1000,9 @@ func (m *DelegatedManager) getOrCreate(ctx context.Context, sessionKey string, u
 	for err := be.Start(ctx, opts); err != nil; {
 		retried, rerr := relaunch(fmt.Sprintf("start failed (%v)", err), false)
 		if !retried {
+			if judgeFork {
+				err = fmt.Errorf("%w (--resume %s): %w", errJudgeForkNotResumed, resumeID, err)
+			}
 			return nil, giveUp(fmt.Errorf("start delegated backend for %s: %w", sessionKey, err))
 		}
 		err = rerr
@@ -1046,6 +1055,15 @@ func (m *DelegatedManager) getOrCreate(ctx context.Context, sessionKey string, u
 		fellBackBefore := resumeFellBack
 		retried, rerr := relaunch("backend died during init", true)
 		if !retried {
+			if judgeFork {
+				m.mu.Lock()
+				if m.backends[sessionKey] == mb {
+					delete(m.backends, sessionKey)
+				}
+				m.mu.Unlock()
+				_ = mb.be.Close()
+				return nil, giveUp(fmt.Errorf("start delegated backend for %s: %w (--resume %s): backend died during init", sessionKey, errJudgeForkNotResumed, resumeID))
+			}
 			break
 		}
 		if rerr != nil {

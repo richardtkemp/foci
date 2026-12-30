@@ -12,8 +12,9 @@
 //     branch key (branch type jit-judge), on the parent's account, launching
 //     with the parent's prompt and tool list, so the fork reads the parent's
 //     prompt cache;
-//  2. the branch is marked no-tools (StartOptions.NoTools: the backend
-//     refuses every tool call before it runs) and no-compact;
+//  2. the branch is marked a judge fork (StartOptions.NoTools: the backend
+//     refuses every tool call before it runs; and a failed resume of the copy
+//     fails the launch, never a fresh session, #3499) and no-compact;
 //  3. one turn runs on it with the judge prompt, sent verbatim (purpose
 //     jit_judge: no [meta] header, nudges or orientation), its answer
 //     captured in a BufferSink, never delivered. A tool call stops the fork
@@ -61,27 +62,32 @@ func (a *Agent) JITForkCapable() bool {
 	return m != nil && m.BackendCanBranch() && slices.Contains(m.Spec.StartFields, "NoTools")
 }
 
-// setNoToolsSession marks (or unmarks) sessionKey as a no-tools session:
-// its backend launches with StartOptions.NoTools.
-func (m *DelegatedManager) setNoToolsSession(sessionKey string, on bool) {
+// errJudgeForkNotResumed: a judge fork's backend could not resume its copy of
+// the parent's conversation. No fresh session replaces it (#3499): a judge
+// without the conversation has nothing to judge with.
+var errJudgeForkNotResumed = errors.New("the judge fork could not resume the conversation it copied")
+
+// setJudgeFork marks (or unmarks) sessionKey as a JIT judge fork: its backend
+// launches with StartOptions.NoTools, and only by resuming its copy of the
+// parent's conversation (errJudgeForkNotResumed otherwise).
+func (m *DelegatedManager) setJudgeFork(sessionKey string, on bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if !on {
-		delete(m.noToolsSessions, sessionKey)
+		delete(m.judgeForks, sessionKey)
 		return
 	}
-	if m.noToolsSessions == nil {
-		m.noToolsSessions = make(map[string]bool)
+	if m.judgeForks == nil {
+		m.judgeForks = make(map[string]bool)
 	}
-	m.noToolsSessions[sessionKey] = true
+	m.judgeForks[sessionKey] = true
 }
 
-// isNoToolsSession reports whether sessionKey launches with
-// StartOptions.NoTools.
-func (m *DelegatedManager) isNoToolsSession(sessionKey string) bool {
+// isJudgeFork reports whether sessionKey is a live JIT judge fork.
+func (m *DelegatedManager) isJudgeFork(sessionKey string) bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return m.noToolsSessions[sessionKey]
+	return m.judgeForks[sessionKey]
 }
 
 // jitToolWatch is the fork turn's watch sink: at the first tool call it
@@ -106,8 +112,9 @@ func (w *jitToolWatch) Emit(_ context.Context, ev turnevent.Event) {
 // runJITJudgeFork runs one fork judge for parentKey (the chat session) with
 // prompt and returns the fork's answer. An error wrapping
 // jitmemory.ErrForkUnavailable means no fork could be made (the agent cannot
-// fork, or the session has no backend conversation yet): the run falls back
-// to the external judge.
+// fork, or the session has no backend conversation or no message yet), or
+// that the backend could not resume it: the run falls back to the external
+// judge.
 func (a *Agent) runJITJudgeFork(ctx context.Context, parentKey, prompt string) (string, jitmemory.CallReport, error) {
 	var rep jitmemory.CallReport
 	if !a.JITForkCapable() {
@@ -122,7 +129,7 @@ func (a *Agent) runJITJudgeFork(ctx context.Context, parentKey, prompt string) (
 		return "", rep, fmt.Errorf("%w: %s has no backend conversation to fork", jitmemory.ErrForkUnavailable, parentKey)
 	}
 	m := a.DelegatedManager
-	m.setNoToolsSession(branchKey, true)
+	m.setJudgeFork(branchKey, true)
 	a.SetSessionNoCompact(branchKey, true)
 	defer a.discardJITJudgeFork(branchKey)
 
@@ -147,6 +154,8 @@ func (a *Agent) runJITJudgeFork(ctx context.Context, parentKey, prompt string) (
 	switch {
 	case watch.used.Load():
 		return "", rep, errJITForkToolCall
+	case errors.Is(err, errJudgeForkNotResumed) && ctx.Err() == nil:
+		return "", rep, fmt.Errorf("%w: %w", jitmemory.ErrForkUnavailable, err)
 	case err != nil:
 		return "", rep, err
 	case ctx.Err() != nil:
@@ -167,7 +176,7 @@ func (a *Agent) discardJITJudgeFork(branchKey string) {
 		ids = append(ids, a.SessionIndex.UnsweptResumes(branchKey)...)
 	}
 	m.ResetSession(branchKey)
-	m.setNoToolsSession(branchKey, false)
+	m.setJudgeFork(branchKey, false)
 	seen := map[string]bool{}
 	for _, id := range ids {
 		if id == "" || seen[id] {

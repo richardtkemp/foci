@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -148,6 +149,9 @@ func (b *Backend) CleanupSession(_ context.Context, req delegator.CleanupRequest
 	return nil
 }
 
+// errNoMessages is forkTranscript's refusal of a parent with nothing to copy.
+var errNoMessages = errors.New("parent transcript has no message yet")
+
 // forkTranscript copies src to dst line by line, rewriting each envelope's
 // top-level "sessionId" field from oldID to newID. #1432: the rewrite is scoped
 // to the exact `"sessionId":"<id>"` byte pattern — NOT a blanket replace of
@@ -182,6 +186,11 @@ func (b *Backend) CleanupSession(_ context.Context, req delegator.CleanupRequest
 // Before the task closures, forkTranscript writes a synthetic tool_result for
 // each such call (appendToolClosures), so the fork's first record after its
 // copied history is never a dangling tool_use. See appendToolClosures for why.
+//
+// #3499: a parent whose copied records hold no message (CC has created the file
+// for a new session but not yet written the first user message) is not forked:
+// errNoMessages, and no dst. CC refuses to resume such a copy ("No conversation
+// found"), so the branch would run without any context.
 //
 // #2617: with opening set, and its call among the calls the copy ends on, the
 // fork ends on the opening: that call's closure
@@ -243,6 +252,9 @@ func forkTranscript(src, dst, oldID, newID string, opening *delegator.ForkOpenin
 		if readErr != nil {
 			return false, finishFork(out, w, dst, fmt.Errorf("ccstream fork: read parent: %w", readErr))
 		}
+	}
+	if !scan.hasMessage {
+		return false, finishFork(out, w, dst, fmt.Errorf("ccstream fork: %w: %s", errNoMessages, src))
 	}
 	opened := markOpening(scan.pending, opening)
 	lastUUID, err := appendToolClosures(w, newID, scan.lastUUID, scan.pending)
@@ -381,6 +393,9 @@ type forkScan struct {
 	bashDesc map[string]string   // Bash tool_use id -> description, until its result line
 	pending  []pendingUse        // tool_uses of the current assistant turn still awaiting a result
 	lastUUID string              // uuid of the last real (non-synthetic) copied line
+	// hasMessage: a user or assistant record of the conversation itself (not a
+	// subagent's) was copied.
+	hasMessage bool
 }
 
 func newForkScan() *forkScan {
@@ -404,6 +419,9 @@ func (s *forkScan) observe(line []byte) {
 	}
 	if env.UUID != "" {
 		s.lastUUID = env.UUID
+	}
+	if !env.IsSidechain && (env.Type == "user" || env.Type == "assistant") {
+		s.hasMessage = true
 	}
 	var blocks []contentBlock
 	if env.Message != nil {

@@ -205,9 +205,10 @@ func (a *Agent) ForkBackendBranch(ctx context.Context, parentKey string, opts se
 //   - API agent: an API-style session branch reading the parent's on-disk history.
 //
 // ok=false with err==nil means no fork was produced — a delegated backend that
-// can't fork, one whose backend session hasn't started yet, or a failed fork on
-// a backend that keeps its own transcripts — and the caller applies its own
-// fallback (send-to-parent, an in-place turn, or an error).
+// can't fork, one whose backend session hasn't started yet or (Claude Code) has
+// no message yet, or a failed fork on a backend that keeps its own transcripts —
+// and the caller applies its own fallback (send-to-parent, an in-place turn, or
+// an error).
 //
 // A failed fork of an existing conversation on a backend with native ephemeral
 // threads (delegator.CapEphemeralSessions, Codex) is an error instead: the

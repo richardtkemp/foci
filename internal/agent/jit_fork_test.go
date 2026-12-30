@@ -26,13 +26,26 @@ type jitForkBackend struct {
 	prompts  []string
 	answer   string
 	toolCall bool
+	// startErr fails every Start; dies makes a started process exit before it
+	// is ready (Claude Code's answer to a --resume it does not find).
+	startErr error
+	dies     bool
 }
+
+func (b *jitForkBackend) WaitReady(context.Context) error {
+	if b.dies {
+		return errors.New("process exited before initialize")
+	}
+	return nil
+}
+
+func (b *jitForkBackend) IsRunning() bool { return !b.dies }
 
 func (b *jitForkBackend) Start(_ context.Context, opts delegator.StartOptions) error {
 	b.mu.Lock()
 	b.started = append(b.started, opts)
 	b.mu.Unlock()
-	return nil
+	return b.startErr
 }
 
 func (b *jitForkBackend) Close() error {
@@ -126,7 +139,7 @@ func TestJITForkJudge_EphemeralAndToolless(t *testing.T) {
 	if _, managed := a.DelegatedManager.getManaged(branchKey); managed {
 		t.Fatal("the fork's backend is still managed after the answer")
 	}
-	if a.DelegatedManager.isNoToolsSession(branchKey) {
+	if a.DelegatedManager.isJudgeFork(branchKey) {
 		t.Fatal("the fork is still marked no-tools")
 	}
 	if strings.Join(be.cleaned, ",") != "fork-of-parent-session" {
@@ -171,6 +184,60 @@ func TestJITForkJudge_UnavailableCases(t *testing.T) {
 	}
 	if len(be.started) != 0 {
 		t.Fatalf("a fork launched: %+v", be.started)
+	}
+}
+
+// TestJITForkJudge_FailedResumeStartsNoFreshJudge (#3499): when the fork's
+// backend cannot resume its copy (Start fails, or the process dies during
+// init), no second launch without the conversation happens, no prompt is
+// sent, no notice goes to a chat, the copy is deleted, and the run falls back
+// to the external judge (ErrForkUnavailable).
+func TestJITForkJudge_FailedResumeStartsNoFreshJudge(t *testing.T) {
+	for name, fail := range map[string]func(*jitForkBackend){
+		"start fails":      func(b *jitForkBackend) { b.startErr = errors.New("no such session") },
+		"dies during init": func(b *jitForkBackend) { b.dies = true },
+	} {
+		t.Run(name, func(t *testing.T) {
+			a, be := newJITForkAgent(t, true)
+			fail(be)
+			var notices []string
+			a.DelegatedManager.SystemNoticeFunc = func(sk, text string) { notices = append(notices, sk+": "+text) }
+
+			answer, _, err := a.runJITJudgeFork(context.Background(), jitForkParent, "JUDGE-PROMPT")
+			if !errors.Is(err, jitmemory.ErrForkUnavailable) || !errors.Is(err, errJudgeForkNotResumed) || answer != "" {
+				t.Fatalf("answer %q, err %v; want none and ErrForkUnavailable", answer, err)
+			}
+			be.mu.Lock()
+			defer be.mu.Unlock()
+			if len(be.started) != 1 || be.started[0].ResumeSessionID != "fork-of-parent-session" {
+				t.Fatalf("launches = %+v, want only the one resuming the copy", be.started)
+			}
+			if len(be.prompts) != 0 {
+				t.Fatalf("prompts sent to a fork that did not resume: %q", be.prompts)
+			}
+			if len(notices) != 0 {
+				t.Fatalf("notices sent to a chat: %q", notices)
+			}
+			if _, managed := a.DelegatedManager.getManaged(be.started[0].SessionKey); managed {
+				t.Fatal("the dead fork is still managed")
+			}
+			if strings.Join(be.cleaned, ",") != "fork-of-parent-session" {
+				t.Fatalf("transcripts deleted = %q, want the fork's copy", be.cleaned)
+			}
+		})
+	}
+}
+
+// TestGet_JudgeForkNeedsAConversation (#3499): a session marked as a judge
+// fork with no resume id is refused, not launched as a fresh session.
+func TestGet_JudgeForkNeedsAConversation(t *testing.T) {
+	a, be := newJITForkAgent(t, true)
+	a.DelegatedManager.setJudgeFork("helen/c1/b5", true)
+	if _, err := a.DelegatedManager.Get(context.Background(), "helen/c1/b5"); !errors.Is(err, errJudgeForkNotResumed) {
+		t.Fatalf("err = %v, want errJudgeForkNotResumed", err)
+	}
+	if len(be.started) != 0 {
+		t.Fatalf("launches = %+v, want none", be.started)
 	}
 }
 
