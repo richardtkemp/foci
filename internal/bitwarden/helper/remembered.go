@@ -37,7 +37,13 @@ type proof struct {
 	Answer    signed.Answer `json:"answer"`
 }
 
-// awake reports whether e holds now. It checks the signature anew each time,
+// holds reports whether e lets its agent use the login now. Where nothing is
+// remembered, what the user signed before that sleeps: any program could use it.
+func (v *Vault) holds(e entry, dev devices) bool {
+	return (v.remembers || e.Made) && e.awake(dev)
+}
+
+// awake reports whether e's own reason counts now. It checks the signature anew each time,
 // against the devices that are registered now.
 func (e entry) awake(dev devices) bool {
 	if e.Made {
@@ -105,7 +111,7 @@ func (v *Vault) listRemembered() ([]bitwarden.Remembered, error) {
 	var out []bitwarden.Remembered
 	for _, e := range list {
 		r := e.Remembered
-		r.Asleep = !e.awake(dev)
+		r.Asleep = !v.holds(e, dev)
 		out = append(out, r)
 	}
 	return out, nil
@@ -121,7 +127,7 @@ func (v *Vault) allowed(agent, itemID, site string) (*entry, error) {
 	if err != nil {
 		return nil, err
 	}
-	i := slices.IndexFunc(list, func(e entry) bool { return e.is(agent, itemID, site) && e.awake(dev) })
+	i := slices.IndexFunc(list, func(e entry) bool { return e.is(agent, itemID, site) && v.holds(e, dev) })
 	if i < 0 {
 		return nil, nil
 	}

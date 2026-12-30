@@ -477,6 +477,47 @@ func TestStandingPermissionIsChecked(t *testing.T) {
 	must(t, v, use)
 }
 
+// When a Mac loses its protected gateway, nothing is remembered any more, and
+// then every program can ask the helper. What was allowed for good before that
+// must not go out to them, nor the sign-ins kept for it. It counts again after.
+func TestRememberedSleepsWhileNothingIsRemembered(t *testing.T) {
+	v, _, dev := shopVault(t)
+	if r := approve(t, v, dev, ask(t, v, about(bitwarden.ActionLogin, "clutch", idA, "shop.com")), remember); r.Error != nil || !r.Approved.Remembered {
+		t.Fatalf("remember: %+v", r)
+	}
+	use := fetch("clutch", idA, "shop.com", "", bitwarden.PartPassword)
+	keep := bitwarden.Request{Op: bitwarden.OpKeep, Keep: &bitwarden.Kept{Agent: "clutch", ItemID: idA, Site: "shop.com", State: []byte("{}")}}
+	keptNow := func() int {
+		t.Helper()
+		list, err := v.kept("clutch")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(list)
+	}
+	must(t, v, use)
+	must(t, v, keep)
+	if n := keptNow(); n != 1 {
+		t.Fatalf("%d sign-ins are kept, want 1", n)
+	}
+
+	v.remembers = false
+	wantKind(t, v, use, bitwarden.KindNotApproved)
+	wantKind(t, v, keep, bitwarden.KindNotFound)
+	if n := keptNow(); n != 0 {
+		t.Errorf("%d kept sign-ins are given out", n)
+	}
+	if list, err := v.listRemembered(); err != nil || len(list) != 1 || !list[0].Asleep {
+		t.Errorf("listed as %+v, %v; want one that sleeps", list, err)
+	}
+
+	v.remembers = true
+	must(t, v, use)
+	if n := keptNow(); n != 1 {
+		t.Errorf("%d sign-ins are kept after it, want 1", n)
+	}
+}
+
 // Where nothing is remembered (macOS), the statement says so, a tick that comes
 // all the same allows one login, and the next one asks again.
 func TestAlwaysAsk(t *testing.T) {

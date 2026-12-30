@@ -8,9 +8,10 @@
   its own user's processes.
 
   -remember=false: every process of the client user can use the socket, so one
-  could collect a login that is allowed for good at any time. To switch it on,
-  set it to true and install again. (Off again, the logins allowed meanwhile
-  stay allowed until /bitwarden forget.)
+  could collect a login that is allowed for good at any time. Where root installed
+  foci-gw too, the install writes -remember=true and -caller=group:ID in its place,
+  always both: the helper then serves that foci-gw alone (with_switch in
+  scripts/macos-root.sh). Do not edit them by hand.
 -->
 <plist version="1.0">
 <dict>

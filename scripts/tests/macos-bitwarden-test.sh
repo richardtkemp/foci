@@ -28,6 +28,7 @@ before() { # FILE A B
 }
 
 APP=$TMP/app STATE=$TMP/state LOG=$TMP/log PLIST=$TMP/helper.plist
+HELPER_APP=$APP HELPER_PLIST=$PLIST GATEWAY_APP=$TMP/no-gateway # with one: macos-logins-test.sh
 mkdir "$TMP/ds"
 
 # The fakes. The directory service is a directory of files.
@@ -74,6 +75,7 @@ ok "run/ is the helper's" has "$CALLS" "chown $BW_USER:$BW_USER $APP.new/run"
 ok "... after the rest" before "$CALLS" "chown -R" "$APP.new/run"
 ok "the plist serves the user" has "$PLIST" "<string>-client=501</string>"
 ok "the plist runs the installed bw" has "$PLIST" "<string>-bw=$APP/bw/node_modules/@bitwarden/cli/build/bw.js</string>"
+ok "every login is asked for" has "$PLIST" "<string>-remember=false</string>"
 ok "nothing is left to fill in" [ "$(grep -c '@[A-Z_]*@' "$PLIST")" = 0 ]
 
 echo secret >"$STATE/account.json"

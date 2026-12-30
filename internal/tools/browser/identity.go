@@ -39,6 +39,7 @@ func headlessUserAgent(bin string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
 	defer cancel()
 	cmd := procx.Spawn(ctx, procx.Trusted, bin, "--version")
+	cmd.Env = childEnv(bin, cmd.Env)
 	cmd.WaitDelay = time.Second // a program it left behind can hold the output open
 	out, err := cmd.Output()
 	if err != nil {

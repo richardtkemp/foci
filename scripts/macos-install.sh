@@ -18,6 +18,8 @@
 #   FOCI_HOME            install root           (default: ~/foci)
 #   FOCI_LAUNCHD_LABEL   LaunchAgent label       (default: com.github.richardtkemp.foci)
 #   FOCI_NO_START=1      install but do not (re)start the LaunchAgent
+#   LOGINS=https://...   also install foci-gw and the Bitwarden helper as root, and
+#                        let agents use saved logins (see above)
 #   FOCI_SUDO            program that runs a command as root (default:
 #                        $FOCI_HOME/bin/sudo if there is one, else sudo)
 #
@@ -43,6 +45,10 @@
 # the LaunchAgent runs that one, and this script asks for root once, to update it,
 # if it differs from the new build. It asks when everything else that can fail is
 # done; refused, it stops and the old foci-gw stays.
+#
+# The first install of both, for saved logins (docs/BITWARDEN.md): set LOGINS to
+# the address of your Bitwarden server. One approval, one restart of foci. Run it
+# from a terminal, not from an agent: 'make install LOGINS=https://vault.example.com'
 #
 # What is NOT available on macOS (see docs/INSTALL.md "macOS"): the
 # foci-secrets group isolation (agents run as you and can read secrets.toml),
@@ -74,6 +80,8 @@ PLIST=$HOME/Library/LaunchAgents/$LABEL.plist
 DOMAIN=gui/$(id -u)
 BREW=$(brew --prefix 2>/dev/null || echo /opt/homebrew)
 BINS=(foci-gw foci foci-call foci-cc-hook foci-codex-hook)
+LOGINS=${LOGINS:-}
+[ -z "$LOGINS" ] || BINS+=(foci-bitwarden)
 
 # migrate_home_root carries an install made before #2580 over to the separate
 # install root. Run only while no foci-gw is running: an old one still runs
@@ -144,6 +152,30 @@ mkdir -p "$FOCI_HOME"
 exec 9>>"$DEPLOY_LOCK"
 flock -n 9 || die "another foci install is running for $FOCI_HOME (it holds $DEPLOY_LOCK). Wait for it to finish, then re-run."
 
+# job_pid prints the running foci-gw's pid, or nothing.
+job_pid() {
+	launchctl print "$DOMAIN/$LABEL" 2>/dev/null | awk '/^\tpid =/ {print $3; exit}'
+}
+
+# under_job succeeds when this script is a descendant of the running foci-gw,
+# i.e. an agent started it. Stopping foci then kills this script too.
+under_job() {
+	local gw p
+	gw=$(job_pid)
+	[ -n "$gw" ] || return 1
+	p=$$
+	while [ -n "$p" ] && [ "$p" -gt 1 ]; do
+		[ "$p" = "$gw" ] && return 0
+		p=$(ps -o ppid= -p "$p" | tr -d ' ')
+	done
+	return 1
+}
+
+# Before the approval, not after it: see "Slow path" below.
+if [ -n "$LOGINS" ] && under_job; then
+	die "with LOGINS, foci is stopped and loaded anew, which would end this script. Run it from a terminal outside foci."
+fi
+
 say "building ${BINS[*]}"
 make --no-print-directory "${BINS[@]}"
 
@@ -153,6 +185,7 @@ mkdir -p "$BIN_DIR" "$FOCI_HOME/config" "$FOCI_HOME/data" "$FOCI_HOME/logs" "$FO
 chmod 700 "$FOCI_HOME/config"
 
 for b in "${BINS[@]}"; do
+	[ "$b" != foci-bitwarden ] || continue # the root step takes it from bin/
 	install -m 755 "bin/$b" "$BIN_DIR/$b"
 done
 
@@ -170,7 +203,7 @@ for f in shared/scripts/*; do
 done
 
 # The Bitwarden helper is installed with root, so not from here.
-scripts/macos-bitwarden.sh check
+[ -n "$LOGINS" ] || scripts/macos-bitwarden.sh check
 
 SECRETS=$FOCI_HOME/config/secrets.toml
 [ -f "$SECRETS" ] && chmod 600 "$SECRETS"
@@ -198,11 +231,16 @@ say "checking config against the new binary"
 PATH="$SERVICE_PATH" "$BIN_DIR/foci" check config --config "$CONFIG"
 
 GATEWAY=$BIN_DIR/foci-gw
-if [ -d /Library/foci ]; then # APP in macos-gateway.sh
+SUDO=${FOCI_SUDO:-$BIN_DIR/sudo}
+[ -x "$SUDO" ] || SUDO=sudo
+if [ -n "$LOGINS" ]; then
+	say "foci-gw, the Bitwarden helper and foci's copy of Chrome become root's: this needs your approval"
+	"$SUDO" "$PWD/scripts/macos-gateway.sh" install-all "$(id -un)" "bitwarden.server_url=$LOGINS" browser.logins=true 9>&- ||
+		die "the root step did not finish, and foci was not restarted. Run this again to retry."
+fi
+if [ -d /Library/foci ]; then # GATEWAY_APP in macos-root.sh
 	GATEWAY=/Library/foci/bin/foci-gw
 	if ! scripts/macos-gateway.sh check; then
-		SUDO=${FOCI_SUDO:-$BIN_DIR/sudo}
-		[ -x "$SUDO" ] || SUDO=sudo
 		say "foci-gw is root's on this Mac: its update needs your approval"
 		"$SUDO" "$PWD/scripts/macos-gateway.sh" install 9>&- ||
 			die "foci-gw was not updated, and foci still runs the old one. Run this script again to retry."
@@ -214,25 +252,6 @@ sed -e "s|@GATEWAY@|$GATEWAY|g" -e "s|@LABEL@|$LABEL|g" -e "s|@FOCI_HOME@|$FOCI_
 	-e "s|@SERVICE_PATH@|$SERVICE_PATH|g" \
 	deploy/foci.launchd.plist.tmpl >"$PLIST.tmp"
 plutil -lint -s "$PLIST.tmp"
-
-# job_pid prints the running foci-gw's pid, or nothing.
-job_pid() {
-	launchctl print "$DOMAIN/$LABEL" 2>/dev/null | awk '/^\tpid =/ {print $3; exit}'
-}
-
-# under_job succeeds when this script is a descendant of the running foci-gw,
-# i.e. an agent started it. Stopping foci then kills this script too.
-under_job() {
-	local gw p
-	gw=$(job_pid)
-	[ -n "$gw" ] || return 1
-	p=$$
-	while [ -n "$p" ] && [ "$p" -gt 1 ]; do
-		[ "$p" = "$gw" ] && return 0
-		p=$(ps -o ppid= -p "$p" | tr -d ' ')
-	done
-	return 1
-}
 
 # needs_migration mirrors migrate_home_root's conditions: work it must do while
 # no foci-gw is running.

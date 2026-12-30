@@ -75,7 +75,7 @@ func (v *Vault) kept(agent string) ([]bitwarden.Kept, error) {
 	}
 	var out []bitwarden.Kept
 	for _, r := range list {
-		if r.Agent != agent || !r.awake(dev) {
+		if r.Agent != agent || !v.holds(r, dev) {
 			continue
 		}
 		b, err := os.ReadFile(filepath.Join(v.store.dir, keptFile(r.ID)))

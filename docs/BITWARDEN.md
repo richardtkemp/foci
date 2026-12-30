@@ -63,7 +63,7 @@ Off by default. Switch it on with `logins = true` under `[browser]`, for every a
 | The agent wants to | You are asked |
 |---|---|
 | Find a login, by site or by name | No. It sees names, usernames and sites only. |
-| Log in with a saved login | Yes, in the foci app with your fingerprint, for each login. Tick the box to stop the question for this login, this site and this agent, and to keep the site signed in (not on macOS). |
+| Log in with a saved login | Yes, in the foci app with your fingerprint, for each login. Tick the box to stop the question for this login, this site and this agent, and to keep the site signed in (on macOS only with [the protected gateway](#the-protected-gateway)). |
 | Sign up on a site | No. It tells you afterwards. |
 | Change the password of a saved login | Yes, every time. |
 | Read your address | No. It is the starred identity in Bitwarden, without passport, licence and insurance numbers. With none or several starred, the agent asks you which. |
@@ -155,18 +155,52 @@ The gateway is in `foci-secrets` and drops that group from every process it star
 The helper is the same, and so is its separation: it runs as a system user of its own, `_foci_bitwarden`. An agent cannot read the
 master password, the vault copy or the vault key, and it gets no saved login and no card that you did not approve.
 
-**Why it is weaker.** On Linux an agent cannot talk to the helper: only a group may open its socket, and foci takes that group away from
-the agents it starts. macOS has no such group for one program of a user. There foci and its agents run as you, so to the helper
-every program of yours looks like foci. Your signature is the only guard. An agent that attacks it from its shell can:
+**Install [the protected gateway](#the-protected-gateway) with it.** On Linux an agent cannot talk to the helper: only a group may open its
+socket, and foci takes that group away from the agents it starts. macOS has no such group for one program of a user. There foci and its
+agents run as you. So the helper needs another way to tell foci from an agent, and that needs a foci that only root can change:
+
+| | With the protected gateway | With the helper alone |
+|---|---|---|
+| Who the helper answers | the running foci-gw, and no other program | every program of yours |
+| Can a login be remembered? | yes, as on Linux | no: foci asks each time, and the app shows no box to tick |
+
+With the helper alone your signature is the only guard. An agent that attacks it from its shell can:
 
 - take a login or a card at the moment you approve it, before foci does. It can also change foci itself, whose files are yours;
 - take a login that an agent made in a sign-up, and the kept sign-in of its site, at any time;
 - ask in the name of another agent, or with a wrong site or picture;
-- list the names, usernames and sites of your logins, and read your name and address;
-- show a Touch ID prompt or a password field with its own text. Approve only what you expect, in the foci window.
+- list the names, usernames and sites of your logins, and read your name and address.
 
-Because of the first point, **no login can be remembered on macOS**: foci asks each time, and the app shows no box to tick. A
-remembered login could be taken at any time, not only when you approve.
+On every Mac an agent can show a Touch ID prompt or a password field with its own text. Approve only what you expect, in the foci window.
+
+### Known limit: Chrome's settings
+
+This was accepted on 30 December 2026; nothing in foci closes it.
+
+Chrome on a Mac also takes settings from the preferences of your user, and an agent runs as your user. One of these settings adds a
+certificate authority that Chrome then trusts, with no dialog. It holds for foci's own copy of Chrome too, because macOS keeps these
+preferences for the user and not for the program. (Tested on 30 December 2026 with Chrome for Testing 159, which reads them with the
+same code.)
+
+**So a hostile agent that also finds a way to send the browser's traffic through itself can read a password while foci types it.** The
+setting alone does not do that: the same preferences could not redirect the traffic in the test. The limit counts for every login and card
+used in the browser, remembered or approved. The master password and the rest of the vault are not in the browser.
+
+### Install everything at once
+
+This installs the helper, the protected gateway and foci's copy of Chrome. It needs Google Chrome in `/Applications`. In the foci
+checkout, in a terminal and not from an agent:
+
+```bash
+make install LOGINS=https://vault.example.com             # as you: the address of your Bitwarden server
+```
+
+It asks for an administrator once, for one root step, and restarts foci once. Then send `/bitwarden setup`, [as above](#set-it-up).
+The root step runs files of the checkout, which agents can change: look at `git status` before it. If it fails, foci goes on as before;
+run the same command again.
+
+You can also install the two parts one at a time, in either order, as the next two sections say. The last one to come tells the helper to serve the protected
+gateway alone and to remember logins. No file needs an edit.
 
 ### Install the helper
 
@@ -179,7 +213,7 @@ sudo scripts/macos-bitwarden.sh install "$(id -un)"
 ```
 
 Then set `server_url` and send `/bitwarden setup`, [as above](#set-it-up). Do it at once: until then, whoever asks first can set
-it up. If that was not you, uninstall and begin again.
+it up. If that was not you, uninstall and begin again. (With the protected gateway only foci can ask.)
 
 - The script makes the user and a LaunchDaemon, and downloads `node` and `bw` in versions whose hashes are in the checkout. It does not use
   Homebrew's, which an agent could change. You need neither `node` nor `bw` for it yourself.
@@ -218,7 +252,8 @@ make install                                              # in a terminal, not f
   To renew it yourself: `sudo /Library/foci/bin/macos-gateway.sh chrome`. No restart is needed, and a running browser is not disturbed.
 - Root checks Google's signature on its own copy, not on the Chrome in `/Applications`, and never takes an older version than it has. The
   copy never updates itself. It shares its disk space with your Chrome until that updates; then it takes about 0.8 to 1.5 GB.
-- To go back: `sudo scripts/macos-gateway.sh uninstall`, then `make install` in a terminal.
+- To go back: `sudo scripts/macos-gateway.sh uninstall`, then `make install` in a terminal. The helper stays, answers every program of
+  yours again, and asks for each login. The logins you had remembered are kept but not given out; they count again if you install the gateway again.
 - The root step installs what the checkout holds, which agents can change. Look at `git status` before it.
 
 The install also makes a marker group that nobody is in and makes `foci-gw` set-group-id to it. `foci-gw` holds that group only long enough
@@ -228,9 +263,12 @@ process, found again by its pid and pid-version on each request — so a reused 
 it across the helper's own restart, from the file, without a new registration. If the helper does not listen within 5 seconds of `foci-gw`'s
 start, `foci-gw` starts without it and says so in the log: restart foci to have logins again.
 
-**It is one part of a protection that is not complete.** Until the helper is told to use the group and to remember logins — one change,
-made together, at a verified install (set `-remember=true` and `-caller=group:<the installed gid>` in its plist) — the helper still answers
-every program of yours and no login is remembered, so the list above still holds.
+If the helper is there, the install tells it to serve only that process and to remember logins, always both. The helper refuses to start
+with one of the two. An update of either part keeps this.
+
+One gap stays: between the end of one foci and the start of the next, an agent can start `foci-gw` by hand, and that one then registers. It
+is the genuine program, but with the agent's own configuration. The real foci is then refused and says in its log that it could not
+register: end the other `foci-gw`, then restart foci.
 
 ## Signed approvals
 
@@ -261,8 +299,8 @@ What this does not cover:
 
 - **The very first set-up.** Before it, the app cannot tell the helper from an agent that sits in between at that moment. Do it
   before you give agents work. A device that is registered already warns you about an unknown helper.
-- **Site and agent** are what the gateway says. The page's address comes from the browser, not from the agent. On macOS an agent
-  can speak as the gateway.
+- **Site and agent** are what the gateway says. The page's address comes from the browser, not from the agent. On macOS without
+  [the protected gateway](#the-protected-gateway) an agent can speak as the gateway.
 - **A Touch ID prompt or a password field you did not expect.** On a Mac, a program of your user can show one with its own text. Approve
   only what you see in the foci window, and only when you expect it.
 

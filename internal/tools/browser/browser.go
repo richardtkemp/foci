@@ -317,12 +317,15 @@ func (m *BrowserManager) Start() (err error) {
 // rootDir is what root installed on a Mac; swappable in tests.
 var rootDir = config.RootInstallDir
 
+// isProtected reports whether bin is in what root installed.
+func isProtected(bin string) bool { return strings.HasPrefix(bin, rootDir+"/") }
+
 // protectedCopy returns the file to run for bin, and whether it is root's copy
 // of Chrome (scripts/macos-gateway.sh, #3597). That one is named by a link to
 // the newest copy. Chrome starts its helpers by the path it was started with,
 // so it gets the copy's own: a running browser keeps it when the link moves on.
 func protectedCopy(bin string) (string, bool, error) {
-	if !strings.HasPrefix(bin, rootDir+"/") {
+	if !isProtected(bin) {
 		return bin, false, nil
 	}
 	file, err := filepath.EvalSymlinks(bin)

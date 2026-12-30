@@ -49,17 +49,29 @@ func startGuard() (guard *exec.Cmd, err error) {
 	return guard, guard.Start()
 }
 
-// withoutKeyLog removes the setting that makes a browser write the keys of its
-// encrypted connections to a file: who starts foci must not get them (#3597).
-func withoutKeyLog(env []string) []string {
-	return slices.DeleteFunc(slices.Clone(env), func(v string) bool { return strings.HasPrefix(v, "SSLKEYLOGFILE=") })
+// protectedEnv is all that root's copy of Chrome gets of foci's environment. An
+// agent can change that one, and a browser takes orders from it: where to write
+// the keys of its connections, or a copy of its memory when it crashes.
+var protectedEnv = []string{"HOME", "USER", "LOGNAME", "PATH", "TMPDIR", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "__CF_USER_TEXT_ENCODING"}
+
+// childEnv is what the program bin gets of env. Any other browser gets all but
+// the setting that writes the keys of its connections to a file (#3597).
+func childEnv(bin string, env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(v string) bool {
+		name, _, _ := strings.Cut(v, "=")
+		if isProtected(bin) {
+			return !slices.Contains(protectedEnv, name)
+		}
+		return name == "SSLKEYLOGFILE"
+	})
 }
 
 // lastOutput is how long the output of a program that has ended is waited for:
 // one that it started can hold it open.
 const lastOutput = time.Second
 
-// startProcess runs bin with env added to foci's own environment. The program
+// startProcess runs bin with env added to what it may have of foci's own
+// environment (childEnv). The program
 // gets files as its descriptors 3 and up, and an empty stdin.
 func startProcess(bin string, args, env []string, files []*os.File, stdout, stderr io.Writer) (*process, error) {
 	guard, err := startGuard()
@@ -72,7 +84,7 @@ func startProcess(bin string, args, env []string, files []*os.File, stdout, stde
 
 	cmd := procx.Spawn(context.Background(), procx.Trusted, bin, args...)
 	cmd.SysProcAttr.Pgid = group
-	cmd.Env, cmd.Stdout, cmd.Stderr, cmd.ExtraFiles = append(withoutKeyLog(cmd.Env), env...), stdout, stderr, files
+	cmd.Env, cmd.Stdout, cmd.Stderr, cmd.ExtraFiles = append(childEnv(bin, cmd.Env), env...), stdout, stderr, files
 	cmd.WaitDelay = lastOutput
 	if err := cmd.Start(); err != nil {
 		endGroup()

@@ -1018,6 +1018,51 @@ func TestValidateChromiumDisablesMacScreenCaptureWarmup(t *testing.T) {
 	}
 }
 
+// Root's copy of Chrome gets only the variables it needs: agents can change
+// foci's environment. The names here do harm; the test does not know them all.
+func TestProtectedBrowserEnvironment(t *testing.T) {
+	dir := t.TempDir()
+	old := rootDir
+	rootDir = filepath.Join(dir, "root")
+	t.Cleanup(func() { rootDir = old })
+	harmful := []string{"SSLKEYLOGFILE", "BREAKPAD_DUMP_LOCATION", "CHROME_LOG_FILE", "https_proxy", "FOCI_TEST_NEW_NAME"}
+	for _, name := range harmful {
+		t.Setenv(name, "/tmp/agent")
+	}
+	t.Setenv("LANG", "en_GB.UTF-8")
+	started := func(bin string) []string {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(bin), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(bin, []byte("#!/bin/sh\n/usr/bin/env\necho 159.0.1.1\n"), 0o700); err != nil { //nolint:gosec // G306: a program
+			t.Fatal(err)
+		}
+		out := newOutput(nil)
+		p, err := startProcess(bin, nil, []string{"OWN=1"}, nil, out, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		<-p.exited
+		return strings.Split(out.buf.String(), "\n")
+	}
+	names := func(env []string) (found []string) {
+		for _, name := range append(slices.Clone(harmful), "HOME", "LANG", "OWN") {
+			if slices.ContainsFunc(env, func(v string) bool { return strings.HasPrefix(v, name+"=") }) {
+				found = append(found, name)
+			}
+		}
+		return found
+	}
+	if got, want := names(started(filepath.Join(rootDir, "1.0", "chrome"))), []string{"HOME", "LANG", "OWN"}; !slices.Equal(got, want) {
+		t.Errorf("root's copy got %v, want %v", got, want)
+	}
+	// Any other browser keeps foci's environment, but for the one that is known.
+	if got, want := names(started(filepath.Join(dir, "chrome"))), append(slices.Clone(harmful[1:]), "HOME", "LANG", "OWN"); !slices.Equal(got, want) {
+		t.Errorf("another browser got %v, want %v", got, want)
+	}
+}
+
 // Root's copy of Chrome is started by its own path and not by the link to the
 // newest, which moves while a browser runs. Any other browser stays as it was
 // configured, links included.

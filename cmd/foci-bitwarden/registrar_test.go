@@ -151,6 +151,10 @@ func TestGatekeeperOption(t *testing.T) {
 	if gk, err := gatekeeper(o, "/state"); gk != nil || err != nil {
 		t.Errorf("no -caller: %v, %v; want an untyped nil", gk, err)
 	}
+	o.remember = true
+	if _, err := gatekeeper(o, "/state"); err == nil {
+		t.Error("logins are remembered while every program is served")
+	}
 	o.caller = "group:400"
 	if gk, err := gatekeeper(o, "/state"); gk == nil || err != nil {
 		t.Errorf("group:400: %v, %v", gk, err)
@@ -160,6 +164,13 @@ func TestGatekeeperOption(t *testing.T) {
 		if _, err := gatekeeper(o, "/state"); err == nil {
 			t.Errorf("%q was taken", s)
 		}
+	}
+	if _, err := gatekeeper(options{listen: "/s", client: testUID, caller: "group:400"}, "/state"); err == nil {
+		t.Error("-caller without -remember was taken")
+	}
+	// Linux: systemd's socket is closed to agents.
+	if gk, err := gatekeeper(options{client: -1, remember: true}, "/state"); gk != nil || err != nil {
+		t.Errorf("systemd's socket: %v, %v", gk, err)
 	}
 	if _, err := gatekeeper(options{client: -1, caller: "group:400"}, "/state"); err == nil {
 		t.Error("-caller without -listen was taken")

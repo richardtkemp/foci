@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -158,8 +159,13 @@ func (r *registrar) Authorized(conn *net.UnixConn) bool {
 const registeredFile = "registered.json"
 
 // gatekeeper reads -caller. Empty is no gatekeeper: every program of the user is
-// served. A value it cannot use is an error, never a weaker check.
+// served. A value it cannot use is an error, never a weaker check, and so is one
+// of -remember and -caller alone: a remembered login needs no approval, so every
+// program that is served could collect it.
 func gatekeeper(o options, stateDir string) (helper.Gatekeeper, error) {
+	if o.listen != "" && o.remember != (o.caller != "") {
+		return nil, errors.New("with -listen, -remember=true and -caller=group:ID go together")
+	}
 	if o.caller == "" {
 		return nil, nil
 	}

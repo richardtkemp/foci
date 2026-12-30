@@ -26,6 +26,7 @@ has() { grep -qF -- "$2" "$1"; }
 
 # A checkout with only what an install takes.
 REPO=$TMP/repo APP=$TMP/app SETTINGS=$TMP/app/settings.toml
+GATEWAY_APP=$APP HELPER_PLIST=$TMP/no-helper # with one: macos-logins-test.sh
 COPIES=$APP/chrome.noindex CHROME="$TMP/Applications/Google Chrome.app"
 CALLS=$TMP/calls
 mkdir -p "$REPO/bin" "$REPO/scripts" "$REPO/deploy"

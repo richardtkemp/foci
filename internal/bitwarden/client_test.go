@@ -122,11 +122,11 @@ func TestUnitsKeepAgentsOut(t *testing.T) {
 			}
 		}
 	}
-	script, err := os.ReadFile("../../scripts/macos-bitwarden.sh")
+	script, err := os.ReadFile("../../scripts/macos-root.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if app := strings.TrimSuffix(macSocket, "/run/helper.sock"); !strings.Contains(string(script), "\nAPP="+app+" ") {
-		t.Errorf("scripts/macos-bitwarden.sh does not install to %s", app)
+	if app := strings.TrimSuffix(macSocket, "/run/helper.sock"); !strings.Contains(string(script), "\nHELPER_APP="+app+" ") {
+		t.Errorf("scripts/macos-root.sh does not have the helper in %s", app)
 	}
 }

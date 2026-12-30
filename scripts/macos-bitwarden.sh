@@ -25,6 +25,10 @@
 #   /Library/LaunchDaemons/com.github.richardtkemp.foci-bitwarden.plist
 #   /private/var/log/foci-bitwarden.log
 #
+# If root installed foci-gw too (macos-gateway.sh), the helper serves that one
+# alone and logins can be remembered. Else every program of USER is served, and
+# each login is asked for. Install and uninstall the two in any order.
+#
 # node and bw come from nodejs.org and npm, checked against the hashes here and in
 # deploy/foci-bitwarden-macos/package-lock.json. Homebrew's are not used: they, and
 # the libraries they load, belong to a user that agents may act as.
@@ -32,12 +36,10 @@ set -euo pipefail
 # shellcheck source=scripts/macos-root.sh
 . "$(dirname "${BASH_SOURCE[0]}")/macos-root.sh"
 
-LABEL=com.github.richardtkemp.foci-bitwarden
 BW_USER=_foci_bitwarden
-APP=/Library/foci-bitwarden # also in internal/bitwarden/protocol.go
+APP=$HELPER_APP
 STATE=/private/var/db/foci-bitwarden
 LOG=/private/var/log/foci-bitwarden.log
-PLIST=/Library/LaunchDaemons/$LABEL.plist
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 # https://nodejs.org/dist/v22.24.0/SHASUMS256.txt
@@ -131,31 +133,17 @@ make_user() {
 	dscl . -create "/Users/$BW_USER" UniqueID "$n"
 }
 
-running() { launchctl print "system/$LABEL" >/dev/null 2>&1; }
-
-# stop ends the helper. It lets the request in progress finish.
-stop() {
-	running || return 0
-	say "stopping the helper"
-	launchctl bootout "system/$LABEL" || true
-	for _ in $(seq 1 70); do
-		running || return 0
-		sleep 1
-	done
-	die "the helper did not stop"
-}
-
 render() { # CLIENT_UID
-	sed -e "s|@LABEL@|$LABEL|g" -e "s|@BITWARDEN_USER@|$BW_USER|g" -e "s|@APP@|$APP|g" \
+	sed -e "s|@LABEL@|$HELPER_LABEL|g" -e "s|@BITWARDEN_USER@|$BW_USER|g" -e "s|@APP@|$APP|g" \
 		-e "s|@STATE@|$STATE|g" -e "s|@LOG@|$LOG|g" -e "s|@CLIENT_UID@|$1|g" \
 		"$REPO/deploy/foci-bitwarden.launchd.plist.tmpl"
 }
 
 install_helper() { # USER
-	local uid
+	local uid gid
 	uid=$(id -u "$1") || die "there is no user $1"
 	[ "$uid" -ge 500 ] || die "$1 is not the user foci runs as: give your own"
-	for d in "$(dirname "$APP")" "$(dirname "$STATE")" "$(dirname "$LOG")" "$(dirname "$PLIST")"; do only_root "$d"; done
+	for d in "$(dirname "$APP")" "$(dirname "$STATE")" "$(dirname "$LOG")" "$(dirname "$HELPER_PLIST")"; do only_root "$d"; done
 
 	# All that can fail for a reason outside this host comes before the stop.
 	rm -rf "$APP.new"
@@ -166,7 +154,7 @@ install_helper() { # USER
 	chmod -R go-w,a+rX "$APP.new"
 	chown "$BW_USER:$BW_USER" "$APP.new/run"
 
-	stop
+	stop_helper
 	rm -rf "$APP"
 	mv "$APP.new" "$APP"
 	mkdir -p "$STATE"
@@ -175,26 +163,23 @@ install_helper() { # USER
 	touch "$LOG"
 	chown "$BW_USER:$BW_USER" "$LOG"
 	chmod 644 "$LOG"
-	render "$uid" >"$PLIST"
-	chown root:wheel "$PLIST"
-	chmod 644 "$PLIST"
-	plutil -lint -s "$PLIST"
+	gid=$(gateway_gid)
+	render "$uid" | with_switch "$gid" >"$HELPER_PLIST"
+	chown root:wheel "$HELPER_PLIST"
+	chmod 644 "$HELPER_PLIST"
+	plutil -lint -s "$HELPER_PLIST"
 
-	say "starting the helper"
-	launchctl bootstrap system "$PLIST"
-	for _ in $(seq 1 20); do
-		if [ -S "$APP/run/helper.sock" ]; then
-			say "🏆 the helper runs, for $1. Now, at once: /bitwarden setup in the foci app (until then the first who asks can set it up)"
-			return 0
-		fi
-		sleep 1
-	done
-	die "the helper did not start: see $LOG and 'launchctl print system/$LABEL'"
+	start_helper
+	if [ -n "$gid" ]; then
+		say "🏆 the helper runs, for root's foci-gw alone, and logins can be remembered. Restart foci if it runs. Then: /bitwarden setup in the foci app"
+	else
+		say "🏆 the helper runs, for $1. Now, at once: /bitwarden setup in the foci app (until then the first who asks can set it up)"
+	fi
 }
 
 uninstall() {
-	stop
-	rm -rf "$PLIST" "$APP" "$APP.new" "$STATE" "$LOG"
+	stop_helper
+	rm -rf "$HELPER_PLIST" "$APP" "$APP.new" "$STATE" "$LOG"
 	# macOS can refuse this to a program without Full Disk Access.
 	if ! { dscl . -delete "/Users/$BW_USER" && dscl . -delete "/Groups/$BW_USER"; }; then
 		say "the user $BW_USER is still there: remove it in a Terminal that has Full Disk Access (sudo dscl . -delete /Users/$BW_USER)"

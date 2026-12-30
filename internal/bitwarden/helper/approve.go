@@ -222,6 +222,9 @@ func shows(site, key string) bool {
 
 // askConfirm lists the entries that sleep, as the vault has their items now.
 func (v *Vault) askConfirm(ctx context.Context, st *bitwarden.Statement, dev devices) error {
+	if !v.remembers {
+		return errors.New("foci asks for every login on this host")
+	}
 	list, err := v.store.remembered()
 	if err != nil {
 		return err

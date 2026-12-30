@@ -8,6 +8,10 @@
 #   sudo scripts/macos-gateway.sh install [KEY=VALUE...]   install or update
 #                                   bin/foci-gw of this checkout, and set KEYs.
 #                                   'make install' runs it for each later update
+#   sudo scripts/macos-gateway.sh install-all USER [KEY=VALUE...]   the same, and the
+#                                   Bitwarden helper (macos-bitwarden.sh) for USER,
+#                                   the user foci runs as. 'make install LOGINS=URL'
+#                                   runs it, for the whole first install at once
 #   sudo /Library/foci/bin/macos-gateway.sh set KEY=VALUE...   change settings;
 #                                   then restart foci
 #   sudo /Library/foci/bin/macos-gateway.sh chrome   renew foci's copy of Chrome,
@@ -36,11 +40,14 @@
 #                                  /Applications, which your user can change. One
 #                                  directory for each version, and the link
 #                                  "current". A copy never updates itself
+#
+# If the Bitwarden helper is there, install lets it remember logins, and uninstall
+# ends that. Either can be installed first.
 set -euo pipefail
 # shellcheck source=scripts/macos-root.sh
 . "$(dirname "${BASH_SOURCE[0]}")/macos-root.sh"
 
-APP=/Library/foci # also in internal/config/rootsettings.go
+APP=$GATEWAY_APP
 SETTINGS=$APP/settings.toml
 REPO=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 KEYS="browser.logins bitwarden.server_url"
@@ -162,7 +169,28 @@ install_gateway() { # KEY=VALUE...
 	chmod 2755 "$APP/bin/foci-gw"
 	codesign --verify --strict "$APP/bin/foci-gw" || die "the signature did not survive setgid"
 	is_setgid "$APP/bin/foci-gw" || die "foci-gw is not set-group-id"
+	switch_helper "$(gateway_gid)"
 	say "🏆 $APP/bin/foci-gw is installed, set-group-id $GW_GROUP (gid $gid). It runs after 'make install' or a restart of foci"
+}
+
+# install_all is the whole first install. The gateway comes first: the helper then
+# starts once, and serves nobody but root's foci-gw from its first second.
+install_all() { # USER KEY=VALUE...
+	local user=$1
+	shift
+	# What the second half needs and can be known now.
+	id -u "$user" >/dev/null || die "there is no user $user"
+	[ -x "$REPO/bin/foci-bitwarden" ] || die "bin/foci-bitwarden is missing: run 'make foci-bitwarden' first, as your own user"
+	install_gateway "$@"
+	"$REPO/scripts/macos-bitwarden.sh" install "$user" ||
+		die "foci-gw is installed, but not the Bitwarden helper: run the same command again"
+}
+
+# uninstall_gateway takes the helper's switch back first: without root's foci-gw
+# the helper cannot tell who asks, so it must not give out remembered logins.
+uninstall_gateway() {
+	switch_helper ""
+	rm -rf "$APP"
 }
 
 # chrome_version prints the version of the Chrome at APP, or nothing.
@@ -248,8 +276,6 @@ renew_chrome() {
 # in_use succeeds while a program runs from directory DIR.
 in_use() { [[ "$(ps -axww -o command=)" == *"$1/"* ]]; } # DIR
 
-GW_GROUP=_foci_gw # the group that marks a genuine foci-gw connection (#3597)
-
 # make_gw_group makes a hidden group that nobody is in, and prints its gid. A
 # genuine foci-gw, which install makes set-group-id to it, holds this group only
 # to register with the Bitwarden helper and then sheds it for good; no agent can
@@ -287,6 +313,12 @@ esac
 [ "$(uname -s)" = Darwin ] || die "this is for macOS; on Linux 'sudo make install' installs foci-gw as root"
 case "${1:-}" in
 install) need_root "$@"; shift; install_gateway "$@" ;;
+install-all)
+	need_root "$@"
+	[ $# -gt 1 ] || die "see $0 --help"
+	shift
+	install_all "$@"
+	;;
 set)
 	need_root "$@"
 	[ $# -gt 1 ] || die "see $0 --help"
@@ -302,7 +334,11 @@ chrome)
 	renew_chrome
 	;;
 chrome-due) chrome_due ;;
-uninstall) need_root "$@"; rm -rf "$APP"; say "removed. Run 'make install' now: the LaunchAgent still names $APP/bin/foci-gw" ;;
+uninstall)
+	need_root "$@"
+	uninstall_gateway
+	say "removed. Run 'make install' now: the LaunchAgent still names $APP/bin/foci-gw"
+	;;
 check) check ;;
 *) die "see $0 --help" ;;
 esac
