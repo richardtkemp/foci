@@ -83,6 +83,17 @@ func TestMatchesRejectsOtherUID(t *testing.T) {
 	}
 }
 
+// GID is the group this process has: the same plumbing as UID.
+func TestGIDIsSelf(t *testing.T) {
+	gid, err := GID(dialedPair(t))
+	if err != nil {
+		t.Fatalf("GID: %v", err)
+	}
+	if want := uint32(os.Getegid()); gid != want { //nolint:gosec // GID fits in uint32
+		t.Fatalf("GID = %d, want %d", gid, want)
+	}
+}
+
 func TestPIDIsSelf(t *testing.T) {
 	srv := dialedPair(t)
 	pid, err := PID(srv)

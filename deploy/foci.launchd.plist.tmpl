@@ -15,6 +15,9 @@
   CC foci runs keeps its own config folder (foci reads CC transcripts from
   there) instead of sharing the user's interactive ~/.claude.
 
+  GATEWAY is foci-gw in FOCI_HOME/bin, or root's in /Library/foci/bin where
+  scripts/macos-gateway.sh installed it (#3597).
+
   KeepAlive is unconditional (not SuccessfulExit=false): /restart and the app's
   server.restart send foci-gw SIGTERM, and the graceful exit that follows is a
   SUCCESS, which launchd would otherwise treat as "stay stopped". Stop it for
@@ -26,7 +29,7 @@
 	<string>@LABEL@</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>@BIN_DIR@/foci-gw</string>
+		<string>@GATEWAY@</string>
 		<string>-config</string>
 		<string>@FOCI_HOME@/config/foci.toml</string>
 	</array>

@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -75,6 +77,25 @@ func Age(pid int) (time.Duration, error) {
 		return 0, err
 	}
 	return max(up-started, 0), nil
+}
+
+// StartStamp returns the time pid was started, as a number to compare for
+// equality only, within one boot. It is 0 if no such process runs; one that has
+// exited but was not yet waited for counts as gone.
+func StartStamp(pid int) (int64, error) {
+	data, err := os.ReadFile(filepath.Join(procDir, strconv.Itoa(pid), "stat"))
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	stat := string(data)
+	if strings.HasPrefix(stat[strings.LastIndexByte(stat, ')')+1:], " Z") {
+		return 0, nil
+	}
+	started, err := parseStartTime(stat)
+	return int64(started), err
 }
 
 // parseStartTime returns when, after boot, the process of a /proc/<pid>/stat

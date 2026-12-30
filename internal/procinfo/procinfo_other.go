@@ -28,6 +28,9 @@ func FootprintKB(int) (int64, error) { return 0, ErrUnsupported }
 // Age is unsupported on this platform.
 func Age(int) (time.Duration, error) { return 0, ErrUnsupported }
 
+// StartStamp is unsupported on this platform.
+func StartStamp(int) (int64, error) { return 0, ErrUnsupported }
+
 // EnvValue is unsupported on this platform.
 func EnvValue(int, string) (string, error) { return "", ErrUnsupported }
 

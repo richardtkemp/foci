@@ -29,7 +29,7 @@ func serve(t *testing.T, v *Vault) *bitwarden.Client {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
-	go func() { done <- Serve(ctx, l, v) }()
+	go func() { done <- Serve(ctx, l, v, nil) }()
 	t.Cleanup(func() {
 		cancel()
 		if err := <-done; err != nil {

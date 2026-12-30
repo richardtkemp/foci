@@ -589,6 +589,9 @@ func (d *tomlDoc) withoutDefs(pd pathDefs) []string {
 // inline tables). A whole array of tables is replaced. The result is
 // verified (VerifyPathEdit) before it is returned.
 func PlanSetPath(content string, p KeyPath, value string) (string, error) {
+	if err := refuseRootSetting(p.AgentID, strings.Join(p.Keys, "."), value); err != nil {
+		return "", err
+	}
 	if len(p.Sub) > 0 {
 		return planElementSubEdit(content, p, value, false)
 	}

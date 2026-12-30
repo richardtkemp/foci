@@ -257,6 +257,10 @@ func checkLoaded(cfg *config.Config, path string, stdout, stderr io.Writer, d *c
 		}
 	}
 
+	for _, n := range cfg.RootSettings.Notes() {
+		_, _ = fmt.Fprintf(stderr, "config check warning: %s\n", n)
+	}
+
 	if d != nil {
 		previewAutoApprove(cfg, stderr, *d)
 		if c := askgwGroupConcern(cfg, path, prodAskgwGroupDeps(d.euid())); c != "" {

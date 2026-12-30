@@ -29,9 +29,8 @@
 # deploy/foci-bitwarden-macos/package-lock.json. Homebrew's are not used: they, and
 # the libraries they load, belong to a user that agents may act as.
 set -euo pipefail
-# Not the caller's: root must run no program that another user can change.
-export PATH=/usr/bin:/bin:/usr/sbin:/sbin
-umask 022
+# shellcheck source=scripts/macos-root.sh
+. "$(dirname "${BASH_SOURCE[0]}")/macos-root.sh"
 
 LABEL=com.github.richardtkemp.foci-bitwarden
 BW_USER=_foci_bitwarden
@@ -46,16 +45,12 @@ NODE_VERSION=22.24.0
 NODE_SHA256_arm64=3c50870c74752340f1413be9b5005f1b1d71dbbe8e1a890a9425568614a75b5b
 NODE_SHA256_x64=c31d8e8e0312aa534472f9bbc08745cc00df11ec32038a29a52c34a486478741
 
-die() { echo "macos-bitwarden: $*" >&2; exit 1; }
-say() { echo ">>> $*" >&2; }
-need_root() { [ "$(id -u)" -eq 0 ] || die "this needs root: sudo $0 $*"; }
-
 # fingerprint names the sources of the helper and of its install. The files of
 # internal/bitwarden left out are the gateway's side.
 fingerprint() (
 	cd "$REPO"
 	find cmd/foci-bitwarden internal/bitwarden internal/signed deploy/foci-bitwarden-macos \
-		deploy/foci-bitwarden.launchd.plist.tmpl scripts/macos-bitwarden.sh -type f \
+		deploy/foci-bitwarden.launchd.plist.tmpl scripts/macos-bitwarden.sh scripts/macos-root.sh -type f \
 		! -name '*_test.go' ! -path '*/signedtest/*' \
 		! -path internal/bitwarden/client.go ! -path internal/bitwarden/setup.go |
 		LC_ALL=C sort | while IFS= read -r f; do shasum -a 256 "$f"; done | shasum -a 256 | cut -d' ' -f1
@@ -101,15 +96,6 @@ stage() {
 	say "bw $(env -i HOME="$tmp" BITWARDENCLI_APPDATA_DIR="$tmp" PATH="$dir/bin:/usr/bin:/bin" \
 		"$dir/bw/node_modules/@bitwarden/cli/build/bw.js" --version) runs"
 	rm -rf "$tmp"
-}
-
-# only_root fails unless root alone can change what is in $1.
-only_root() {
-	local owner mode
-	read -r owner mode <<<"$(stat -f '%u %Lp' "$1")"
-	if [ "$owner" != 0 ] || [ $((8#$mode & 8#022)) -ne 0 ]; then
-		die "$1 can be changed by others than root ($owner, $mode)"
-	fi
 }
 
 # record_id prints the number $2 of the directory record $1, or nothing.

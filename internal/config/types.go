@@ -1912,6 +1912,7 @@ type Config struct {
 	ShellEnvFile       *string                   `toml:"shell_env_file"                                 desc:"Shell rc/env file sourced at startup so tool shells inherit the operator's env; nil = auto-detect (~/.bashrc etc); empty = load nothing"`
 	DefinedKeys        map[string]bool           `toml:"-"` // keys explicitly set in TOML file (populated by Load)
 	SourcePath         string                    `toml:"-"` // absolute-ish path the config was loaded from (populated by Load; used by config editing)
+	RootSettings       RootSettings              `toml:"-"` // settings that root holds, not this file (rootsettings.go)
 	UndefinedKeys      []string                  `toml:"-"` // unrecognised TOML keys (populated by Load, logged by caller)
 }
 

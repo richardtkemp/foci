@@ -15,6 +15,7 @@
 //	EnvValue        /proc/<pid>/environ             sysctl kern.procargs2
 //	Cwd             /proc/<pid>/cwd                 proc_pidinfo vnode path info
 //	Age             /proc/<pid>/stat start time     sysctl kern.proc.pid
+//	StartStamp      /proc/<pid>/stat start time     sysctl kern.proc.pid
 //	Uptime          /proc/uptime                    sysctl kern.boottime
 //
 // Other platforms return ErrUnsupported from every call. Callers treat an

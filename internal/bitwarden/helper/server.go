@@ -20,9 +20,22 @@ const (
 	requestTimeout = bitwarden.CallTimeout - 20*time.Second
 )
 
+// Gatekeeper decides, per request, whether a connection is the genuine gateway,
+// and records a gateway that registers (#3597, macOS). nil means no such check:
+// Linux gates with the socket's group and procx, and macOS without the group
+// install serves every process of the user (no login is remembered then).
+type Gatekeeper interface {
+	// Register records the connecting process as the genuine gateway, or errors.
+	Register(conn *net.UnixConn) error
+	// Authorized reports whether conn is the registered gateway. It is read when
+	// the request is handled, so a handed-off socket shows its current holder.
+	Authorized(conn *net.UnixConn) bool
+}
+
 // Serve answers requests on l until ctx is done, then lets the running ones
-// finish. Who may connect is l's to decide (cmd/foci-bitwarden).
-func Serve(ctx context.Context, l net.Listener, v *Vault) error {
+// finish. Who may connect is l's to decide (cmd/foci-bitwarden); gk, if set,
+// additionally gates each request by the gateway's identity.
+func Serve(ctx context.Context, l net.Listener, v *Vault, gk Gatekeeper) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	defer context.AfterFunc(ctx, func() { _ = l.Close() })()
@@ -34,13 +47,13 @@ func Serve(ctx context.Context, l net.Listener, v *Vault) error {
 			}
 			return err
 		}
-		wg.Go(func() { serveConn(conn, v) })
+		wg.Go(func() { serveConn(conn, v, gk) })
 	}
 }
 
 // serveConn answers the one request on conn. It has its own context, not the
 // server's: a stop must not cut a write half way.
-func serveConn(conn net.Conn, v *Vault) {
+func serveConn(conn net.Conn, v *Vault, gk Gatekeeper) {
 	defer func() { _ = conn.Close() }()
 	_ = conn.SetReadDeadline(time.Now().Add(readTimeout))
 	var req bitwarden.Request
@@ -51,11 +64,34 @@ func serveConn(conn net.Conn, v *Vault) {
 		}
 		return
 	}
+	reply := func(resp bitwarden.Response) {
+		_ = conn.SetWriteDeadline(time.Now().Add(readTimeout))
+		if err := json.NewEncoder(conn).Encode(resp); err != nil {
+			logger.Warnf("the answer to %q was not delivered: %v", req.Op, err)
+		}
+	}
+	// Identity (#3597, macOS): read the audit token NOW, when the request is
+	// handled, so a handed-off socket shows its current holder, not the opener.
+	uc, _ := conn.(*net.UnixConn)
+	if req.Op == bitwarden.OpRegister {
+		if gk == nil || uc == nil {
+			reply(bitwarden.Response{Error: &bitwarden.Error{Kind: bitwarden.KindFailed, Message: "registration is not enabled on this helper"}})
+			return
+		}
+		if err := gk.Register(uc); err != nil {
+			logger.Warnf("%v", err) // names the refusal in the log, not to the caller
+			reply(bitwarden.Response{Error: &bitwarden.Error{Kind: bitwarden.KindFailed, Message: "registration refused"}})
+			return
+		}
+		reply(bitwarden.Response{})
+		return
+	}
+	if gk != nil && (uc == nil || !gk.Authorized(uc)) {
+		logger.Warnf("a %q request was refused: not the registered gateway", req.Op)
+		reply(bitwarden.Response{Error: &bitwarden.Error{Kind: bitwarden.KindUnavailable, Message: "the Bitwarden helper does not serve this process"}})
+		return
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), requestTimeout)
 	defer cancel()
-	resp := v.Handle(ctx, req)
-	_ = conn.SetWriteDeadline(time.Now().Add(readTimeout))
-	if err := json.NewEncoder(conn).Encode(resp); err != nil {
-		logger.Warnf("the answer to %q was not delivered: %v", req.Op, err)
-	}
+	reply(v.Handle(ctx, req))
 }

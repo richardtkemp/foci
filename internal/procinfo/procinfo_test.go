@@ -95,3 +95,51 @@ func TestUptime(t *testing.T) {
 		t.Errorf("Uptime = %v, want a positive plausible duration", up)
 	}
 }
+
+// StartStamp names one process: the same on each read, for a process of another
+// user too (pid 1; as root the test does not show that), and 0 for one that has
+// exited, waited for or not.
+func TestStartStamp(t *testing.T) {
+	for _, pid := range []int{1, os.Getpid()} {
+		a, err := StartStamp(pid)
+		if err != nil || a == 0 {
+			t.Fatalf("StartStamp(%d) = %d, %v", pid, a, err)
+		}
+		if b, err := StartStamp(pid); err != nil || b != a {
+			t.Errorf("StartStamp(%d) again = %d, %v; want %d", pid, b, err, a)
+		}
+	}
+	cmd := exec.Command("cat") //nolint:forbidigo // test helper child
+	in, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	pid := cmd.Process.Pid
+	if s, err := StartStamp(pid); err != nil || s == 0 {
+		t.Errorf("a running child: %d, %v", s, err)
+	}
+	_ = in.Close() // cat exits, and stays a zombie until Wait
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		s, err := StartStamp(pid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a child that exited still has a stamp")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	if s, err := StartStamp(pid); err != nil || s != 0 {
+		t.Errorf("a child that is gone: %d, %v", s, err)
+	}
+}

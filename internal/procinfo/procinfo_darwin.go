@@ -140,6 +140,25 @@ func Age(pid int) (time.Duration, error) {
 	return time.Since(time.Unix(kp.Proc.P_starttime.Unix())), nil
 }
 
+// StartStamp returns the time pid was started, as a number to compare for
+// equality only: with the pid it names one process, also when the number is used
+// again. It is 0 if no such process runs; one that has exited but was not yet
+// waited for counts as gone. It works for a process of any user, unlike
+// proc_pidinfo's PROC_PIDTBSDINFO.
+func StartStamp(pid int) (int64, error) {
+	kps, err := unix.SysctlKinfoProcSlice("kern.proc.pid", pid)
+	if err != nil {
+		return 0, fmt.Errorf("sysctl kern.proc.pid %d: %w", pid, err)
+	}
+	if len(kps) == 0 || kps[0].Proc.P_stat == statZombie {
+		return 0, nil
+	}
+	return kps[0].Proc.P_starttime.Nano(), nil
+}
+
+// statZombie is SZOMB in <sys/proc.h>.
+const statZombie = 5
+
 // Cwd returns pid's working directory.
 func Cwd(pid int) (string, error) {
 	buf := make([]byte, pidVnodePathInfoSize)

@@ -20,6 +20,14 @@ type SetTarget struct {
 	Key     string // TOML key within the section
 }
 
+// path is the dotted key, without the agent: "browser.logins".
+func (t SetTarget) path() string {
+	if t.Section == "agents" {
+		return t.Key
+	}
+	return t.Section + "." + t.Key
+}
+
 // SetInFile performs a surgical edit of a TOML config file, preserving
 // comments and formatting. It finds the target section, then either
 // updates an existing key or inserts a new one at the end of the section.
@@ -48,6 +56,9 @@ func SetInFile(path string, target SetTarget, value string, mode os.FileMode) (s
 // check-then-write funnel (Hub.checkedFileEdit) so the whole-file load check
 // can vet the result before anything is written.
 func PlanSetInFile(content string, target SetTarget, value string) (next, old string, err error) {
+	if err := refuseRootSetting(target.AgentID, target.path(), value); err != nil {
+		return "", "", err
+	}
 	lines := strings.Split(content, "\n")
 
 	if target.Section == "agents" {

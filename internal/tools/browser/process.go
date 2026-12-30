@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -48,6 +49,12 @@ func startGuard() (guard *exec.Cmd, err error) {
 	return guard, guard.Start()
 }
 
+// withoutKeyLog removes the setting that makes a browser write the keys of its
+// encrypted connections to a file: who starts foci must not get them (#3597).
+func withoutKeyLog(env []string) []string {
+	return slices.DeleteFunc(slices.Clone(env), func(v string) bool { return strings.HasPrefix(v, "SSLKEYLOGFILE=") })
+}
+
 // lastOutput is how long the output of a program that has ended is waited for:
 // one that it started can hold it open.
 const lastOutput = time.Second
@@ -65,7 +72,7 @@ func startProcess(bin string, args, env []string, files []*os.File, stdout, stde
 
 	cmd := procx.Spawn(context.Background(), procx.Trusted, bin, args...)
 	cmd.SysProcAttr.Pgid = group
-	cmd.Env, cmd.Stdout, cmd.Stderr, cmd.ExtraFiles = append(cmd.Env, env...), stdout, stderr, files
+	cmd.Env, cmd.Stdout, cmd.Stderr, cmd.ExtraFiles = append(withoutKeyLog(cmd.Env), env...), stdout, stderr, files
 	cmd.WaitDelay = lastOutput
 	if err := cmd.Start(); err != nil {
 		endGroup()

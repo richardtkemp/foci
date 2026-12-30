@@ -1,7 +1,10 @@
 package bitwarden
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -25,6 +28,49 @@ func TestNoHelper(t *testing.T) {
 	m := &Manager{Client: c, Server: func() string { return "https://vault.example.com" }}
 	if err := m.Setup(t.Context()); KindOf(err) != KindUnavailable {
 		t.Errorf("set-up with no helper = %v", err)
+	}
+}
+
+// foci-gw can start before the helper listens. Register waits for it, but not
+// for longer than it is told to, and it does not repeat a refusal.
+func TestRegisterWaitsForTheHelper(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "s")
+	c := NewClient(path)
+	short, cancel := context.WithTimeout(t.Context(), 10*time.Millisecond)
+	defer cancel()
+	if err := c.Register(short); KindOf(err) != KindUnavailable {
+		t.Fatalf("with no helper = %v", err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Register(t.Context()) }()
+	time.Sleep(3 * registerRetry / 2) // at least one try fails first
+	l, err := net.Listen("unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = l.Close() }()
+	if err := l.(*net.UnixListener).SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	for _, answer := range []Response{{}, {Error: &Error{Kind: KindFailed, Message: "registration refused"}}} {
+		conn, err := l.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var req Request
+		if err := json.NewDecoder(conn).Decode(&req); err != nil || req.Op != OpRegister {
+			t.Fatalf("request = %+v, %v", req, err)
+		}
+		if err := json.NewEncoder(conn).Encode(answer); err != nil {
+			t.Fatal(err)
+		}
+		_ = conn.Close()
+		if err := <-done; (err == nil) != (answer.Error == nil) {
+			t.Fatalf("Register = %v, answered %+v", err, answer)
+		}
+		if answer.Error == nil {
+			go func() { done <- c.Register(t.Context()) }()
+		}
 	}
 }
 

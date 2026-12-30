@@ -18,6 +18,8 @@
 #   FOCI_HOME            install root           (default: ~/foci)
 #   FOCI_LAUNCHD_LABEL   LaunchAgent label       (default: com.github.richardtkemp.foci)
 #   FOCI_NO_START=1      install but do not (re)start the LaunchAgent
+#   FOCI_SUDO            program that runs a command as root (default:
+#                        $FOCI_HOME/bin/sudo if there is one, else sudo)
 #
 # Layout (mirrors the Linux /home/foci layout, see docs/INSTALL.md):
 #   $FOCI_HOME/bin       foci-gw, foci, foci-call, foci-cc-hook, foci-codex-hook,
@@ -36,6 +38,11 @@
 #   ~/foci/bin/foci <command>
 #
 # The Bitwarden helper is a separate install, with root: scripts/macos-bitwarden.sh.
+#
+# Where root installed foci-gw (/Library/foci, scripts/macos-gateway.sh, #3597),
+# the LaunchAgent runs that one, and this script asks for root once, to update it,
+# if it differs from the new build. It asks when everything else that can fail is
+# done; refused, it stops and the old foci-gw stays.
 #
 # What is NOT available on macOS (see docs/INSTALL.md "macOS"): the
 # foci-secrets group isolation (agents run as you and can read secrets.toml),
@@ -190,8 +197,20 @@ say "checking config against the new binary"
 # resolve against FOCI_HOME, and the auto-approve veto report resolves against PATH.
 PATH="$SERVICE_PATH" "$BIN_DIR/foci" check config --config "$CONFIG"
 
+GATEWAY=$BIN_DIR/foci-gw
+if [ -d /Library/foci ]; then # APP in macos-gateway.sh
+	GATEWAY=/Library/foci/bin/foci-gw
+	if ! scripts/macos-gateway.sh check; then
+		SUDO=${FOCI_SUDO:-$BIN_DIR/sudo}
+		[ -x "$SUDO" ] || SUDO=sudo
+		say "foci-gw is root's on this Mac: its update needs your approval"
+		"$SUDO" "$PWD/scripts/macos-gateway.sh" install 9>&- ||
+			die "foci-gw was not updated, and foci still runs the old one. Run this script again to retry."
+	fi
+fi
+
 say "rendering $PLIST"
-sed -e "s|@LABEL@|$LABEL|g" -e "s|@BIN_DIR@|$BIN_DIR|g" -e "s|@FOCI_HOME@|$FOCI_HOME|g" -e "s|@HOME@|$HOME|g" \
+sed -e "s|@GATEWAY@|$GATEWAY|g" -e "s|@LABEL@|$LABEL|g" -e "s|@FOCI_HOME@|$FOCI_HOME|g" -e "s|@HOME@|$HOME|g" \
 	-e "s|@SERVICE_PATH@|$SERVICE_PATH|g" \
 	deploy/foci.launchd.plist.tmpl >"$PLIST.tmp"
 plutil -lint -s "$PLIST.tmp"

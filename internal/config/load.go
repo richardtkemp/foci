@@ -163,7 +163,8 @@ func Load(path string, knownBackends []string) (*Config, error) {
 }
 
 // LoadContent is Load on candidate file CONTENT: the same decode and
-// Validate pipeline, touching no file and no process-global state. path is
+// Validate pipeline. It writes no file and no process-global state, and reads
+// none but the root-owned settings of a Mac (rootsettings.go). path is
 // used only for relative-path resolution and error text.
 func LoadContent(data []byte, path string, knownBackends []string) (*Config, error) {
 	return decodeConfig(data, path, knownBackends)
@@ -372,6 +373,7 @@ func decodeConfig(data []byte, path string, knownBackends []string) (*Config, er
 		}
 	}
 
+	applyRootSettings(&cfg)
 	cfg.ResolveAllPaths()
 
 	// Keepalive/background validation warnings

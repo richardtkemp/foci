@@ -104,7 +104,7 @@ ok "without a helper there is nothing to say" [ -z "$(check 2>&1)" ]
 
 # only_root itself.
 unset -f only_root
-eval "$(sed -n '/^only_root()/,/^}/p' "$HERE/macos-bitwarden.sh")"
+eval "$(sed -n '/^only_root()/,/^}/p' "$HERE/macos-root.sh")"
 stat() { echo "$STAT"; }
 for good in "0 755" "0 700"; do STAT=$good; ok "root's directory: $good" eval '(only_root /x) 2>/dev/null'; done
 for bad in "501 755" "0 775" "0 757"; do STAT=$bad; ok "refused: $bad" eval '! (only_root /x) 2>/dev/null'; done

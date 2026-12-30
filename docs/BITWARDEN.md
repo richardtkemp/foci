@@ -170,7 +170,7 @@ remembered login could be taken at any time, not only when you approve.
 
 ### Install the helper
 
-foci itself needs no administrator on a Mac. The helper does, once and for each update of it, because no agent may be able to
+foci itself needs no administrator on a Mac, unless you want [the protected gateway](#the-protected-gateway). The helper does, once and for each update of it, because no agent may be able to
 change what it runs. In the foci checkout:
 
 ```bash
@@ -193,6 +193,38 @@ it up. If that was not you, uninstall and begin again.
 | Master password, vault copy, devices | `/private/var/db/foci-bitwarden` (0700) | root and `_foci_bitwarden` |
 | Socket | `/Library/foci-bitwarden/run/helper.sock` | it answers your user only, not other users of the Mac |
 | Log | `/private/var/log/foci-bitwarden.log` | every user can read it; it has no secrets |
+
+### The protected gateway
+
+An option for a Mac: root installs `foci-gw` too. Then no other program can change it or put code into it, and three settings come from
+a file that only root can change: `browser.executable_path`, `browser.logins` and `bitwarden.server_url`. What `foci.toml` says about
+them is not used, for any agent; an agent's own `browser.logins = false` still counts.
+
+```bash
+make install                                              # as you: builds foci
+sudo scripts/macos-gateway.sh install bitwarden.server_url=https://vault.example.com \
+  browser.executable_path=/full/path/to/browser browser.logins=true
+make install                                              # in a terminal, not from an agent: foci now runs that one
+```
+
+- Each later `make install` with a changed `foci-gw` asks for root once. If you refuse, the old one keeps running.
+- To change a protected setting: `sudo /Library/foci/bin/macos-gateway.sh set KEY=VALUE`, then restart foci. The app and `/config set`
+  refuse these keys and say so.
+- If the file is missing or wrong, browser logins are off.
+- To go back: `sudo scripts/macos-gateway.sh uninstall`, then `make install` in a terminal.
+- The root step installs what the checkout holds, which agents can change. Look at `git status` before it.
+
+The install also makes a marker group that nobody is in and makes `foci-gw` set-group-id to it. `foci-gw` holds that group only long enough
+to register with the helper at startup; the helper reads `foci-gw`'s pid, pid-version and start time from the kernel and keeps them in a file of its own,
+and then `foci-gw` sheds the group for good, so no agent it starts can get or regain it (#3597). The helper then serves only that one
+process, found again by its pid and pid-version on each request — so a reused pid or a handed-off socket does not pass — and it keeps serving
+it across the helper's own restart, from the file, without a new registration. If the helper does not listen within 5 seconds of `foci-gw`'s
+start, `foci-gw` starts without it and says so in the log: restart foci to have logins again.
+
+**It is one part of a protection that is not complete.** Until the helper is told to use the group and to remember logins — one change,
+made together, at a verified install (set `-remember=true` and `-caller=group:<the installed gid>` in its plist) — the helper still answers
+every program of yours and no login is remembered, so the list above still holds. Nor does a protected path protect the browser itself: a
+Chrome in `/Applications` that belongs to you can be replaced by a program of yours.
 
 ## Signed approvals
 

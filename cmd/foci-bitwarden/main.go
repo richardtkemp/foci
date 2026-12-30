@@ -43,6 +43,7 @@ type options struct {
 	bw       string
 	listen   string
 	client   int
+	caller   string
 	remember bool
 }
 
@@ -55,6 +56,7 @@ func main() {
 	flag.StringVar(&o.bw, "bw", "/usr/bin/bw", "the Bitwarden CLI, installed with npm")
 	flag.StringVar(&o.listen, "listen", "", "make the socket at this path, instead of taking systemd's; needs -client")
 	flag.IntVar(&o.client, "client", -1, "with -listen: the id of the only user who may connect")
+	flag.StringVar(&o.caller, "caller", "", "with -listen: group:ID serves only the foci-gw that registered with this marker group (registrar.go); without it, every program of that user")
 	flag.BoolVar(&o.remember, "remember", true, "let the user allow a login for good; off, each login is asked for")
 	flag.Parse()
 	if err := run(o); err != nil {
@@ -67,6 +69,10 @@ func run(o options) error {
 	state := os.Getenv("STATE_DIRECTORY")
 	if state == "" {
 		return errors.New("STATE_DIRECTORY is not set: start foci-bitwarden through systemd or launchd")
+	}
+	gk, err := gatekeeper(o, state)
+	if err != nil {
+		return err
 	}
 	l, err := listener(o)
 	if err != nil {
@@ -91,7 +97,7 @@ func run(o options) error {
 			}
 		}
 	}()
-	return helper.Serve(ctx, l, v)
+	return helper.Serve(ctx, l, v, gk)
 }
 
 func listener(o options) (net.Listener, error) {

@@ -65,6 +65,11 @@ const (
 	// What keeps a remembered login signed in (#3574).
 	OpKeep Op = "keep" // a standing permission
 	OpKept Op = "kept" // a standing permission, for each site
+	// OpRegister records the connecting process as the genuine gateway on macOS
+	// (#3597). It gives no secret and takes nothing: the helper reads the pid and
+	// pid-version from the kernel and persists them. The helper handles it before
+	// the vault, so the vault never sees it.
+	OpRegister Op = "register"
 )
 
 // Request is one call to the helper. Only the fields of its Op are set.

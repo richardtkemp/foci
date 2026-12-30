@@ -142,6 +142,13 @@ Subcommands:
 		mainLog.Infof("install root %s is separate from HOME: Claude Code runs with CLAUDE_CONFIG_DIR=%s", root, dir)
 	}
 
+	// Before anything spawns (#3597): on a macOS host where root installed a
+	// set-group-id foci-gw with a marker group, register with the Bitwarden
+	// helper and then shed the group from this process for good, so no agent
+	// foci-gw starts can inherit or regain it. A no-op elsewhere and when no
+	// marker group is installed.
+	registerAndDropGroup()
+
 	// Before anything spawns: children (the codex app-server above all, which
 	// holds two files per loaded thread for days) get foci's raised open-file
 	// limit instead of the launchd/systemd default of 256 (see procx).
@@ -250,6 +257,9 @@ Subcommands:
 	// so the warning survives the startup log rotation).
 	if len(cfg.UndefinedKeys) > 0 {
 		configLog.Warnf("unknown config keys in %s: %v", configPath, cfg.UndefinedKeys)
+	}
+	for _, n := range cfg.RootSettings.Notes() {
+		configLog.Warnf("%s", n)
 	}
 	// Fail closed on a config file agents could rewrite (#479). Checked
 	// here, after logging is up, so the refusal reaches the log.

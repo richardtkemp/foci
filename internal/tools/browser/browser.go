@@ -20,6 +20,7 @@ import (
 	"foci/internal/tools"
 
 	"github.com/go-rod/rod"
+	"github.com/go-rod/rod/lib/defaults"
 	"github.com/go-rod/rod/lib/launcher"
 	"github.com/go-rod/rod/lib/proto"
 )
@@ -61,6 +62,10 @@ type BrowserManager struct {
 	logins         loginState
 	typing         typingMark
 }
+
+// go-rod takes options for the browser, a proxy among them, from a -rod flag on
+// foci's own command line. The browser gets what foci's settings say.
+func init() { defaults.Reset() }
 
 // NewBrowserManager creates a new browser manager with the given config.
 func NewBrowserManager(cfg *config.ResolvedBrowser, fileMode os.FileMode) *BrowserManager {

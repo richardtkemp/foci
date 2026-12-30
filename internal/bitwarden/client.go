@@ -9,6 +9,7 @@ import (
 	"net"
 	"runtime"
 	"strings"
+	"time"
 
 	"foci/internal/log"
 	"foci/internal/signed"
@@ -43,6 +44,30 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 	}
 	return *r.Status, nil
 }
+
+// Register tells the helper that this process is the genuine gateway (#3597,
+// macOS). The helper reads this process's pid and pid-version from the kernel
+// and persists them; it then serves only this process. Called once at startup,
+// while foci-gw still holds the marker group, before it sheds the group.
+//
+// launchd gives no order between the helper (a daemon, at boot) and foci-gw (an
+// agent, at login), so while the helper cannot be reached Register tries again,
+// until ctx is done.
+func (c *Client) Register(ctx context.Context) error {
+	for {
+		_, err := c.call(ctx, Request{Op: OpRegister})
+		if KindOf(err) != KindUnavailable {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(registerRetry):
+		}
+	}
+}
+
+const registerRetry = 100 * time.Millisecond
 
 // Ask returns the statement (a Statement as JSON) that the user has to sign
 // for q. It must reach the device unchanged.

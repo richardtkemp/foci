@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Of foci-gw as root installs it on macOS (scripts/macos-gateway.sh), with the
+  hardened runtime. That runtime also refuses Apple Events, without asking, and
+  macOS holds foci-gw responsible for what its agents start, osascript included.
+  This lets macOS ask the user, as it does without the hardened runtime.
+  Nothing here may loosen the runtime itself (com.apple.security.cs.*,
+  get-task-allow): then other programs could put code into foci-gw.
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.automation.apple-events</key>
+	<true/>
+</dict>
+</plist>

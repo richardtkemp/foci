@@ -180,8 +180,8 @@ before upgrading.
 
 foci runs on macOS (Apple Silicon and Intel) as **your own user**, under a
 per-user LaunchAgent. There is no root step, no `foci` system user and no
-systemd. Only the Bitwarden helper needs an administrator, if you want it:
-[BITWARDEN.md](BITWARDEN.md#install-the-helper).
+systemd. Only the Bitwarden helper and the protected gateway need an
+administrator, if you want them: [BITWARDEN.md](BITWARDEN.md#on-macos).
 
 ### Install
 

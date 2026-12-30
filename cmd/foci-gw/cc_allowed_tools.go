@@ -22,7 +22,11 @@ func ccAllowedTools(cc config.CCBackendConfig, perAgent any) string {
 // builtinCCAllowedTools is computed once: the CLI's path does not change while
 // the gateway runs.
 var builtinCCAllowedTools = sync.OnceValue(func() []string {
-	return config.FociConfigAllowedTools(fociCLIPath(os.Executable))
+	exe := os.Executable
+	if config.RootInstalled() { // the gateway is alone in root's directory (#3597)
+		exe = func() (string, error) { return config.ResolvePath("bin/foci-gw"), nil }
+	}
+	return config.FociConfigAllowedTools(fociCLIPath(exe))
 })
 
 // fociCLIPath returns the path of the foci CLI installed beside this gateway
