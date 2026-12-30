@@ -129,7 +129,7 @@ func TestProtectedSettingIsNotWritten(t *testing.T) {
 	}
 	rootInstall(t, "")
 	for _, k := range rootSettingKeys {
-		if err := set("", k, `"x"`); err == nil || !strings.Contains(err.Error(), "macos-gateway.sh set "+k) {
+		if err := set("", k, `"x"`); err == nil || !strings.Contains(err.Error(), k+" is protected") {
 			t.Errorf("%s: %v", k, err)
 		}
 	}

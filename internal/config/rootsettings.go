@@ -152,6 +152,9 @@ func refuseRootSetting(agentID, key, value string) error {
 	if dir == "" || !slices.Contains(rootSettingKeys, key) || agentID != "" && key == "browser.logins" && value == "false" {
 		return nil
 	}
+	if key == "browser.executable_path" {
+		return fmt.Errorf("%s is protected on this Mac: foci's browser is a copy of Google Chrome that only root can change (docs/BITWARDEN.md, \"The protected gateway\")", key)
+	}
 	return fmt.Errorf("%s is protected on this Mac, so foci.toml does not decide it. To change it for all agents: sudo %s set %s=VALUE, then /restart",
 		key, filepath.Join(dir, "bin", "macos-gateway.sh"), key)
 }

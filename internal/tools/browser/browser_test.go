@@ -1017,3 +1017,40 @@ func TestValidateChromiumDisablesMacScreenCaptureWarmup(t *testing.T) {
 		t.Error("validateChromium(missing binary) = nil, want an error")
 	}
 }
+
+// Root's copy of Chrome is started by its own path and not by the link to the
+// newest, which moves while a browser runs. Any other browser stays as it was
+// configured, links included.
+func TestProtectedCopy(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := rootDir
+	rootDir = filepath.Join(dir, "root")
+	t.Cleanup(func() { rootDir = old })
+	link := filepath.Join(rootDir, "current")
+	if err := os.MkdirAll(filepath.Join(rootDir, "1.0"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(rootDir, "1.0", "chrome")
+	if err := os.WriteFile(file, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("1.0", link); err != nil {
+		t.Fatal(err)
+	}
+	if got, protected, err := protectedCopy(filepath.Join(link, "chrome")); got != file || !protected || err != nil {
+		t.Errorf("root's copy: %s, %v, %v", got, protected, err)
+	}
+	outside := filepath.Join(dir, "chrome")
+	if err := os.Symlink(file, outside); err != nil {
+		t.Fatal(err)
+	}
+	if got, protected, err := protectedCopy(outside); got != outside || protected || err != nil {
+		t.Errorf("another browser: %s, %v, %v", got, protected, err)
+	}
+	if _, _, err := protectedCopy(filepath.Join(rootDir, "none")); err == nil {
+		t.Error("a copy that is away gave no error")
+	}
+}

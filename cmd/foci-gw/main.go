@@ -604,6 +604,7 @@ Subcommands:
 	// crash by a heartbeat firing during shutdown.
 	hbCtx, hbCancel := context.WithCancel(ctx)
 	go startup.RunHeartbeat(hbCtx, si.sessionIndex, startup.HeartbeatInterval)
+	startChromeCopy(hbCtx, cfg, si.sessionIndex)
 
 	// ========== HTTP server ==========
 	secretsPath := secrets.PathFor(configPath)

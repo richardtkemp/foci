@@ -515,7 +515,7 @@ Your Bitwarden vault. The login is not configuration: you enter it in the foci a
 |-----|------|---------|-------------|
 | `server_url` | string | — | Address of your Bitwarden or Vaultwarden server, `https://` included. `/bitwarden setup` logs in to it. Live; a change needs a new set-up. Global only: one vault per host. |
 
-On a Mac with [the protected gateway](BITWARDEN.md#the-protected-gateway), this key and `[browser]`'s `executable_path` and `logins` come from `/Library/foci/settings.toml`, which only root can change, and `foci.toml`'s values for them are ignored with a warning.
+On a Mac with [the protected gateway](BITWARDEN.md#the-protected-gateway), this key and `[browser]`'s `logins` come from `/Library/foci/settings.toml`, which only root can change, `executable_path` is always root's copy of Chrome, and `foci.toml`'s values for them are ignored with a warning.
 
 ### `mcp.toml`
 

@@ -196,14 +196,14 @@ it up. If that was not you, uninstall and begin again.
 
 ### The protected gateway
 
-An option for a Mac: root installs `foci-gw` too. Then no other program can change it or put code into it, and three settings come from
-a file that only root can change: `browser.executable_path`, `browser.logins` and `bitwarden.server_url`. What `foci.toml` says about
-them is not used, for any agent; an agent's own `browser.logins = false` still counts.
+An option for a Mac: root installs `foci-gw` too. Then no other program can change it or put code into it, foci's browser is a
+copy of Google Chrome that only root can change, and `browser.logins` and `bitwarden.server_url` come from a file that only root can
+change. What `foci.toml` says about these and about `browser.executable_path` is not used, for any agent; an agent's own
+`browser.logins = false` still counts. It needs Google Chrome in `/Applications`.
 
 ```bash
 make install                                              # as you: builds foci
-sudo scripts/macos-gateway.sh install bitwarden.server_url=https://vault.example.com \
-  browser.executable_path=/full/path/to/browser browser.logins=true
+sudo scripts/macos-gateway.sh install bitwarden.server_url=https://vault.example.com browser.logins=true
 make install                                              # in a terminal, not from an agent: foci now runs that one
 ```
 
@@ -211,6 +211,11 @@ make install                                              # in a terminal, not f
 - To change a protected setting: `sudo /Library/foci/bin/macos-gateway.sh set KEY=VALUE`, then restart foci. The app and `/config set`
   refuse these keys and say so.
 - If the file is missing or wrong, browser logins are off.
+- When the Chrome in `/Applications` has updated itself, foci asks for root to renew its copy. It asks when you have written to foci in
+  the last 10 minutes, and once for each version: if you refuse or do not answer, foci goes on with the old copy until the next version.
+  To renew it yourself: `sudo /Library/foci/bin/macos-gateway.sh chrome`. No restart is needed, and a running browser is not disturbed.
+- Root checks Google's signature on its own copy, not on the Chrome in `/Applications`, and never takes an older version than it has. The
+  copy never updates itself. It shares its disk space with your Chrome until that updates; then it takes about 0.8 to 1.5 GB.
 - To go back: `sudo scripts/macos-gateway.sh uninstall`, then `make install` in a terminal.
 - The root step installs what the checkout holds, which agents can change. Look at `git status` before it.
 
@@ -223,8 +228,7 @@ start, `foci-gw` starts without it and says so in the log: restart foci to have 
 
 **It is one part of a protection that is not complete.** Until the helper is told to use the group and to remember logins — one change,
 made together, at a verified install (set `-remember=true` and `-caller=group:<the installed gid>` in its plist) — the helper still answers
-every program of yours and no login is remembered, so the list above still holds. Nor does a protected path protect the browser itself: a
-Chrome in `/Applications` that belongs to you can be replaced by a program of yours.
+every program of yours and no login is remembered, so the list above still holds.
 
 ## Signed approvals
 

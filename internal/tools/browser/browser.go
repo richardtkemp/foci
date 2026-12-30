@@ -231,6 +231,10 @@ func (m *BrowserManager) Start() (err error) {
 			return fmt.Errorf("launch browser: %w", err)
 		}
 	}
+	bin, protected, err := protectedCopy(bin)
+	if err != nil {
+		return fmt.Errorf("launch browser: %w", err)
+	}
 	// Always launch with an explicit, isolated user-data-dir. Relying on
 	// go-rod's implicit default is unreliable on some hosts (notably the Linux
 	// Mint chromium wrapper): the implicit flag fails to take and chromium falls
@@ -266,6 +270,11 @@ func (m *BrowserManager) Start() (err error) {
 	l := baseLauncher(m.headless).UserDataDir(m.profileDir)
 	if m.screen != nil {
 		l = l.Set("ozone-platform", "x11")
+	}
+	if protected {
+		// Chrome registers its own path with Google's updater, under one name
+		// for all copies: the user's Chrome would then not be updated.
+		l = l.Set("disable-updater-scheduler")
 	}
 	m.userAgent = ""
 	if m.headless {
@@ -303,6 +312,21 @@ func (m *BrowserManager) Start() (err error) {
 	go m.afterCrash(m.proc)
 	m.logger.Infof("Browser started (%s, incognito=%v)", m.where(), m.incognito)
 	return nil
+}
+
+// rootDir is what root installed on a Mac; swappable in tests.
+var rootDir = config.RootInstallDir
+
+// protectedCopy returns the file to run for bin, and whether it is root's copy
+// of Chrome (scripts/macos-gateway.sh, #3597). That one is named by a link to
+// the newest copy. Chrome starts its helpers by the path it was started with,
+// so it gets the copy's own: a running browser keeps it when the link moves on.
+func protectedCopy(bin string) (string, bool, error) {
+	if !strings.HasPrefix(bin, rootDir+"/") {
+		return bin, false, nil
+	}
+	file, err := filepath.EvalSymlinks(bin)
+	return file, true, err
 }
 
 // preferences are the settings of a new profile: the browser does not offer to
