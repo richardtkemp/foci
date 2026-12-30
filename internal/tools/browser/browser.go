@@ -295,9 +295,7 @@ func (m *BrowserManager) Start() (err error) {
 	// go-rod's default device would claim to be Chrome 114 on a Mac, with no
 	// brand list and only English, whatever browser is running (#3574).
 	m.browser = browser.NoDefaultDevice()
-	if m.proc.exited != nil {
-		go m.afterCrash(m.proc)
-	}
+	go m.afterCrash(m.proc)
 	m.logger.Infof("Browser started (%s, incognito=%v)", m.where(), m.incognito)
 	return nil
 }
@@ -392,11 +390,7 @@ func (m *BrowserManager) awaitExit(closing bool) {
 		return
 	}
 	if closing {
-		if p.exited == nil {
-			return
-		}
 		if p.waitExit(m.Timeout()) {
-			p.sweep()
 			return
 		}
 		m.logger.Warnf("Browser did not exit within %s of close; killing it", m.Timeout())

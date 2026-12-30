@@ -837,9 +837,8 @@ func TestBrowserStartConnectFailureCleansUp(t *testing.T) {
 }
 
 // chromiumMainPID returns the pid of the chromium browser process launched
-// with dir as its user-data-dir. Chromium's child processes carry --type=, and
-// go-rod's leakless guard carries the same args behind its own binary name, so
-// both are excluded.
+// with dir as its user-data-dir. Chromium's child processes carry --type=, so they
+// are excluded.
 func chromiumMainPID(t *testing.T, dir string) int {
 	t.Helper()
 	entries, err := os.ReadDir("/proc")
@@ -857,9 +856,6 @@ func chromiumMainPID(t *testing.T, dir string) int {
 			continue
 		}
 		args := strings.Split(strings.TrimRight(string(raw), "\x00"), "\x00")
-		if strings.Contains(filepath.Base(args[0]), "leakless") {
-			continue
-		}
 		if !slices.Contains(args, "--user-data-dir="+dir) {
 			continue
 		}

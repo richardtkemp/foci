@@ -10,7 +10,6 @@ import (
 	"os"
 	"sync"
 	"syscall"
-	"time"
 
 	"github.com/go-rod/rod/lib/cdp"
 )
@@ -76,12 +75,6 @@ func (p *browserPipe) Read() ([]byte, error) {
 
 func (p *browserPipe) close() { _ = p.conn.Close() }
 
-// pipeShell starts the program in its arguments with the connection, which is
-// its stdin, where a browser looks for it: 3 for commands, 4 for answers. The
-// process guard between foci and the browser hands on only stdin, stdout and
-// stderr.
-const pipeShell = `exec 3<&0 4>&0 </dev/null; exec "$0" "$@"`
-
 // startBrowser runs bin with the private connection, and waits until it
 // answers. p is set once the process runs, also with an error.
 func startBrowser(bin string, args, env []string) (p *process, client *cdp.Client, err error) {
@@ -90,7 +83,8 @@ func startBrowser(bin string, args, env []string) (p *process, client *cdp.Clien
 		return nil, nil, err
 	}
 	out := newOutput(nil)
-	p, err = startProcess("/bin/sh", append([]string{"-c", pipeShell, bin}, args...), env, theirs, out, out)
+	// A browser takes commands at descriptor 3 and answers at 4.
+	p, err = startProcess(bin, args, env, []*os.File{theirs, theirs}, out, out)
 	_ = theirs.Close()
 	if err != nil {
 		ours.close()
@@ -111,8 +105,7 @@ func startBrowser(bin string, args, env []string) (p *process, client *cdp.Clien
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return p, nil, fmt.Errorf("it was %w in %s: %s", errNotReady, startTimeout, out)
 		}
-		if p.exited != nil && p.waitExit(time.Second) {
-			time.Sleep(100 * time.Millisecond) // its last words can still be on their way
+		if p.waitExit(2 * lastOutput) {
 			return p, nil, fmt.Errorf("it ended at once: %s", out)
 		}
 		return p, nil, fmt.Errorf("it does not take commands: %w %s", err, out)

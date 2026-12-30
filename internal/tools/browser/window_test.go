@@ -3,6 +3,7 @@ package browser
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -312,6 +313,46 @@ func TestLeavesNothingWhenFociDies(t *testing.T) {
 	}
 }
 
+// killedEnv makes TestProgramsEndWhenFociIsKilled play foci.
+const killedEnv = "FOCI_TEST_KILLED_FOCI"
+
+// When foci is killed, a program it started ends, and what that one started
+// too. Unlike TestLeavesNothingWhenFociDies this needs no browser and no
+// screen, so it also covers macOS.
+func TestProgramsEndWhenFociIsKilled(t *testing.T) {
+	if os.Getenv(killedEnv) != "" {
+		pids := newOutput(func(s string) string {
+			if line, _, whole := strings.Cut(s, "\n"); whole {
+				return line
+			}
+			return ""
+		})
+		p, err := startProcess("/bin/sh", []string{"-c", "sleep 600 >/dev/null 2>&1 & echo $$ $!; wait"}, nil, nil, pids, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := pids.ready(p, startTimeout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fmt.Printf("started: %s\n", s)
+		_ = syscall.Kill(os.Getpid(), syscall.SIGKILL)
+	}
+	t.Parallel()
+	cmd := exec.Command(os.Args[0], "-test.run=^TestProgramsEndWhenFociIsKilled$")
+	cmd.Env = append(os.Environ(), killedEnv+"=1")
+	out, _ := cmd.CombinedOutput()
+	_, line, ok := strings.Cut(string(out), "started: ")
+	var pids [2]int
+	if n, err := fmt.Sscan(line, &pids[0], &pids[1]); !ok || n != 2 {
+		t.Fatalf("premise: the helper started nothing: %v\n%s", err, out)
+	}
+	for i, name := range []string{"the program", "the program's own"} {
+		t.Cleanup(func() { _ = syscall.Kill(pids[i], syscall.SIGKILL) })
+		eventually(t, name+" ended with foci", func() bool { return errors.Is(syscall.Kill(pids[i], 0), syscall.ESRCH) })
+	}
+}
+
 // Several browsers start at the same time, each with a screen of its own.
 func TestManyScreensAtOnce(t *testing.T) {
 	t.Parallel()
@@ -380,16 +421,17 @@ func TestInputReachesThePage(t *testing.T) {
 	})
 }
 
-// What a program started goes when that program is gone: a browser that
-// crashes can leave its GPU process running.
-func TestKillEndsWhatACrashedProgramLeft(t *testing.T) {
+// What a program started goes when that program is gone, also when it holds the
+// output open: a browser that crashes can leave its GPU process running.
+func TestACrashLeavesNothing(t *testing.T) {
+	t.Parallel()
 	number := newOutput(func(s string) string {
 		if line, _, whole := strings.Cut(s, "\n"); whole {
 			return line
 		}
 		return ""
 	})
-	p, err := startProcess("/bin/sh", []string{"-c", "sleep 600 >/dev/null 2>&1 & echo $!; wait"}, nil, nil, number, nil)
+	p, err := startProcess("/bin/sh", []string{"-c", "sleep 600 & echo $!; wait"}, nil, nil, number, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,13 +444,12 @@ func TestKillEndsWhatACrashedProgramLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = syscall.Kill(left, syscall.SIGKILL) })
-	child := watchProcess(left)
+	if err := syscall.Kill(left, 0); err != nil {
+		t.Fatalf("premise: the child runs: %v", err)
+	}
 	_ = syscall.Kill(p.pid, syscall.SIGKILL) // the crash
-	if !p.waitExit(10*time.Second) || !child.running() {
-		t.Fatal("premise: the program ends and its child stays")
+	if !p.waitExit(hang) {
+		t.Fatal("the crash is not seen")
 	}
-	p.kill()
-	if !child.waitExit(10 * time.Second) {
-		t.Error("the child still runs")
-	}
+	eventually(t, "the child and the guard ended", func() bool { return errors.Is(syscall.Kill(-p.group, 0), syscall.ESRCH) })
 }

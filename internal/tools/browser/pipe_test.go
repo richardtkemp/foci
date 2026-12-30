@@ -67,7 +67,7 @@ func browserPIDs(t *testing.T, mgr *BrowserManager) (pids []int) {
 		t.Fatal(err)
 	}
 	for _, line := range strings.Split(string(out), "\n") {
-		if f := strings.Fields(line); len(f) == 2 && f[1] == strconv.Itoa(mgr.proc.pid) {
+		if f := strings.Fields(line); len(f) == 2 && f[1] == strconv.Itoa(mgr.proc.group) {
 			pid, _ := strconv.Atoi(f[0])
 			pids = append(pids, pid)
 		}
@@ -115,6 +115,46 @@ func TestNoPortIsOpen(t *testing.T) {
 			if f, err := os.OpenFile(name, os.O_RDWR, 0); !errors.Is(err, syscall.ENXIO) {
 				_ = f.Close()
 				t.Errorf("another program can open %s (%v)", name, err)
+			}
+		}
+	})
+}
+
+// Only the browser holds its end of the connection. A program between foci and
+// the browser would hold it too, and one that agents can change could read what
+// foci types (#3600).
+func TestOnlyTheBrowserHoldsTheConnection(t *testing.T) {
+	t.Parallel()
+	skipIfNoBrowser(t)
+	if runtime.GOOS != "linux" {
+		t.Skip("finds the holders through /proc")
+	}
+	eachMode(t, func(t *testing.T, mgr *BrowserManager) {
+		if _, err := mgr.getPage(); err != nil {
+			t.Fatal(err)
+		}
+		connection, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/3", mgr.proc.pid))
+		if err != nil || !strings.HasPrefix(connection, "socket:") {
+			t.Fatalf("premise: the browser's connection is %q, %v", connection, err)
+		}
+		fds, err := filepath.Glob("/proc/[0-9]*/fd/*")
+		if err != nil {
+			t.Fatal(err)
+		}
+		holders := map[string]string{}
+		for _, fd := range fds {
+			if link, err := os.Readlink(fd); err == nil && link == connection {
+				pid := strings.Split(fd, "/")[2]
+				holders[pid], _ = os.Readlink("/proc/" + pid + "/exe")
+			}
+		}
+		browser := strconv.Itoa(mgr.proc.pid)
+		if holders[browser] == "" {
+			t.Fatalf("premise: the browser %s is not among the holders %v", browser, holders)
+		}
+		for pid, exe := range holders {
+			if pid != browser {
+				t.Errorf("process %s, which runs %s, holds the browser's connection", pid, exe)
 			}
 		}
 	})
